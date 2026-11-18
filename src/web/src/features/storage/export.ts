@@ -1,10 +1,22 @@
 import type {StoragePort,TransferRecord} from './storage-types';
 import {validateResumeCheckpoint,sameManifest} from '../transfer/resume';
 export type ExportOutcome={kind:'saved'}|{kind:'download-started'}|{kind:'cancelled'}|{kind:'failed';code:string};
-export interface NativeExportPort {chooseDestination(name:string):Promise<FileSystemFileHandle>}
+export interface NativeExportPort {chooseDestination(name:string):Promise<FileSystemFileHandle>;authorizedDirectory?:true}
 const downloads=new Map<string,string>(),activeExports=new Set<string>();
+const closedDestinations=new WeakMap<StoragePort,Map<string,string>>();
+function receipts(storage:StoragePort){
+  let current=closedDestinations.get(storage);
+  if(!current){current=new Map();closedDestinations.set(storage,current);}
+  return current;
+}
 const eligible=(record:TransferRecord)=>['verified','export-pending','saved'].includes(record.stage)&&record.checkpoint.durableOffset===record.manifest.size;
-function safeName(name:string){return (name.split(/[\\/]/).at(-1)??'file').replace(/[\u0000-\u001f\u007f<>:"|?*]/g,'_').slice(0,200)||'file';}
+export function safeExportName(name:string){
+  const cleaned=(name.split(/[\\/]/).at(-1)??'file').normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g,'_').replace(/^[. ]+|[. ]+$/g,'');
+  const points=[...cleaned];let bytes=0;const encoder=new TextEncoder();
+  const bounded=points.filter(point=>(bytes+=encoder.encode(point).length)<=190).join('').replace(/[. ]+$/g,'')||'file';
+  return /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(bounded)?'_'+bounded:bounded;
+}
 function defaultPicker():NativeExportPort|null{
   if(typeof window==='undefined'||typeof Reflect.get(window,'showSaveFilePicker')!=='function')return null;
   return {chooseDestination:name=>Reflect.get(window,'showSaveFilePicker').call(window,{suggestedName:name})};
@@ -23,28 +35,42 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
   };
   signal.addEventListener('abort',abort,{once:true});
   try{
-    signal.throwIfAborted();validateResumeCheckpoint(record);if(!eligible(record))throw new Error('EXPORT_UNVERIFIED');
+    signal.throwIfAborted();validateResumeCheckpoint(record);
+    const pending=receipts(storage),closedName=pending.get(id);
+    if(closedName){await storage.markSaved(id,closedName);pending.delete(id);return {kind:'saved'};}
+    if(!eligible(record))throw new Error('EXPORT_UNVERIFIED');
     const picker=native===undefined?defaultPicker():native;
     // Invoke the native boundary while the user's activation is still live.
     // No destination bytes are written until the fresh record/hash is checked.
-    const destination=picker?await picker.chooseDestination(safeName(record.manifest.name)):null;
+    let destination=picker&&!picker.authorizedDirectory?await picker.chooseDestination(safeExportName(record.manifest.name)):null;
     signal.throwIfAborted();const current=await storage.get(id);
     if(!current||!eligible(current)||!sameManifest(record.manifest,current.manifest))throw new Error('EXPORT_UNVERIFIED');
     operation=true;
     if(!await storage.verify(id)){await storage.setStage(id,'failed');throw new Error('FILE_HASH_MISMATCH');}
     signal.throwIfAborted();await storage.setStage(id,'exporting');const file=await storage.getFile(id);signal.throwIfAborted();
     if(file.size!==record.manifest.size)throw new Error('FILE_SIZE_MISMATCH');
+    if(picker?.authorizedDirectory){
+      if(pending.size>=32)throw new Error('EXPORT_JOURNAL_PENDING');
+      destination=await picker.chooseDestination(safeExportName(record.manifest.name));
+      signal.throwIfAborted();
+    }
     if(destination){
       writable=await destination.createWritable();signal.throwIfAborted();
       for(let offset=0;offset<file.size;offset+=1048576){
         signal.throwIfAborted();const length=Math.min(1048576,file.size-offset),bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());readBuffer=bytes.length;report();
         if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');await writable.write(bytes);readBuffer=0;report();signal.throwIfAborted();
       }
-      await writable.close();writable=undefined;signal.throwIfAborted();await storage.setStage(id,'saved');return {kind:'saved'};
+      await writable.close();writable=undefined;
+      if(picker?.authorizedDirectory){
+        pending.set(id,destination.name);
+        await storage.markSaved(id,destination.name);
+        pending.delete(id);
+      }else await storage.setStage(id,'saved');
+      return {kind:'saved'};
     }
     if(!downloads.has(id)&&downloads.size>=4)throw new Error('DOWNLOAD_LEASE_LIMIT');
     let url=downloads.get(id);if(!url){url=URL.createObjectURL(file);downloads.set(id,url);}
-    const link=document.createElement('a');link.href=url;link.download=safeName(record.manifest.name);document.body.append(link);
+    const link=document.createElement('a');link.href=url;link.download=safeExportName(record.manifest.name);document.body.append(link);
     try{link.click();}finally{link.remove();}
     await storage.setStage(id,'export-pending');return {kind:'download-started'};
   }catch(error){
@@ -62,5 +88,5 @@ export async function confirmSaved(id:string,removePartial:boolean,storage:Stora
   await storage.setStage(id,'saved');revoke(id);if(removePartial)await storage.discard(id);else await storage.close(id);
 }
 export function releaseExportLeases(){for(const id of [...downloads.keys()])revoke(id);}
-export async function discardBrowserCopy(id:string,storage:StoragePort){await storage.discard(id);revoke(id);}
+export async function discardBrowserCopy(id:string,storage:StoragePort){await storage.discard(id);receipts(storage).delete(id);revoke(id);}
 if(typeof window!=='undefined')window.addEventListener('pagehide',releaseExportLeases);

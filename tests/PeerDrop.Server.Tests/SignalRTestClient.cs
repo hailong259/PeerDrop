@@ -23,11 +23,11 @@ public sealed class SignalRTestClient : IAsyncDisposable
     public TaskCompletionSource<(Guid RequestId,string Reason)> JoinResolved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private SignalRTestClient(ServerFixture app, TestActor actor, LongPollingGate? pollGate)
     {
-        Connection = new HubConnectionBuilder().WithUrl(ServerFixture.Origin + "/hubs/peer", options =>
+        Connection = new HubConnectionBuilder().WithUrl(app.ConfiguredOrigin + "/hubs/peer", options =>
         {
             options.Transports = HttpTransportType.LongPolling;
             options.HttpMessageHandlerFactory = _ => pollGate ?? app.Server.CreateHandler();
-            options.Headers["Origin"] = ServerFixture.Origin;
+            options.Headers["Origin"] = app.ConfiguredOrigin;
             options.Headers["Cookie"] = actor.CookieHeader;
             options.Headers["X-CSRF-TOKEN"] = actor.CsrfToken;
         }).Build();

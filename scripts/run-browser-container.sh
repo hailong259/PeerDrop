@@ -41,7 +41,7 @@ export PEERDROP_BACKEND_DLL=/tmp/peerdrop-build/bin/PeerDrop.Server/debug/PeerDr
 npm run typecheck --workspace @peerdrop/web
 npm run build --workspace @peerdrop/web
 test ! -f src/web/dist/tests/harness/host.html
-if grep -R -E -q '__PEERDROP_TEST_FAULTS__|testPauseAt|testQuotaAt|testBoundary' src/web/dist; then echo 'Test controls leaked into production build' >&2; exit 1; fi
+if grep -R -E -q '__PEERDROP_TEST_FAULTS__|__PEERDROP_TEST_QR_PNG__|__PEERDROP_TEST_DIRECTORY_MODE__|testPauseAt|testQuotaAt|testBoundary' src/web/dist; then echo 'Test controls leaked into production build' >&2; exit 1; fi
 npm run build:test --workspace @peerdrop/web
 server_tests() { dotnet test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj --artifacts-path /tmp/peerdrop-build --no-build --nologo --logger "trx;LogFileName=server-${layer}.trx" --results-directory /workspace/test-artifacts/reports "$@"; }
 unit_tests() { npm run test:unit --workspace @peerdrop/web -- --reporter=default --reporter=json --outputFile=../../test-artifacts/reports/browser-unit.json; }

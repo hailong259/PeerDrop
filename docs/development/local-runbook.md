@@ -1,16 +1,17 @@
 # Local development and automated verification
 
-Run commands from the implementation checkout. The application uses one HTTPS browser origin; the frontend proxies API and SignalR to a loopback ASP.NET Core process. File bytes travel over the native WebRTC DataChannel. STUN URLs are optional configuration; TURN URLs and server file upload are unsupported.
+Run commands from the implementation checkout. Compose serves the frontend, API and SignalR from one origin. In local development, Vite proxies API and SignalR to a loopback ASP.NET Core process. File bytes travel over the native WebRTC DataChannel, using local ICE candidates and optional STUN servers.
 
-## One-command acceptance gate
+## Automated acceptance gates
 
 Requirements: PowerShell 7, Node/npm, Git and Docker Desktop running Linux containers. The runner downloads pinned SDK/browser dependencies when missing and verifies the SDK SHA-512. It owns the container, ephemeral CA, TLS keys, backend/frontend processes, D-Bus/Avahi services, browser profiles and synthetic files.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer All
+pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 ```
 
-This runs locked .NET restore/build, TypeScript checks, normal/test builds, server tests, frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. The normal build is checked for test-control leakage. Suites fail fast, with zero retries; missing prerequisites fail setup. The container trust store is disposable; Windows/user trust stores are untouched. No phone, router, tunnel or native OS dialog is required.
+`Test-Local.ps1` runs locked .NET restore/build, TypeScript checks, normal/test builds, server and frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. `Test-Compose.ps1` exercises the Production image over loopback HTTP, direct HTTPS with a disposable CA, and non-loopback HTTP. Both check the normal build for test-control leakage. The browser trust store belongs to the disposable container.
 
 The Docker image is `peerdrop-tests:pw1.65.0-sdk10.0.115` (Playwright 1.65.0, SDK 10.0.115, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
 
@@ -28,7 +29,7 @@ Use one `-TestFiles` filename from a native PowerShell CLI invocation, or pass a
 
 ## Evidence and fault boundaries
 
-`test-artifacts/reports/` contains server TRX, frontend-unit JSON, browser-suite JSON and the source manifest. The manifest hashes build/test inputs, including untracked source; the runner verifies they stayed unchanged during a gate. Documentation and generated artifacts are excluded. Browser JSON attachments identify runtime/profile, measured sizes, engine buffer counters and independently computed output hashes. `test-artifacts/runs/` holds owned process logs and synthetic files. Failure traces/screenshots are under `test-artifacts/playwright/`. These local artifacts and TLS keys are ignored by Git; the acceptance Markdown is retained source.
+`test-artifacts/reports/` contains server TRX, frontend-unit JSON, browser-suite JSON and the source manifest. Each Compose run writes its reports, source manifest and browser artifacts to a separate directory under `test-artifacts/compose/`. Both manifests hash the source, build definitions and tests, including untracked inputs, and report any input changes during the run. `test-artifacts/runs/` holds local process logs and synthetic files. Browser failure traces and screenshots for `Test-Local.ps1` are under `test-artifacts/playwright/`.
 
 Happy paths use real auth, SignalR WebSocket, RTC, hash workers, OPFS and IndexedDB. Controlled failures include dropped candidates, storage barriers/worker termination, corrupted frames, quota faults and backend-only restart. A bounded internal clock file exists only in the Testing host for real session/credential expiry; other environments reject it. The host clock is unchanged.
 
@@ -38,15 +39,43 @@ Each fixture starts and waits for its own backend/frontend instance. `app.backen
 
 ## Interactive local development
 
-Install the verified Windows SDK into ignored `.dotnet` as described in [local HTTPS setup](local-https.md), then:
+Install the verified Windows SDK into ignored `.dotnet` as described in the [local SDK and TLS setup](local-https.md). Build the app and start the launcher.
 
 ```powershell
 npm.cmd ci
 pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx
-pwsh -NoProfile -File scripts/Start-Local.ps1 -CertPem C:/certs/localhost.crt -KeyPem C:/certs/localhost.key
+pwsh -NoProfile -File scripts/Start-Local.ps1
 ```
 
-Supply a certificate already trusted by your browser with a matching SAN. The default origin is `https://localhost:5173`, backend `http://127.0.0.1:5080`. Configure an authorized STUN endpoint with `-StunUrls stun:your-server:3478`. Keep scheme, hostname, port and browser profile stable for recovery. The script restores its environment and stops its owned backend when the frontend exits. Interactive setup is optional and is not an acceptance gate.
+The default origin is `http://localhost:5173`. The backend runs at `http://127.0.0.1:5080`. To use HTTPS locally, pass a certificate the browser trusts and whose SAN matches the origin hostname.
+
+```powershell
+pwsh -NoProfile -File scripts/Start-Local.ps1 -PublicOrigin https://localhost:5173 -CertPem C:/certs/localhost.crt -KeyPem C:/certs/localhost.key
+```
+
+Pass `-StunUrls stun:your-server:3478` to configure a STUN server. Keep the scheme, hostname, port and browser profile stable to access previous transfers.
+
+## Compose deployment
+
+`docker compose up --build` starts one Production service over HTTP. The default public origin is `http://localhost:8080`. Set both the external port and the public origin when publishing on a different port. Set the public origin to a reachable LAN address or domain so a second device can open the invitation.
+
+```powershell
+$env:PEERDROP_HOST_PORT = '8080'
+$env:PeerDrop__PublicOrigin = 'http://192.168.1.10:8080'
+docker compose up --build
+```
+
+HTTP on a LAN address can pair via the invitation link. Browsers can require a secure context for the camera and persistent storage, and file receipt requires a writable directory picker. The app displays unavailable capabilities and blocks the affected action. A supported Chromium runtime can use the secure context provided by HTTP loopback.
+
+For direct HTTPS, put the certificate and key in `PEERDROP_CERT_DIR` under the names `localhost.crt` and `localhost.key`. Use a certificate whose SAN matches your public hostname and a key readable by the container's app user. Compose mounts the directory read-only.
+
+```powershell
+$env:PeerDrop__PublicOrigin = 'https://localhost:8080'
+$env:PEERDROP_CERT_DIR = 'C:/certs/peerdrop'
+docker compose -f compose.yaml -f compose.https.yaml up --build
+```
+
+For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL.
 
 ## Troubleshooting
 
@@ -54,7 +83,7 @@ Supply a certificate already trusted by your browser with a matching SAN. The de
 | --- | --- |
 | TLS/readiness failure | Docker is running; chosen ports are free; retain setup log. Do not bypass TLS validation. |
 | Direct connection fails | Inspect local candidate type/protocol/RTT from the connection panel; a missing stat remains unknown. No TURN/upload fallback is attempted. |
-| Signaling unavailable mid-file | Keep both pages visible. A healthy approved DataChannel can finish; a new file or negotiation needs a fresh valid session. |
+| Signaling unavailable mid-file | Keep both pages visible. The current approved file can finish on a healthy DataChannel. The next file waits for signaling authorization. |
 | Browser reopened | Re-pair if needed, choose the history record, then reselect the original source. Both full source hash and receiver prefix are checked. |
 | Download started | Verify the downloaded file, then explicitly confirm saved. The retained browser copy is removed only on request. |
 | Storage missing/locked/full | Keep the source; close a competing writer or free space. Deleted browser data cannot be resumed. |

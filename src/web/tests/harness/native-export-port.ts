@@ -1,6 +1,7 @@
 import type {NativeExportPort} from '../../src/features/storage/export';
 export type SandboxMode='sandbox'|'cancel'|'quota'|'close-fail';
 let lastDestination:FileSystemFileHandle|undefined,collectionUrl:string|undefined;
+export function rememberSandboxDestination(handle:FileSystemFileHandle){lastDestination=handle;}
 export function sandboxNativePort(mode:SandboxMode):NativeExportPort{return {async chooseDestination(){
   if(mode==='cancel')throw new DOMException('Injected picker cancellation','AbortError');
   const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('peerdrop-export-sandbox',{create:true});

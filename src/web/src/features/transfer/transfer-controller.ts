@@ -12,6 +12,7 @@ import type {ControlEvent} from './resume';
 import {resumeRecord,sameManifest,validateResumeSource} from './resume';
 import {hashSource} from './hashing';
 import type {TransferPermit} from '../pairing/session-types';
+import type {BatchMessage} from './batch-types';
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
   channel:RTCDataChannel;epoch:string;storage:StoragePort;
@@ -19,13 +20,19 @@ export interface TransferDependencies {
   authorizeOffer:(transferId:string)=>Promise<TransferPermit>;
   onOffer:(manifest:FileManifest)=>void;onProgress:(progress:TransferProgress)=>void;
   onResumeOffer?:(record:TransferRecord)=>void;
+  onBatchMessage?:(message:BatchMessage)=>void;
+  onProtocolUnavailable?:(code:string)=>void;
+  allowIncomingOffer?:(manifest:FileManifest)=>boolean;
   canAuthorize?:()=>boolean;
   maxMessageBytes?:number;
   prepare?:(file:File,signal:AbortSignal,onProgress:(bytes:number)=>void)=>Promise<FileManifest>;
 }
 export interface TransferController {
   readonly metrics:TransferMetrics;readonly progress:TransferProgress|null;
-  offer(file:File):Promise<void>;onPermit(permit:TransferPermit):void;accept(id:string):Promise<void>;reject(id:string):void;
+  readonly protocolMessageLimit:number;
+  waitForProtocol(signal?:AbortSignal):Promise<void>;
+  sendBatch(message:BatchMessage):void;
+  offer(file:File,transferId?:string):Promise<void>;onPermit(permit:TransferPermit):void;accept(id:string):Promise<void>;reject(id:string,code?:string):void;
   requestResume(record:TransferRecord):Promise<void>;resume(file:File,record:TransferRecord):Promise<void>;handleControlEvent(event:ControlEvent):void;
   pause():void;continueCurrent():void;cancel(keepPartial:boolean):Promise<void>;dispose():void;
 }
@@ -50,7 +57,7 @@ class Controller implements TransferController {
       if(!sameManifest(record.manifest,recovered.manifest))throw new Error('MANIFEST_MISMATCH');
       a.record=resumeRecord(recovered.manifest,recovered.checkpoint.durableOffset);a.durable=a.received=a.queued=a.record.checkpoint.durableOffset;this.publish();
       this.ensureAuthority();const permit=await this.deps.authorizeOffer(a.id);this.current(a);if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
-      await waitForChange(()=>this.protocolReady,this.changes,a.abort.signal);this.current(a);a.stage='awaiting-consent';this.publish();
+      await this.waitForProtocol(a.abort.signal);this.current(a);a.stage='awaiting-consent';this.publish();
       this.control({type:'RESUME_OFFER',epoch:this.deps.epoch,manifest:a.manifest!,permitId:permit.permitId,durableOffset:a.durable});
     }catch(error){if(a.abort.signal.aborted)await this.afterAbortedStorage(a);else this.fail(this.code(error));throw error;}finally{a.storagePending=false;}
   }
@@ -73,12 +80,13 @@ class Controller implements TransferController {
   }
   readonly metrics:TransferMetrics={engineBufferBytes:0,maxEngineBufferBytes:0,outstandingBytes:0,maxOutstandingBytes:0,bufferWaits:0,binaryFramesSent:0,maxHashBufferBytes:0,maxStorageBufferBytes:0};
   progress:TransferProgress|null=null;
-  private active?:Active;private disposed=false;private protocolReady=false;private maxMessage:number;
+  private active?:Active;private disposed=false;private protocolReady=false;private peerHelloAccepted=false;private protocolUnavailable=false;private maxMessage:number;
   private changes=new EventTarget();private lifetime=new AbortController();private memory=new Map<string,number>();
   private chain=Promise.resolve();private queuedMessages=0;private queuedBytes=0;
   private permits=new Map<string,{permit:TransferPermit;deadline:number}>();private used=new Map<string,number>();
   private waiting?:{offer:PermitMessage;timer:ReturnType<typeof setTimeout>};
   private protocolTimer:ReturnType<typeof setTimeout>;
+  private protocolRetry:ReturnType<typeof setInterval>;
   private unsubscribeBuffer?:()=>void;
   private progressPublisher:ProgressPublisher;private rates=new ProgressRateEstimator();
   constructor(private deps:TransferDependencies){
@@ -90,8 +98,33 @@ class Controller implements TransferController {
     });
     this.unsubscribeBuffer=deps.storage.onBuffer?.(bytes=>{this.metrics.maxStorageBufferBytes=Math.max(this.metrics.maxStorageBufferBytes,bytes);this.setMemory('storage-read',bytes);});
     deps.channel.binaryType='arraybuffer';deps.channel.addEventListener('message',this.message);deps.channel.addEventListener('close',this.closed);deps.channel.addEventListener('error',this.closed);
-    this.protocolTimer=setTimeout(()=>{if(!this.protocolReady)this.fail('PROTOCOL_TIMEOUT');},10000);
-    this.control({type:'HELLO',epoch:deps.epoch,protocolVersion:1,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});
+    this.protocolTimer=setTimeout(()=>{if(!this.protocolReady)this.rejectProtocol();},5000);
+    this.protocolRetry=setInterval(()=>{
+      if(this.protocolReady||this.protocolUnavailable||this.deps.channel.readyState!=='open')return;
+      try{this.hello();}catch{this.rejectProtocol();}
+    },300);
+    this.hello();
+  }
+  private hello(){
+    this.control({type:'HELLO',epoch:this.deps.epoch,protocolVersion:2,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});
+  }
+  private clearProtocolTimers(){clearTimeout(this.protocolTimer);clearInterval(this.protocolRetry);}
+  get protocolMessageLimit(){return this.maxMessage;}
+  async waitForProtocol(signal:AbortSignal=this.lifetime.signal){
+    await waitForChange(()=>this.protocolReady||this.protocolUnavailable,this.changes,signal);
+    if(this.protocolUnavailable)throw new Error('PROTOCOL_UNSUPPORTED');
+  }
+  sendBatch(message:BatchMessage){
+    if((!this.protocolReady&&!this.peerHelloAccepted)||message.epoch!==this.deps.epoch)throw new Error('PROTOCOL_REQUIRED');
+    this.control(message);
+  }
+  private rejectProtocol(){
+    if(this.protocolUnavailable)return;
+    this.clearProtocolTimers();
+    this.protocolUnavailable=true;
+    this.changed();
+    this.deps.onProtocolUnavailable?.('PROTOCOL_UNSUPPORTED');
+    this.fail('PROTOCOL_UNSUPPORTED',false);
   }
   private setMemory(key:string,bytes:number){this.memory.set(key,bytes);this.metrics.engineBufferBytes=[...this.memory.values()].reduce((sum,n)=>sum+n,0);this.metrics.maxEngineBufferBytes=Math.max(this.metrics.maxEngineBufferBytes,this.metrics.engineBufferBytes);}
   private changed(){this.changes.dispatchEvent(new Event('change'));}
@@ -115,16 +148,17 @@ class Controller implements TransferController {
   private newActive(id:string,mode:'send'|'receive',manifest?:FileManifest):Active{
     this.active?.abort.abort();const active:Active={id,mode,manifest,abort:new AbortController(),stage:mode==='send'?'preparing':'awaiting-consent',queued:0,received:0,durable:0,credit:CREDIT_BYTES,accepted:false,accepting:false,stored:false,paused:false};this.active=active;this.publish();return active;
   }
-  async offer(file:File){
+  async offer(file:File,transferId=crypto.randomUUID()){
     if(this.disposed||this.lifetime.signal.aborted||this.deps.channel.readyState!=='open')throw new Error('CHANNEL_CLOSED');
     if(this.busy())throw new Error('TRANSFER_BUSY');
     this.ensureAuthority();
-    const a=this.newActive(crypto.randomUUID(),'send');a.file=file;this.publish();
+    if(!isUuid(transferId))throw new Error('TRANSFER_ID_INVALID');
+    const a=this.newActive(transferId,'send');a.file=file;this.publish();
     try{
       const prepared=await(this.deps.prepare?this.deps.prepare(file,a.abort.signal,()=>{}):prepareManifest(file,a.abort.signal,()=>{},bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);}));this.current(a);a.manifest={...prepared,transferId:a.id};
       this.ensureAuthority();const permit=await this.deps.authorizeOffer(a.id);this.current(a);
       if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
-      await waitForChange(()=>this.protocolReady,this.changes,a.abort.signal);this.current(a);
+      await this.waitForProtocol(a.abort.signal);this.current(a);
       a.stage='awaiting-consent';this.publish();this.control({type:'FILE_OFFER',epoch:this.deps.epoch,manifest:a.manifest,permitId:permit.permitId});
     }catch(error){if(!a.abort.signal.aborted)this.fail(this.code(error));throw error;}
   }
@@ -156,7 +190,13 @@ class Controller implements TransferController {
     this.permits.delete(offer.permitId);
     if(cached.deadline<=Date.now()||!this.validPermit(cached.permit,id,false)){this.control({type:'FILE_REJECT',epoch:this.deps.epoch,transferId:id,code:'PERMIT_INVALID'});return;}
     if(this.used.size>=64)throw new Error('PERMIT_LIMIT');this.used.set(offer.permitId,cached.deadline);
-    if(offer.type==='FILE_OFFER'){this.newActive(id,'receive',offer.manifest);this.deps.onOffer(offer.manifest);return;}
+    if(offer.type==='FILE_OFFER'){
+      if(this.deps.allowIncomingOffer&&!this.deps.allowIncomingOffer(offer.manifest)){
+        this.control({type:'FILE_REJECT',epoch:this.deps.epoch,transferId:id,code:'BATCH_CONSENT_REQUIRED'});
+        return;
+      }
+      this.newActive(id,'receive',offer.manifest);this.deps.onOffer(offer.manifest);return;
+    }
     if(offer.type==='RESUME_OFFER'){
       const record=resumeRecord(offer.manifest,offer.durableOffset);
       if(!this.deps.onResumeOffer){this.control({type:'FILE_REJECT',epoch:this.deps.epoch,transferId:id,code:'RESUME_UNSUPPORTED'});return;}
@@ -168,17 +208,25 @@ class Controller implements TransferController {
   async accept(id:string){
     const a=this.active;if(!a||a.mode!=='receive'||a.id!==id||a.accepted||a.accepting||a.stage!=='awaiting-consent')throw new Error('CONSENT_INVALID');
     a.accepting=true;
-    try{a.storagePending=true;await this.deps.storage.create(a.manifest!);a.stored=true;a.storagePending=false;this.current(a);a.accepted=true;a.stage='transferring';this.publish();this.control({type:'FILE_ACCEPT',...this.identity(a),durableOffset:0,creditBytes:CREDIT_BYTES});}
+    try{
+      if(this.deps.allowIncomingOffer&&!this.deps.allowIncomingOffer(a.manifest!)){this.reject(id,'BATCH_CONSENT_REQUIRED');return;}
+      a.storagePending=true;
+      await this.deps.storage.create(a.manifest!);
+      a.stored=true;a.storagePending=false;this.current(a);
+      if(this.deps.allowIncomingOffer&&!this.deps.allowIncomingOffer(a.manifest!)){this.reject(id,'BATCH_CONSENT_REQUIRED');return;}
+      a.accepted=true;a.stage='transferring';this.publish();
+      this.control({type:'FILE_ACCEPT',...this.identity(a),durableOffset:0,creditBytes:CREDIT_BYTES});
+    }
     catch(error){if(a.abort.signal.aborted)await this.afterAbortedStorage(a);else this.fail(this.code(error));throw error;}finally{a.storagePending=false;}
   }
-  reject(id:string){const a=this.active;if(!a||a.id!==id||(a.mode!=='receive'&&!a.resuming)||a.accepted)return;this.control({type:'FILE_REJECT',...this.identity(a),code:'USER_REJECTED'});a.stage='cancelled';a.abort.abort();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});}
+  reject(id:string,code='USER_REJECTED'){const a=this.active;if(!a||a.id!==id||(a.mode!=='receive'&&!a.resuming)||a.accepted)return;this.control({type:'FILE_REJECT',...this.identity(a),code});a.stage='cancelled';a.abort.abort();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});}
   private message=(event:MessageEvent)=>{
     if(this.disposed)return;const value:unknown=event.data;
     const length=typeof value==='string'?value.length>CONTROL_BYTES?Infinity:new TextEncoder().encode(value).length:value instanceof ArrayBuffer?value.byteLength:Infinity;
     if(length>(typeof value==='string'?CONTROL_BYTES:this.maxMessage)||this.queuedMessages>=512||this.queuedBytes+length>5*BLOCK_BYTES){this.fail('RECEIVE_QUEUE_LIMIT');return;}
     let parsed:ControlMessage|undefined;
     if(typeof value==='string'){
-      try{parsed=parseControl(value);}catch(error){this.fail(this.code(error));return;}
+      try{parsed=parseControl(value,this.maxMessage);}catch(error){this.fail(this.code(error));return;}
       const a=this.active;
       // File control must remain responsive while a worker write/flush is
       // awaiting completion. It never advances bytes or durable credit.
@@ -198,10 +246,20 @@ class Controller implements TransferController {
   private async handle(message:ControlMessage){
     if(message.epoch!==this.deps.epoch)return;
     if(message.type==='HELLO'||message.type==='ACCEPT_PROTOCOL'){
-      this.maxMessage=Math.min(this.maxMessage,message.maxMessageBytes);this.protocolReady=true;clearTimeout(this.protocolTimer);this.changed();
-      if(message.type==='HELLO')this.control({type:'ACCEPT_PROTOCOL',epoch:this.deps.epoch,protocolVersion:1,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});return;
+      if(message.protocolVersion!==2){this.rejectProtocol();return;}
+      if(!this.protocolReady)this.maxMessage=Math.min(this.maxMessage,message.maxMessageBytes);
+      if(message.type==='HELLO'){
+        this.control({type:'ACCEPT_PROTOCOL',epoch:this.deps.epoch,protocolVersion:2,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});
+        this.peerHelloAccepted=true;
+      }else{
+        this.protocolReady=true;
+        this.clearProtocolTimers();
+        this.changed();
+      }
+      return;
     }
-    if(!this.protocolReady)throw new Error('PROTOCOL_REQUIRED');
+    if(!this.protocolReady&&!this.peerHelloAccepted)throw new Error('PROTOCOL_REQUIRED');
+    if('batchId' in message){this.deps.onBatchMessage?.(message);return;}
     if(message.type==='FILE_OFFER'||message.type==='RESUME_OFFER'||message.type==='RESUME_ACCEPT'){await this.incomingOffer(message);return;}
     const a=this.active;
     if(!a||!('transferId' in message)||message.transferId!==a.id||terminal(a.stage))return;
@@ -299,10 +357,17 @@ class Controller implements TransferController {
   }
   private closed=()=>{
     this.progressPublisher.stop();
+    if(!this.protocolReady&&!this.protocolUnavailable){
+      this.protocolUnavailable=true;
+      this.clearProtocolTimers();
+      this.deps.onProtocolUnavailable?.('PROTOCOL_UNSUPPORTED');
+    }
+    this.lifetime.abort(new Error('CHANNEL_CLOSED'));
+    this.changed();
     const a=this.active;if(!a||terminal(a.stage))return;a.paused=true;a.stage='paused';a.abort.abort(new Error('CHANNEL_CLOSED'));this.publish();this.changed();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});
   };
   dispose(){
-    if(this.disposed)return;this.disposed=true;clearTimeout(this.protocolTimer);if(this.waiting)clearTimeout(this.waiting.timer);this.waiting=undefined;
+    if(this.disposed)return;this.disposed=true;this.clearProtocolTimers();if(this.waiting)clearTimeout(this.waiting.timer);this.waiting=undefined;
     this.active?.abort.abort(new Error('TRANSFER_DISPOSED'));this.lifetime.abort();this.changed();
     this.progressPublisher.stop();
     this.deps.channel.removeEventListener('message',this.message);this.deps.channel.removeEventListener('close',this.closed);this.deps.channel.removeEventListener('error',this.closed);

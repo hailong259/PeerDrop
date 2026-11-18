@@ -1,3 +1,4 @@
+import {joinViaInvitation} from '../harness/fixtures/peer-pair';
 import { test,expect } from '../harness/fixtures/local-app';
 import jsQR from 'jsqr';
 import {PNG} from 'pngjs';
@@ -6,7 +7,7 @@ test('two_devices_pair_only_after_owner_approval',async({app})=>{
   const peers=await app.createPeers();const {owner,guest}=peers;
   await owner.getByRole('button',{name:'Tạo phiên'}).click();
   const code=await owner.getByTestId('pair-code').innerText();expect(code).toMatch(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}$/);
-  await guest.getByLabel('Mã ghép đôi').fill(code);await guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(owner,guest);
   await expect(guest.getByTestId('pair-status')).toHaveAttribute('data-state','pending');
   await expect(owner.getByTestId('pending-peer')).toHaveCount(1);
   await owner.getByTestId('approve-peer').click();
@@ -18,14 +19,14 @@ test('two_devices_pair_only_after_owner_approval',async({app})=>{
 test('third_device_is_denied',async({app})=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
   const code=await peers.owner.getByTestId('pair-code').innerText();
-  await peers.guest.getByLabel('Mã ghép đôi').fill(code);await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);
   await peers.owner.getByTestId('approve-peer').click();await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','paired');
-  const third=await app.createExtraPeer('third');await third.getByLabel('Mã ghép đôi').fill(code);await third.getByRole('button',{name:'Tham gia'}).click();
+  const third=await app.createExtraPeer('third');await third.goto(app.origin+'/?code='+code);
   await expect(third.getByRole('alert')).toHaveAttribute('data-error-code','INVITATION_INVALID');
   await expect(third.getByTestId('pair-status')).not.toHaveAttribute('data-state','paired');
 });
 
-test('qr_and_typed_code_join_same_session',async({app},testInfo)=>{
+test('qr_encodes_canonical_invitation_and_joins_same_session',async({app},testInfo)=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
   const code=await peers.owner.getByTestId('pair-code').innerText();
   const invitation=await peers.owner.getByTestId('invitation-link').getAttribute('href');
@@ -39,8 +40,7 @@ test('qr_and_typed_code_join_same_session',async({app},testInfo)=>{
   const cookie=(await peers.ownerContext.cookies()).find(c=>c.name==='__Host-peerdrop')!;
   expect(invitation).not.toContain(cookie.value);expect(await peers.owner.content()).not.toContain(cookie.value);
   await peers.guest.goto(decoded!.data);await expect(peers.guest).toHaveURL(app.origin+'/');
-  await expect(peers.guest.getByLabel('Mã ghép đôi')).toHaveValue(code);
-  await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','pending');
   await peers.owner.getByTestId('approve-peer').click();await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','paired');
 });
 
@@ -48,7 +48,7 @@ test('refresh_invalidates_old_code',async({app})=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
   const previous=await peers.owner.getByTestId('pair-code').innerText();await peers.owner.getByRole('button',{name:'Đổi mã'}).click();
   await expect(peers.owner.getByTestId('pair-code')).not.toHaveText(previous);
-  await peers.guest.getByLabel('Mã ghép đôi').fill(previous);await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await peers.guest.goto(app.origin+'/?code='+previous);
   await expect(peers.guest.getByRole('alert')).toHaveAttribute('data-error-code','INVITATION_INVALID');
   await expect(peers.guest.getByRole('alert')).toContainText('Mã mời');
 });
@@ -56,8 +56,7 @@ test('refresh_invalidates_old_code',async({app})=>{
 test('device_label_is_rendered_as_text',async({app})=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
   await peers.guest.getByLabel('Tên thiết bị').fill('<img src=x onerror="window.labelExecuted=true">');
-  await peers.guest.getByLabel('Mã ghép đôi').fill(await peers.owner.getByTestId('pair-code').innerText());
-  await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);
   await expect(peers.owner.getByTestId('pending-peer')).toContainText('<img src=x onerror="window.labelExecuted=true">');
   expect(await peers.owner.evaluate(()=>Reflect.get(window,'labelExecuted'))).toBeUndefined();
   await expect(peers.owner.getByTestId('pending-peer').locator('img')).toHaveCount(0);
@@ -65,8 +64,7 @@ test('device_label_is_rendered_as_text',async({app})=>{
 
 test('owner_rejection_resolves_guest_pending_state',async({app})=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
-  await peers.guest.getByLabel('Mã ghép đôi').fill(await peers.owner.getByTestId('pair-code').innerText());
-  await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','pending');
   await peers.owner.getByRole('button',{name:'Từ chối'}).click();
   await expect(peers.guest.getByRole('alert')).toHaveAttribute('data-error-code','OWNER_REJECTED');

@@ -1,0 +1,14 @@
+services:
+  peerdrop:
+    environment:
+      URLS: https://+:8080
+      PeerDrop__PublicOrigin: ${PeerDrop__PublicOrigin:-https://localhost:8080}
+      Kestrel__Certificates__Default__Path: /run/peerdrop-certs/localhost.crt
+      Kestrel__Certificates__Default__KeyPath: /run/peerdrop-certs/localhost.key
+    volumes:
+      - type: bind
+        source: ${PEERDROP_CERT_DIR:?Set PEERDROP_CERT_DIR to the directory containing localhost.crt and localhost.key}
+        target: /run/peerdrop-certs
+        read_only: true
+        bind:
+          create_host_path: false

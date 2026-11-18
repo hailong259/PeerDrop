@@ -45,6 +45,7 @@ export class OpfsClient implements StoragePort {
   getFile(id:string){return this.call<File>('getFile',[id]);}
   get(id:string){return this.call<TransferRecord|null>('get',[id]);}
   setStage(id:string,stage:TransferStage){return this.call<TransferRecord>('setStage',[id,stage]);}
+  markSaved(id:string,savedFileName:string){return this.call<TransferRecord>('markSaved',[id,savedFileName]);}
   list(){return this.call<TransferRecord[]>('list');}
   close(id:string){return this.call<void>('close',[id]);}
   discard(id:string){return this.call<void>('discard',[id]);}

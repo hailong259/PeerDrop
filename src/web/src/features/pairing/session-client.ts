@@ -10,7 +10,7 @@ export class SessionClient {
       this.token=reply.csrfToken;return reply;
     }).finally(()=>{this.bootstrapInFlight=undefined;});
   }
-  create(){return this.post<CreateSessionReply>('/api/sessions');}
+  create(label=''){return this.post<CreateSessionReply>('/api/sessions',{label});}
   join(code:string,label=''){return this.post<JoinRequestView>('/api/join-requests',{code,label});}
   approve(sessionId:string,requestId:string){return this.post<SessionView>(`/api/sessions/${encodeURIComponent(sessionId)}/requests/${encodeURIComponent(requestId)}/approve`);}
   reject(sessionId:string,requestId:string){return this.post<void>(`/api/sessions/${encodeURIComponent(sessionId)}/requests/${encodeURIComponent(requestId)}/reject`);}

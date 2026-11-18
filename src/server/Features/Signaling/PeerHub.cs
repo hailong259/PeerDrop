@@ -16,6 +16,7 @@ public sealed class PeerHub(SignalRConnections connections) : Hub<IPeerClient>
     public Task RelayIce(IceEnvelope envelope) => connections.RelayIceAsync(Context, envelope);
     public Task Heartbeat(Guid sessionId) { connections.Heartbeat(Context, sessionId); return Task.CompletedTask; }
     public Task<TransferPermit> AuthorizeFileOffer(Guid sessionId, Guid transferId) => connections.AuthorizeFileOfferAsync(Context, sessionId, transferId);
+    public Task<BatchOfferPermit> AuthorizeBatchOffer(Guid sessionId, Guid batchId) => connections.AuthorizeBatchOfferAsync(Context, sessionId, batchId);
 }
 
 public sealed class PeerHubErrors : IHubFilter

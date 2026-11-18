@@ -8,6 +8,7 @@ import {prepareManifest} from '../../src/features/transfer/manifest';
 import {storageHost} from './storage-host';
 import {transferHost} from './transfer-host';
 import {exportHost} from './export-host';
+import {batchTransferHost} from './batch-transfer-host';
 interface RtcProbe {controller?:PeerConnectionController;channel?:RTCDataChannel;epoch?:string;state:ConnectionState;reason?:string;session:SessionView;recordMessages:boolean;received:(string|number[])[];events:{candidates:string[];iceErrors:number[];states:string[];nativeErrors:{operation:string;name:string}[];channels:unknown[]}}
 // Built only by Vite's test mode; integration tests call the real product modules.
 const harness={ready:true,control:undefined as undefined|{api:SessionClient;signaling:SignalingClient;actorId:string;receivedSdp:SdpEnvelope[]},rtc:undefined as RtcProbe|undefined,
@@ -64,4 +65,4 @@ const harness={ready:true,control:undefined as undefined|{api:SessionClient;sign
   const worker=new Worker(url);URL.revokeObjectURL(url);
   await new Promise<void>((resolve,reject)=>{worker.onmessage=event=>event.data.ok?resolve():reject(new Error(event.data.error));worker.onerror=reject;worker.postMessage(name);});
 }};
-Object.assign(window,{peerDropHarness:Object.assign(harness,storageHost,transferHost,exportHost)});
+Object.assign(window,{peerDropHarness:Object.assign(harness,storageHost,transferHost,exportHost,batchTransferHost)});

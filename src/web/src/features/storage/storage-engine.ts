@@ -59,6 +59,14 @@ export class DurableStorage implements StoragePort {
     if(!transferStages.includes(stage))throw new StorageError('STORAGE_STAGE_INVALID');
     const record={...await this.record(id),stage,updatedAt:Date.now()};await this.journal.put(record);return record;
   }
+  async markSaved(id:string,savedFileName:string){
+    const current=await this.record(id);
+    if(current.checkpoint.durableOffset!==current.manifest.size||!['verified','exporting','saved'].includes(current.stage))
+      throw new StorageError('EXPORT_UNVERIFIED');
+    const record:TransferRecord={...current,stage:'saved',savedFileName,updatedAt:Date.now()};
+    await this.journal.put(record);
+    return record;
+  }
   async close(id:string){const file=this.files.get(id);if(file){this.files.delete(id);await file.release();}}
   async discard(id:string){
     const record=await this.record(id),file=await this.file(record,true);

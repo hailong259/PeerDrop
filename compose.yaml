@@ -1,0 +1,11 @@
+services:
+  peerdrop:
+    build: .
+    ports:
+      - "${PEERDROP_HOST_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      URLS: http://+:8080
+      PeerDrop__PublicOrigin: ${PeerDrop__PublicOrigin:-http://localhost:8080}
+      PeerDrop__StunUrls__0:
+      PeerDrop__TrustedProxies__0:

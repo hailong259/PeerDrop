@@ -1,3 +1,4 @@
+import {joinViaInvitation} from '../harness/fixtures/peer-pair';
 import {test,expect} from '../harness/fixtures/local-app';
 
 test('reports_actual_browser_capabilities_and_unsupported_state',async({app},testInfo)=>{
@@ -17,10 +18,16 @@ test('reports_actual_browser_capabilities_and_unsupported_state',async({app},tes
 
 test('compatible_browser_pairs_over_real_websocket_after_approval',async({app})=>{
   const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
-  await peers.guest.getByLabel('Mã ghép đôi').fill(await peers.owner.getByTestId('pair-code').innerText());
-  await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','pending');
   await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state','paired');
   expect(peers.ownerSockets.some(url=>url.startsWith('wss:')&&url.includes('/hubs/peer'))).toBe(true);
+});
+test('missing_camera_explains_scan_via_external_app', async ({app}) => {
+  const {guest} = await app.createPeers();
+  await guest.evaluate(() => Object.defineProperty(navigator,'mediaDevices',{value:undefined, configurable:true}));
+  await guest.getByRole('button',{name:'Bật camera quét QR'}).click();
+  await expect(guest.getByRole('alert')).toHaveAttribute('data-error-code','CAMERA_UNAVAILABLE');
+  await expect(guest.getByRole('alert')).toContainText('app camera');
 });

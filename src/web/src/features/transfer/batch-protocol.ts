@@ -1,0 +1,47 @@
+import {BATCH_MAX_FILES,type BatchMessage} from './batch-types';
+import {BLOCK_BYTES,CONTROL_BYTES,byteString,exactKeys,isObject,isUint,isUuid,requireProtocol} from './protocol-validation';
+
+export function parseBatchValue(value:unknown):BatchMessage {
+  requireProtocol(isObject(value)&&isUuid(value.batchId)&&isUuid(value.epoch));
+  const keys=['type','epoch','batchId'];
+  switch(value.type){
+    case 'BATCH_OFFER': {
+      requireProtocol(isUuid(value.permitId)&&Array.isArray(value.entries)&&value.entries.length>=1&&value.entries.length<=BATCH_MAX_FILES);
+      const seen=new Set<string>();let total=0;
+      for(const entry of value.entries){
+        requireProtocol(isObject(entry)&&isUuid(entry.transferId)&&!seen.has(entry.transferId));
+        exactKeys(entry,['transferId','name','size']);
+        requireProtocol(byteString(entry.name,1024)&&isUint(entry.size)&&Math.ceil(entry.size/BLOCK_BYTES)<=0x100000000);
+        seen.add(entry.transferId);total+=entry.size;requireProtocol(Number.isSafeInteger(total));
+      }
+      keys.push('permitId','entries');break;
+    }
+    case 'BATCH_ACCEPT':case 'BATCH_CANCEL':case 'BATCH_DONE':break;
+    case 'BATCH_REJECT':requireCode(value.code);keys.push('code');break;
+    case 'BATCH_FILE_SAVED':
+      requireProtocol(isUuid(value.transferId));requireIndex(value.index);keys.push('transferId','index');
+      if('holdQueue' in value){requireProtocol(value.holdQueue===true);keys.push('holdQueue');}
+      break;
+    case 'BATCH_STOP':requireIndex(value.index);requireCode(value.code);keys.push('index','code');break;
+    case 'BATCH_CONTINUE':requireIndex(value.index);keys.push('index');break;
+    default:throw new Error('PROTOCOL_UNSUPPORTED');
+  }
+  exactKeys(value,keys);
+  return value as unknown as BatchMessage;
+}
+
+function requireCode(value:unknown){
+  requireProtocol(typeof value==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value));
+}
+function requireIndex(value:unknown){
+  requireProtocol(isUint(value)&&value<BATCH_MAX_FILES);
+}
+export function parseBatchMessage(raw:string,negotiatedMax:number):BatchMessage{
+  requireProtocol(byteString(raw,Math.min(CONTROL_BYTES,negotiatedMax)),'CONTROL_TOO_LARGE');
+  let value:unknown;
+  try{value=JSON.parse(raw);}catch{throw new Error('PROTOCOL_INVALID');}
+  return parseBatchValue(value);
+}
+export function serializeBatchMessage(message:BatchMessage,negotiatedMax:number):string {
+  const raw=JSON.stringify(message);parseBatchMessage(raw,negotiatedMax);return raw;
+}

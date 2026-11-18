@@ -34,7 +34,7 @@ pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx
 npm.cmd ci
 npm.cmd run typecheck --workspace @peerdrop/web
 npm.cmd run build --workspace @peerdrop/web
-pwsh -NoProfile -File scripts/Start-Local.ps1 -CertPem C:/path/localhost.crt -KeyPem C:/path/localhost.key -StunUrls stun:your-authorized-server:3478
+pwsh -NoProfile -File scripts/Start-Local.ps1 -PublicOrigin https://localhost:5173 -CertPem C:/path/localhost.crt -KeyPem C:/path/localhost.key -StunUrls stun:your-authorized-server:3478
 ```
 
 The frontend serves HTTPS on the configured PublicOrigin port (default 5173), proxies API/hub/health to HTTP loopback 5080, and forwards host/protocol. The backend trusts loopback proxies only and validates the public Host and exact Origin. Supply a certificate already trusted by the browser runtime, with SANs for the chosen hostname; the script does not install trust or generate keys. Stop the frontend to stop its owned backend process. STUN is configuration supplied by the operator; no TURN endpoint is accepted. An empty STUN list supports local host candidates only.

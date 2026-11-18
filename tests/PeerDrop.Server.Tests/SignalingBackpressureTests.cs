@@ -84,6 +84,7 @@ public sealed class SignalingBackpressureTests
         public Task SdpReceived(SdpEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task IceReceived(IceEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task FileOfferAuthorized(TransferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task BatchOfferAuthorized(BatchOfferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task ControlSessionExpired(Guid sessionId, string reason, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task UserClosedSession(Guid sessionId, CancellationToken cancellationToken = default) { UserCloseCount++; return Task.CompletedTask; }
         public Task CredentialInvalidated(string reason, CancellationToken cancellationToken = default)

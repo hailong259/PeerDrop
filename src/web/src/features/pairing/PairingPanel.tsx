@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {ApiError,SessionClient} from './session-client';
 import {SignalingClient} from './signalr-client';
 import type {Invitation,JoinRequestView,SessionView} from './session-types';
+import {parseInvitationUrl} from './invitation-link';
 
 interface Props {
   api:SessionClient;signaling:SignalingClient;
@@ -10,12 +11,15 @@ interface Props {
   onUserClose?:()=>void;
   onControlReset?:()=>void;canResetControl?:boolean;
 }
-const normalize=(code:string)=>code.trim().toUpperCase().slice(0,5);
 const codeOf=(error:unknown)=>error instanceof ApiError?error.code:'REQUEST_FAILED';
+const labelKey = 'peerdrop-device-label';
+function savedLabel() {
+  try { return localStorage.getItem(labelKey) ?? 'Thiết bị của tôi'; } catch { return 'Thiết bị của tôi'; }
+}
 const messages:Record<string,string>={
   INVITATION_INVALID:'Mã mời không hợp lệ hoặc đã hết hạn. Hãy kiểm tra mã mới.',
   OWNER_REJECTED:'Chủ phiên đã từ chối yêu cầu ghép đôi.',
-  INVITATION_REFRESHED:'Chủ phiên đã đổi mã. Hãy nhập mã mời mới.',
+  INVITATION_REFRESHED:'Chủ phiên đã đổi mã. Hãy quét QR mới.',
   SESSION_PAIRED:'Phiên đã ghép đôi với một thiết bị khác.',
   OWNER_CLOSED:'Chủ phiên đã đóng lời mời.',
   REQUEST_EXPIRED:'Yêu cầu đã hết hạn. Hãy gửi lại yêu cầu ghép đôi.',
@@ -29,7 +33,9 @@ const messages:Record<string,string>={
   CREDENTIAL_EXPIRED:'Phiên trình duyệt đã hết hạn. Hãy kết nối lại.',
   CREDENTIAL_ROTATED:'Thông tin phiên đã được làm mới. Đang kết nối lại.',
   CONNECTION_REPLACED:'Một tab khác đang sử dụng phiên điều phối của trình duyệt này.',
-  SELF_JOIN:'Mã này thuộc thiết bị của bạn. Hãy nhập mã từ thiết bị còn lại.',
+  SELF_JOIN:'Mã này thuộc thiết bị của bạn. Hãy quét QR trên thiết bị còn lại.',
+  QR_INVITATION_INVALID:'QR này không chứa lời mời hợp lệ của PeerDrop tại địa chỉ hiện tại.',
+  CAMERA_UNAVAILABLE:'Trang này không mở được camera. Hãy quét QR bằng app camera của thiết bị rồi mở liên kết.',
   DEVICE_LABEL_TOO_LONG:'Tên thiết bị tối đa 64 ký tự.',
   CSRF_REJECTED:'Không thể xác thực yêu cầu. Hãy tải lại trang và thử lại.'
 };
@@ -41,17 +47,31 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   const [invitation,setInvitation]=useState<Invitation|null>(null);const [qr,setQr]=useState('');
   const [pending,setPending]=useState<JoinRequestView|null>(null);const pendingRef=useRef<JoinRequestView|null>(null);
   const [requests,setRequests]=useState<JoinRequestView[]>([]);const resolutions=useRef(new Map<string,string>());
-  const [code,setCode]=useState('');const [label,setLabel]=useState('Thiết bị của tôi');
+  const [label,setLabel]=useState(savedLabel);
+  const [startupInvite,setStartupInvite]=useState<{code:string|null}|null>(null);
+  const [retryInvite,setRetryInvite]=useState<string|null>(null);
+  const [scanning,setScanning]=useState(false);
+  const scanner=useRef<AbortController|null>(null);
+  const camera=useRef<HTMLVideoElement>(null);
+  const enlargedQr=useRef<HTMLDialogElement>(null);
+  const joining=useRef(false);
+  const usedStartupInvite=useRef(false);
   const [error,setError]=useState('');const [control,setControl]=useState('connecting');
   const isOwner=session?.ownerId===actorId;
-  const invitationUrl=invitation?`${window.location.origin}/?code=${encodeURIComponent(invitation.code)}`:'';
+  const invitationUrl=invitation?.url??'';
   function updateSession(value:SessionView|null){sessionRef.current=value;setSession(value);onSessionChange?.(value,actorRef.current);}
   function updatePending(value:JoinRequestView|null){pendingRef.current=value;setPending(value);}
+  function isPaired(){return sessionRef.current?.state==='paired';}
 
   useEffect(()=>{
-    const url=new URL(window.location.href);const value=url.searchParams.get('code');
-    if(value!==null){setCode(normalize(value));url.searchParams.delete('code');history.replaceState(null,'',url.pathname+url.search+url.hash);}
+    const url=new URL(window.location.href);
+    if(url.searchParams.has('code')){
+      setStartupInvite({code:parseInvitationUrl(url.href,window.location.origin)});
+      url.searchParams.delete('code');
+      history.replaceState(null,'',url.pathname+url.search+url.hash);
+    }
   },[]);
+  useEffect(()=>()=>scanner.current?.abort(),[]);
   useEffect(()=>{
     let active=true;
     const unsubscribers=[
@@ -101,15 +121,59 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     if(invitationUrl)void QRCode.toDataURL(invitationUrl,{width:220,margin:2,errorCorrectionLevel:'M'}).then(value=>{if(active)setQr(value);}).catch(()=>{if(active)setError('QR_FAILED');});
     return()=>{active=false;};
   },[invitationUrl]);
+  useEffect(()=>{
+    if(!ready||!actorId||!startupInvite||usedStartupInvite.current)return;
+    usedStartupInvite.current=true;
+    if(startupInvite.code)void join(startupInvite.code);
+    else setError('INVITATION_INVALID');
+  },[ready,actorId,startupInvite]);
   async function run(action:()=>Promise<void>){setBusy(true);setError('');try{await action();}catch(failure){setError(codeOf(failure));}finally{setBusy(false);}}
-  async function create(){await run(async()=>{const created=await api.create();updateSession(created.session);setInvitation(created.invitation);setPhase('inviting');await signaling.observe(created.session.sessionId);});}
-  async function join(){await run(async()=>{
-    const request=await api.join(normalize(code),label);
-    const resolved=resolutions.current.get(request.requestId);
-    if(resolved){setError(resolved);return;}
-    if(sessionRef.current?.state==='paired')return;
-    updatePending(request);setPhase('pending');
-  });}
+  async function create(){await run(async()=>{const created=await api.create(label.trim()||'Thiết bị của tôi');updateSession(created.session);setInvitation(created.invitation);setPhase('inviting');await signaling.observe(created.session.sessionId);});}
+  async function join(code:string){
+    if(joining.current||sessionRef.current||pendingRef.current)return;
+    joining.current=true;
+    setBusy(true);
+    setError('');
+    setRetryInvite(null);
+    try {
+      const request=await api.join(code,label.trim()||'Thiết bị của tôi');
+      const resolved=resolutions.current.get(request.requestId);
+      if(resolved){setError(resolved);return;}
+      if(isPaired())return;
+      updatePending(request);
+      setPhase('pending');
+    } catch(failure) {
+      const reason=codeOf(failure);
+      setError(reason);
+      if(reason==='NETWORK_ERROR'||reason==='SIGNALING_UNAVAILABLE')setRetryInvite(code);
+    } finally {
+      joining.current=false;
+      setBusy(false);
+    }
+  }
+  async function openCamera(){
+    const video=camera.current;
+    if(!video||scanner.current||joining.current)return;
+    const control=new AbortController();
+    scanner.current=control;
+    setScanning(true);
+    setError('');
+    try {
+      const {scanInvitation}=await import('./qr-scanner');
+      const code=await scanInvitation(video,window.location.origin,control.signal);
+      if(!control.signal.aborted)await join(code);
+    } catch(failure) {
+      if(!control.signal.aborted)setError(failure instanceof Error&&failure.message==='QR_INVITATION_INVALID'
+        ? 'QR_INVITATION_INVALID' : 'CAMERA_UNAVAILABLE');
+    } finally {
+      if(scanner.current===control){scanner.current=null;setScanning(false);}
+    }
+  }
+  function cancelCamera(){
+    scanner.current?.abort();
+    scanner.current=null;
+    setScanning(false);
+  }
   async function approve(request:JoinRequestView){await run(async()=>{const paired=await api.approve(request.sessionId,request.requestId);updateSession(paired);setPhase('paired');setInvitation(null);setRequests([]);});}
   async function reject(request:JoinRequestView){await run(async()=>{await api.reject(request.sessionId,request.requestId);setRequests(items=>items.filter(item=>item.requestId!==request.requestId));});}
   async function refresh(){if(session)await run(async()=>{setInvitation(await api.refreshInvitation(session.sessionId));setRequests([]);});}
@@ -126,27 +190,40 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     <div className="status-line"><span data-testid="pair-status" data-state={phase}>{({idle:'Sẵn sàng ghép đôi',inviting:'Đang chờ thiết bị',pending:'Đang chờ chủ phiên duyệt',paired:'Đã ghép đôi',closed:'Phiên đã đóng'})[phase]}</span><small data-testid="control-status" data-state={control}>{control==='connected'?'Đã kết nối điều phối':'Chưa có kết nối điều phối'}</small></div>
     {typeof RTCPeerConnection!=='function'&&<p className="notice" data-testid="capability-warning">Trình duyệt chưa hỗ trợ WebRTC cần thiết để truyền file. Hãy thử trình duyệt khác.</p>}
     {error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể hoàn tất yêu cầu. Hãy thử lại.'}</p>}
+    {retryInvite&&<button type="button" disabled={!ready||busy} onClick={()=>void join(retryInvite)}>Thử lại lời mời</button>}
     {!ready&&<button type="button" onClick={()=>setRetry(value=>value+1)}>Thử lại kết nối</button>}
     {!ready&&session&&<div className="actions"><button type="button" disabled={!canResetControl||busy} onClick={()=>void resetControl()}>Ghép đôi phiên mới</button>{!canResetControl&&<p className="storage-note">File hiện tại vẫn tiếp tục. Có thể ghép đôi phiên mới sau khi file hoàn tất hoặc kết nối trực tiếp đã đóng.</p>}</div>}
-    {!session&&!pending&&<div className="pair-options">
-      <div className="card"><h2>Gửi lời mời</h2><p>Tạo mã rồi chia sẻ với thiết bị còn lại.</p><button type="button" disabled={!ready||busy} onClick={()=>void create()}>Tạo phiên</button></div>
-      <form className="card" onSubmit={event=>{event.preventDefault();void join();}}><h2>Tham gia phiên</h2>
-        <label>Tên thiết bị<input aria-label="Tên thiết bị" value={label} onChange={event=>setLabel(event.target.value)} maxLength={64}/></label>
-        <label>Mã ghép đôi<input aria-label="Mã ghép đôi" value={code} onChange={event=>setCode(normalize(event.target.value))} maxLength={5} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="K7M4P"/></label>
-        <button type="submit" disabled={!ready||busy||code.length!==5}>Tham gia</button>
-      </form>
+    {!pending&&phase!=='paired'&&<div className="pair-options">
+      <section className="card invite-card" aria-label="Mời thiết bị"><h2>Mời thiết bị</h2>
+        {invitation&&isOwner?<><div className="invitation">
+          {qr&&<button type="button" className="qr-button" aria-label="Phóng to QR" onClick={()=>enlargedQr.current?.showModal()}>
+            <img data-testid="pair-qr" src={qr} width={148} height={148} alt="QR chứa liên kết mời"/>
+          </button>}
+          <div><strong data-testid="pair-code" className="pair-code">{invitation.code}</strong>
+            <a data-testid="invitation-link" href={invitationUrl}>Liên kết mời</a>
+            <p>Hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}</p></div>
+        </div><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void refresh()}>Đổi mã</button></>
+          :<><p>Tạo QR để thiết bị còn lại quét.</p><button type="button" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
+      </section>
+      <section className="card" aria-label="Tham gia bằng QR"><h2>Tham gia bằng QR</h2>
+        <label>Tên thiết bị<input aria-label="Tên thiết bị" value={label} maxLength={64} onChange={event=>{
+          const value=event.target.value;setLabel(value);try{localStorage.setItem(labelKey,value);}catch{}
+        }}/></label>
+        {scanning?<button type="button" className="secondary" onClick={cancelCamera}>Hủy quét</button>:
+          <button type="button" disabled={!ready||busy||!!session} onClick={()=>void openCamera()}>Bật camera quét QR</button>}
+        <div className="camera-preview" hidden={!scanning}><video ref={camera} muted playsInline aria-label="Camera quét QR"/></div>
+      </section>
     </div>}
-    {invitation&&isOwner&&<div className="card invitation"><h2>Mời thiết bị còn lại</h2><strong data-testid="pair-code" className="pair-code">{invitation.code}</strong>
-      {qr&&<img data-testid="pair-qr" src={qr} width={220} height={220} alt="QR chứa liên kết mời cùng origin"/>}
-      <a data-testid="invitation-link" href={invitationUrl}>Liên kết mời</a><p>Mã hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}. Mã mời chưa cấp quyền truy cập.</p>
-      <button type="button" disabled={!ready||busy} onClick={()=>void refresh()}>Đổi mã</button>
-    </div>}
+    {qr&&<dialog ref={enlargedQr} className="qr-dialog" aria-label="QR ghép đôi">
+      <img width={220} height={220} src={qr} alt="QR ghép đôi phóng to"/>
+      <form method="dialog"><button type="submit">Đóng</button></form>
+    </dialog>}
     {pending&&<div className="card"><h2>Chờ phê duyệt</h2><p>Đối chiếu mã yêu cầu <strong data-testid="request-reference">{pending.reference}</strong> trên thiết bị chủ phiên.</p></div>}
     {isOwner&&requests.map(request=><article className="card" key={request.requestId} data-testid="pending-peer"><h3>{request.label||'Thiết bị khách'}</h3><p>Mã yêu cầu: <strong>{request.reference}</strong></p><div className="actions">
       <button type="button" data-testid="approve-peer" disabled={!ready||busy} onClick={()=>void approve(request)}>Chấp nhận</button>
       <button type="button" disabled={!ready||busy} onClick={()=>void reject(request)}>Từ chối</button>
     </div></article>)}
-    {phase==='paired'&&<p className="notice">Hai thiết bị đã được duyệt. Mỗi lần chỉ truyền một file.</p>}
+    {phase==='paired'&&<p className="notice">Hai thiết bị đã ghép đôi.</p>}
     {session&&isOwner&&<button type="button" className="secondary" disabled={busy} onClick={()=>void close()}>Đóng phiên</button>}
   </section>;
 }

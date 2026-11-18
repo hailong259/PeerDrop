@@ -1,0 +1,72 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
+$artifactRoot = Join-Path $repoRoot "test-artifacts/compose/$runId"
+$runner = 'peerdrop-tests:pw1.65.0-sdk10.0.115'
+
+function Invoke-Checked([string]$Command, [string[]]$Arguments) {
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Command exited with code $LASTEXITCODE." }
+}
+
+Push-Location $repoRoot
+try {
+    Invoke-Checked docker @('compose','config','--quiet')
+    New-Item -ItemType Directory -Path $artifactRoot | Out-Null
+    $sourceManifest = Join-Path $artifactRoot 'source-manifest.json'
+    Invoke-Checked node @('scripts/write-test-evidence.mjs','capture',$sourceManifest)
+    Invoke-Checked node @('scripts/prepare-browser-runner.mjs')
+    Invoke-Checked docker @('build','--tag',$runner,'.superpowers/runner-cache/docker')
+
+    $certificateDir = Join-Path $artifactRoot 'certs'
+    New-Item -ItemType Directory -Path $certificateDir | Out-Null
+    Invoke-Checked docker @('run','--rm','--mount',"type=bind,source=$certificateDir,target=/certs",
+        '--mount',"type=bind,source=$repoRoot,target=/workspace,readonly",$runner,'bash',
+        '/workspace/scripts/run-compose-browser.sh','certs')
+
+    $variables = @('PEERDROP_HOST_PORT','PeerDrop__PublicOrigin','PEERDROP_CERT_DIR')
+    $previous = @{}
+    foreach ($variable in $variables) { $previous[$variable] = [Environment]::GetEnvironmentVariable($variable) }
+    try {
+        $env:PEERDROP_HOST_PORT = '0'
+        $env:PEERDROP_CERT_DIR = $certificateDir
+        foreach ($mode in @('http','https','lan')) {
+            $project = "peerdrop-$runId-$mode"
+            $profile = @('compose','--project-name',$project,'-f','compose.yaml')
+            if ($mode -eq 'https') { $profile += @('-f','compose.https.yaml') }
+            $env:PeerDrop__PublicOrigin = switch ($mode) {
+                'http' { 'http://localhost:8080' }
+                'https' { 'https://localhost:8080' }
+                'lan' { 'http://peerdrop:8080' }
+            }
+            try {
+                Invoke-Checked docker ($profile + @('up','--detach','--build'))
+                $service = & docker @profile ps -q peerdrop
+                if ($LASTEXITCODE -ne 0 -or !$service) { throw 'Compose service container is missing.' }
+                $network = if ($mode -eq 'lan') { "${project}_default" } else { "container:$service" }
+                Invoke-Checked docker @('run','--rm','--init','--shm-size=1g','--network',$network,
+                    '--mount',"type=bind,source=$repoRoot,target=/workspace,readonly",
+                    '--mount',"type=bind,source=$artifactRoot,target=/compose-evidence",
+                    '--env',"PEERDROP_COMPOSE_ORIGIN=$env:PeerDrop__PublicOrigin",
+                    $runner,'bash','/workspace/scripts/run-compose-browser.sh',$mode)
+            }
+            finally {
+                & docker @profile logs --no-color | Set-Content -LiteralPath (Join-Path $artifactRoot "$mode-service.log")
+                & docker @profile down --volumes --remove-orphans --rmi local
+                if ($LASTEXITCODE -ne 0) { throw "Could not clean up Compose project $project." }
+            }
+        }
+    }
+    finally {
+        foreach ($variable in $variables) { [Environment]::SetEnvironmentVariable($variable, $previous[$variable]) }
+        foreach ($file in @('ca.key','localhost.key','localhost.csr','leaf.ext','ca.srl')) {
+            $target = Join-Path $certificateDir $file
+            if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
+        }
+    }
+    Invoke-Checked node @('scripts/write-test-evidence.mjs','verify',$sourceManifest)
+    Write-Output "Compose evidence saved in $artifactRoot"
+}
+finally { Pop-Location }

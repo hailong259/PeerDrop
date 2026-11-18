@@ -12,12 +12,14 @@ public sealed record TestActor(HttpClient Client, Guid ActorId, string CsrfToken
 public sealed class ServerFixture : WebApplicationFactory<Program>
 {
     public const string Origin = "https://localhost:5173";
+    public string ConfiguredOrigin => ConfigurationOverrides.GetValueOrDefault("PeerDrop:PublicOrigin") ?? Origin;
+    public string EnvironmentName { get; init; } = "Testing";
     public ManualTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
     public TestLogCapture Logs { get; } = new();
     public Dictionary<string,string?> ConfigurationOverrides { get; } = new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
         builder.ConfigureLogging(logging => { logging.ClearProviders(); logging.AddProvider(Logs); });
         builder.ConfigureAppConfiguration((_, config) => config
             .AddInMemoryCollection(new Dictionary<string,string?> { ["PeerDrop:PublicOrigin"] = Origin })
@@ -26,8 +28,8 @@ public sealed class ServerFixture : WebApplicationFactory<Program>
     }
     public HttpClient NewClient()
     {
-        var client = CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Origin), AllowAutoRedirect = false, HandleCookies = true });
-        client.DefaultRequestHeaders.Add("Origin", Origin);
+        var client = CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(ConfiguredOrigin), AllowAutoRedirect = false, HandleCookies = true });
+        client.DefaultRequestHeaders.Add("Origin", ConfiguredOrigin);
         client.DefaultRequestHeaders.Add("X-PeerDrop-Bootstrap", "1");
         return client;
     }
@@ -37,7 +39,8 @@ public sealed class ServerFixture : WebApplicationFactory<Program>
         var response = await client.PostAsJsonAsync("/api/actor", new { }); response.EnsureSuccessStatusCode();
         var actor = (await response.Content.ReadFromJsonAsync<ActorReply>())!;
         client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", actor.CsrfToken);
-        var cookie = response.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith("__Host-peerdrop=", StringComparison.Ordinal)).Split(';')[0];
+        var name = new Uri(ConfiguredOrigin).Scheme == "https" ? "__Host-peerdrop" : "peerdrop-http";
+        var cookie = response.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith(name + "=", StringComparison.Ordinal)).Split(';')[0];
         var allCookies = string.Join("; ", response.Headers.GetValues("Set-Cookie").Select(value => value.Split(';')[0]));
         return new(client, actor.ActorId, actor.CsrfToken, cookie, allCookies);
     }

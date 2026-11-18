@@ -7,6 +7,31 @@ namespace PeerDrop.Server.Tests;
 [Trait("Layer", "Integration")]
 public sealed class PairingEndpointTests
 {
+    [Theory]
+    [InlineData("http://localhost:8080")]
+    [InlineData("https://localhost:8443")]
+    public async Task Invitation_url_tracks_configured_origin_and_new_code(string origin)
+    {
+        await using var app = new ServerFixture();
+        var token = TestContext.Current.CancellationToken;
+        app.ConfigurationOverrides["PeerDrop:PublicOrigin"] = origin;
+        var owner = await app.CreateActorAsync();
+        using var create = await owner.Client.PostAsJsonAsync("/api/sessions", new { }, token);
+        create.EnsureSuccessStatusCode();
+        var reply = await create.Content.ReadFromJsonAsync<InvitationEnvelope>(token);
+        Assert.NotNull(reply);
+        Assert.Equal(origin + "/?code=" + reply.Invitation.Code, reply.Invitation.Url);
+        using var refresh = await owner.Client.PostAsJsonAsync($"/api/sessions/{reply.Session.SessionId}/invitation", new { }, token);
+        refresh.EnsureSuccessStatusCode();
+        var next = await refresh.Content.ReadFromJsonAsync<InvitationBody>(token);
+        Assert.NotNull(next);
+        Assert.NotEqual(reply.Invitation.Code, next.Code);
+        Assert.Equal(origin + "/?code=" + next.Code, next.Url);
+    }
+
+    private sealed record InvitationBody(string Code, string? Url);
+    private sealed record InvitationEnvelope(SessionView Session, InvitationBody Invitation);
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     [Fact]
     public async Task Concurrent_HTTP_approvals_accept_only_one_guest()

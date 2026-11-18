@@ -54,7 +54,7 @@ describe('binary protocol',()=>{
 });
 describe('bounded control and manifest',()=>{
   it('unsupported_protocol_and_unbounded_control_json_are_rejected',()=>{
-    expect(()=>parseControl(JSON.stringify({type:'HELLO',protocolVersion:2,epoch,maxMessageBytes:16384,integrityBlockSize:1048576}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'HELLO',protocolVersion:3,epoch,maxMessageBytes:16384,integrityBlockSize:1048576}))).toThrow();
     expect(()=>parseControl(' '.repeat(8193))).toThrow();
     expect(()=>parseControl(JSON.stringify({type:'UNKNOWN'}))).toThrow();
     expect(()=>parseControl('{')).toThrow();

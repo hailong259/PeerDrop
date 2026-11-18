@@ -6,7 +6,7 @@ type WorkerScope={onmessage:((event:MessageEvent)=>void)|null;postMessage:(messa
 export function startStorageWorker(scope:WorkerScope,boundary?:(name:StorageBoundary)=>void|Promise<void>,io:StorageIo=browserStorageIo()){
   const journal=new IndexedDbJournal(),store=new DurableStorage(io,journal,boundary,bufferBytes=>scope.postMessage({type:'storage-buffer',bufferBytes}));let chain=Promise.resolve();
   type StorageOperation=Exclude<keyof StoragePort,'onBuffer'|'interrupt'>;
-  const methods=new Set<StorageOperation>(['create','commitBlock','recover','verify','getFile','get','setStage','list','close','discard']);
+  const methods=new Set<StorageOperation>(['create','commitBlock','recover','verify','getFile','get','setStage','markSaved','list','close','discard']);
   scope.onmessage=event=>{
     const request=event.data;
     if(!request||!Number.isSafeInteger(request.id)||!Array.isArray(request.args))return;

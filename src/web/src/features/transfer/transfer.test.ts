@@ -71,3 +71,32 @@ it('approved_current_file_can_pause_and_continue_without_new_authorization',asyn
   await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(4*1048576));f.sender.pause();expect(f.sender.progress!.stage).toBe('paused');
   release();f.sender.continueCurrent();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));expect(f.authorizations).toBe(1);
 });
+it('a_legacy_peer_never_receives_application_messages',async()=>{
+  const f=fixture({noProtocol:true});
+  const hello=JSON.parse(f.a.controls[0]);
+  f.a.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({...hello,protocolVersion:1})}));
+  await vi.waitFor(()=>expect(f.a.readyState).toBe('closed'));
+  expect(f.a.controls.map(value=>JSON.parse(value).type)).toEqual(['HELLO']);
+  expect(f.authorizations).toBe(0);
+});
+it('v2_recovers_when_the_first_hello_was_sent_before_the_listener',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
+  const f=fixture({noProtocol:true});
+  f.a.dropMessages=f.b.dropMessages=false;
+  await vi.advanceTimersByTimeAsync(300);
+  await Promise.all([f.sender.waitForProtocol(),f.receiver.waitForProtocol()]);
+});
+
+it('v2_accepts_an_offer_from_the_first_ready_peer_without_waiting_for_a_hello_retry',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
+  const f=fixture({noProtocol:true}),hello=JSON.parse(f.b.controls[0]);
+  f.a.dropMessages=f.b.dropMessages=false;
+  f.a.dispatchEvent(new MessageEvent('message',{data:f.b.controls[0]}));
+  await f.receiver.waitForProtocol();
+  const message={type:'BATCH_OFFER' as const,epoch:hello.epoch,batchId:crypto.randomUUID(),
+    permitId:crypto.randomUUID(),entries:[{transferId:crypto.randomUUID(),name:'file.bin',size:1}]};
+  f.receiver.sendBatch(message);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.receivedBatch).toEqual([message]);
+  expect(f.a.readyState).toBe('open');
+});

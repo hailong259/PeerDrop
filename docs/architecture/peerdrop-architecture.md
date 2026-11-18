@@ -1,5 +1,7 @@
 # PeerDrop — System Architecture Document
 
+> Tài liệu này mô tả kiến trúc MVP. [Thiết kế ghép đôi bằng QR và gửi theo lượt](../superpowers/specs/2026-11-18-peerdrop-batch-transfer-design.md) cập nhật chính sách public origin, giao thức điều phối lượt, cách chọn thư mục nhận và triển khai Compose.
+
 - **Phiên bản:** 1.1
 - **Cập nhật:** 2026-11-16, Asia/Saigon
 - **Vai trò:** Tài liệu kiến trúc chính để đọc và review trước khi lập kế hoạch thực hiện chi tiết.

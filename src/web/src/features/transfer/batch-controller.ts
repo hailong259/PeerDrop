@@ -1,0 +1,488 @@
+import type {BatchOfferPermit} from '../pairing/session-types';
+import {BatchPermitCache,validBatchPermit,type PermitIdentity} from './batch-permits';
+import {serializeBatchMessage} from './batch-protocol';
+import {BATCH_CONSENT_MS,BATCH_MAX_FILES,type BatchEntry,type BatchMessage,type BatchSnapshot} from './batch-types';
+import type {TransferProgress} from './protocol-types';
+import type {TransferRecord} from '../storage/storage-types';
+
+type Offer = Extract<BatchMessage,{type:'BATCH_OFFER'}>;
+type Timer = ReturnType<typeof setTimeout>;
+interface Batch {
+  view:BatchSnapshot;
+  files:readonly File[];
+  directory?:FileSystemDirectoryHandle;
+  deadline?:number;
+  timer?:Timer;
+  announced:boolean;
+  holdQueue?:boolean;
+  saving?:AbortController;
+}
+
+interface BatchFilePort {
+  start:(file:File,transferId:string)=>Promise<void>;
+  cancel:(transferId:string,keepPartial:boolean)=>Promise<void>;
+  save:(transferId:string,directory:FileSystemDirectoryHandle,signal:AbortSignal)=>Promise<string>;
+  requestResume:(record:TransferRecord)=>Promise<void>;
+}
+
+export interface BatchDependencies {
+  epoch:string;
+  identity:PermitIdentity & {role:'owner'|'guest'};
+  send:(message:BatchMessage)=>void;
+  maxMessageBytes:()=>number;
+  waitForProtocol:()=>Promise<void>;
+  canAuthorize:()=>boolean;
+  authorizeBatchOffer:(batchId:string)=>Promise<BatchOfferPermit>;
+  canChooseDirectory:()=>boolean;
+  chooseDirectory:()=>Promise<FileSystemDirectoryHandle|null>;
+  onState?:(snapshot:BatchSnapshot)=>void;
+  onResumeSaveError?:(code:string)=>void;
+  onResumeSaved?:(transferId:string)=>void;
+  file?:BatchFilePort;
+  now?:()=>number;
+  id?:()=>string;
+}
+
+function failureCode(error:unknown,fallback:string){
+  if((error as Error)?.name==='NotAllowedError')return 'DIRECTORY_PERMISSION_DENIED';
+  const code=(error as Error)?.message??'';
+  return /^[A-Z][A-Z0-9_]{0,63}$/.test(code)?code:fallback;
+}
+
+export class BatchController {
+  private batch?:Batch;
+  private closed=false;
+  private readonly permits:BatchPermitCache;
+  private readonly now:()=>number;
+  private readonly id:()=>string;
+  private pendingPermit?:{offer:Offer;timer:Timer};
+  private resume?:{id:string;directory?:FileSystemDirectoryHandle;saving?:AbortController};
+  snapshot:BatchSnapshot|null=null;
+
+  constructor(private readonly deps:BatchDependencies){
+    this.now=deps.now??Date.now;
+    this.id=deps.id??(()=>crypto.randomUUID());
+    this.permits=new BatchPermitCache(deps.identity,this.now);
+  }
+
+  async offer(files:readonly File[]):Promise<void>{
+    this.requireAuthority();
+    if(this.closed||this.busy()||this.resume)throw new Error('BATCH_BUSY');
+    if(files.length<1||files.length>BATCH_MAX_FILES)throw new Error('BATCH_FILE_LIMIT');
+    const batchId=this.id();
+    const entries=files.map(file=>({transferId:this.id(),name:file.name,size:file.size,stage:'queued' as const}));
+    const batch:Batch={view:{batchId,direction:'send',stage:'authorizing',currentIndex:0,entries},
+      files:[...files],announced:false};
+    this.batch=batch;
+    this.publish(batch);
+    try{
+      await this.deps.waitForProtocol();
+      if(!this.current(batch,'authorizing'))return;
+      this.requireAuthority();
+      const metadata=entries.map(({transferId,name,size})=>({transferId,name,size}));
+      const offer:Offer={type:'BATCH_OFFER',epoch:this.deps.epoch,batchId,permitId:batchId,entries:metadata};
+      serializeBatchMessage(offer,this.deps.maxMessageBytes());
+      const permit=await this.deps.authorizeBatchOffer(batchId);
+      if(!this.current(batch,'authorizing'))return;
+      this.requireAuthority();
+      if(!validBatchPermit(permit,this.deps.identity,batchId,true,this.now()))throw new Error('PERMIT_INVALID');
+      this.deps.send({...offer,permitId:permit.permitId});
+      batch.announced=true;
+      this.waitForConsent(batch);
+    }catch(error){
+      if(this.current(batch,'authorizing'))this.finish(batch,'rejected',failureCode(error,'BATCH_OFFER_FAILED'));
+      throw error;
+    }
+  }
+
+  onPermit(permit:BatchOfferPermit):void {
+    if(this.closed||!this.permits.put(permit))return;
+    const pending=this.pendingPermit;
+    if(!pending||pending.offer.permitId!==permit.permitId)return;
+    this.clearPendingPermit();
+    this.receiveOffer(pending.offer);
+  }
+
+  onControl(message:BatchMessage):void{
+    if(this.closed||message.epoch!==this.deps.epoch)return;
+    if(message.type==='BATCH_OFFER'){this.receiveOffer(message);return;}
+    const pending=this.pendingPermit;
+    if(message.type==='BATCH_CANCEL'&&pending?.offer.batchId===message.batchId){
+      this.permits.revoke(pending.offer.permitId);
+      this.clearPendingPermit();
+    }
+    const batch=this.batch;
+    if(!batch||message.batchId!==batch.view.batchId||!this.busy())return;
+    if(message.type==='BATCH_CANCEL'){
+      this.finish(batch,'cancelled','PEER_CANCELLED');
+      void this.cancelCurrentFile(batch,true).catch(()=>{});
+      return;
+    }
+    if(batch.view.direction==='send'&&batch.view.stage==='awaiting-consent'){
+      if(message.type==='BATCH_REJECT'){this.finish(batch,'rejected',message.code);return;}
+      if(message.type==='BATCH_ACCEPT'&&this.deps.canAuthorize()){
+        if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return;}
+        this.clearTimer(batch);
+        batch.view.stage='transferring';
+        this.publish(batch);
+        this.startNext(batch);
+      }
+    }
+    if(message.type==='BATCH_FILE_SAVED'&&batch.view.direction==='send'){
+      const entry=batch.view.entries[batch.view.currentIndex];
+      if(message.index===batch.view.currentIndex&&entry?.transferId===message.transferId&&entry.progress?.stage==='verified'){
+        if(message.holdQueue)batch.holdQueue=true;
+        this.advance(batch);
+      }
+    }
+    if(message.type==='BATCH_STOP'&&message.index===batch.view.currentIndex)
+      this.stop(batch,message.code,false);
+    if(message.type==='BATCH_CONTINUE'&&batch.view.direction==='receive'&&batch.view.stage==='stopped'
+      &&message.index===batch.view.currentIndex&&batch.directory&&this.deps.canAuthorize()){
+      batch.holdQueue=false;
+      batch.view.stage='transferring';
+      delete batch.view.reason;
+      this.publish(batch);
+    }
+    if(message.type==='BATCH_DONE'&&batch.view.direction==='receive'
+      &&batch.view.currentIndex===batch.view.entries.length)this.finish(batch,'done');
+  }
+
+  private receiveOffer(offer:Offer):void{
+    if(!this.deps.canAuthorize()){this.rejectMessage(offer.batchId,'CONTROL_UNAVAILABLE');return;}
+    if(this.resume){this.rejectMessage(offer.batchId,'BATCH_BUSY');return;}
+    if(this.batch?.view.batchId===offer.batchId)return;
+    if(!this.permits.consume(offer.permitId,offer.batchId)){
+      if(this.pendingPermit){
+        if(this.pendingPermit.offer.permitId!==offer.permitId)this.rejectMessage(offer.batchId,'PERMIT_MISSING');
+        return;
+      }
+      this.pendingPermit={offer,timer:setTimeout(()=>{
+        this.pendingPermit=undefined;
+        this.rejectMessage(offer.batchId,'PERMIT_MISSING');
+      },3000)};
+      return;
+    }
+    const current=this.batch;
+    if(current&&this.busy()){
+      const crossed=current.view.direction==='send'&&['authorizing','awaiting-consent'].includes(current.view.stage);
+      if(!crossed||this.deps.identity.role==='owner'){this.rejectMessage(offer.batchId,'BATCH_BUSY');return;}
+      if(current.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:current.view.batchId});
+      this.finish(current,'cancelled','SIMULTANEOUS_OFFER');
+    }
+    const batch:Batch={view:{batchId:offer.batchId,direction:'receive',stage:'awaiting-consent',currentIndex:0,
+      entries:offer.entries.map(entry=>({...entry,stage:'queued'}))},files:[],announced:true};
+    this.batch=batch;
+    this.waitForConsent(batch);
+  }
+
+  async accept():Promise<void>{
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='awaiting-consent')return;
+    if(!this.deps.canChooseDirectory())throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+    this.requireAuthority();
+    batch.view.stage='choosing-directory';
+    delete batch.view.reason;
+    this.publish(batch);
+    try{
+      const directory=await this.deps.chooseDirectory();
+      if(!this.current(batch,'choosing-directory'))return;
+      if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return;}
+      if(!directory){batch.view.stage='awaiting-consent';this.publish(batch);return;}
+      this.requireAuthority();
+      this.deps.send({type:'BATCH_ACCEPT',epoch:this.deps.epoch,batchId:batch.view.batchId});
+      this.clearTimer(batch);
+      batch.directory=directory;
+      batch.view.folderName=directory.name;
+      batch.view.stage='transferring';
+      this.publish(batch);
+    }catch(error){
+      if(!this.current(batch,'choosing-directory'))return;
+      batch.view.stage='awaiting-consent';
+      batch.view.reason=failureCode(error,'DIRECTORY_PICK_FAILED');
+      this.publish(batch);
+      throw error;
+    }
+  }
+
+  reject():void{
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='receive'||!['awaiting-consent','choosing-directory'].includes(batch.view.stage))return;
+    this.rejectMessage(batch.view.batchId,'USER_REJECTED');
+    this.finish(batch,'rejected','USER_REJECTED');
+  }
+
+  async cancel(keepPartial:boolean):Promise<void>{
+    const batch=this.batch;
+    if(!batch||!this.busy())return;
+    this.finish(batch,'cancelled','USER_CANCELLED');
+    const cancelled=this.cancelCurrentFile(batch,keepPartial);
+    if(batch.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
+    await cancelled;
+  }
+
+  private async cancelCurrentFile(batch:Batch,keepPartial:boolean){
+    const id=batch.view.entries[batch.view.currentIndex]?.transferId;
+    if(id)await this.deps.file?.cancel(id,keepPartial);
+  }
+
+  allowsFile(entry:BatchEntry):boolean{
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='transferring'||!batch.directory||!this.deps.canAuthorize())return false;
+    const expected=batch.view.entries[batch.view.currentIndex];
+    return !!expected&&entry.transferId===expected.transferId&&entry.name===expected.name&&entry.size===expected.size;
+  }
+  receiveDirectoryFor(entry:BatchEntry):FileSystemDirectoryHandle|undefined {
+    return this.allowsFile(entry)?this.batch?.directory:undefined;
+  }
+
+  onFileProgress(progress:TransferProgress):void{
+    const resume=this.resume;
+    if(resume?.id===progress.transferId&&resume.directory){
+      if(progress.stage==='verified'&&!resume.saving)void this.saveResumed(resume);
+      else if(progress.stage==='failed'||progress.stage==='cancelled')this.resume=undefined;
+      return;
+    }
+    const batch=this.batch;
+    if(!batch||!this.busy())return;
+    const entry=batch.view.entries[batch.view.currentIndex];
+    if(!entry||entry.transferId!==progress.transferId)return;
+    entry.progress={...progress};
+    if(progress.stage==='failed'||progress.stage==='cancelled'){
+      this.stop(batch,'FILE_INTERRUPTED');
+      return;
+    }
+    if(progress.stage==='verified'){
+      if(entry.stage!=='saving')entry.stage='verified';
+      this.publish(batch);
+      if(batch.view.direction==='receive'&&batch.directory&&!batch.saving)void this.saveCurrent(batch);
+      return;
+    }
+    if(progress.stage!=='idle')entry.stage='transferring';
+    this.publish(batch);
+  }
+
+  private startNext(batch:Batch){
+    if(!this.current(batch,'transferring')||batch.view.direction!=='send'||!this.deps.file)return;
+    const index=batch.view.currentIndex;
+    const entry=batch.view.entries[index],file=batch.files[index];
+    if(!entry||!file||entry.stage!=='queued')return;
+    if(!this.deps.canAuthorize()){this.stop(batch,'CONTROL_UNAVAILABLE');return;}
+    entry.stage='transferring';
+    this.publish(batch);
+    void this.deps.file.start(file,entry.transferId).catch(error=>{
+      if(this.current(batch,'transferring')&&batch.view.currentIndex===index)
+        this.stop(batch,failureCode(error,'FILE_START_FAILED'));
+    });
+  }
+
+  private async saveCurrent(batch:Batch){
+    if(!this.deps.file||!batch.directory||batch.saving)return;
+    const index=batch.view.currentIndex,entry=batch.view.entries[index];
+    if(!entry||entry.progress?.stage!=='verified')return;
+    const abort=new AbortController();
+    batch.saving=abort;
+    entry.stage='saving';
+    this.publish(batch);
+    try{
+      const name=await this.deps.file.save(entry.transferId,batch.directory,abort.signal);
+      if(abort.signal.aborted||this.batch!==batch||this.closed||batch.view.currentIndex!==index)return;
+      entry.savedFileName=name;
+    }catch(error){
+      if(!abort.signal.aborted&&this.batch===batch&&!this.closed){
+        entry.stage='verified';
+        this.stop(batch,failureCode(error,'EXPORT_FAILED'));
+      }
+      return;
+    }finally{if(batch.saving===abort)batch.saving=undefined;}
+    const sent=this.bestEffort({type:'BATCH_FILE_SAVED',epoch:this.deps.epoch,batchId:batch.view.batchId,index,transferId:entry.transferId,
+      ...(batch.holdQueue||!this.deps.canAuthorize()?{holdQueue:true as const}:{})});
+    this.advance(batch,sent?undefined:'CHANNEL_CLOSED');
+  }
+
+  private advance(batch:Batch,reason?:string){
+    const entry=batch.view.entries[batch.view.currentIndex];
+    entry.stage='saved';
+    batch.view.currentIndex++;
+    if(batch.view.currentIndex===batch.view.entries.length){
+      if(batch.view.direction==='send')this.bestEffort({type:'BATCH_DONE',epoch:this.deps.epoch,batchId:batch.view.batchId});
+      this.finish(batch,'done');
+      return;
+    }
+    if(reason||batch.holdQueue||!this.deps.canAuthorize()){
+      this.stop(batch,reason??'CONTROL_UNAVAILABLE',!reason);
+      return;
+    }
+    this.publish(batch);
+    this.startNext(batch);
+  }
+
+  private stop(batch:Batch,reason:string,notify=true){
+    if(this.closed||this.batch!==batch||!this.busy())return;
+    const repeated=batch.view.stage==='stopped'&&batch.view.reason===reason;
+    batch.view.stage='stopped';
+    batch.view.reason=reason;
+    const entry=batch.view.entries[batch.view.currentIndex];
+    if(entry&&entry.stage==='transferring'&&reason!=='CONTROL_UNAVAILABLE')entry.stage='failed';
+    if(notify&&!repeated&&entry)this.bestEffort({type:'BATCH_STOP',epoch:this.deps.epoch,batchId:batch.view.batchId,
+      index:batch.view.currentIndex,code:reason});
+    this.publish(batch);
+  }
+
+  handleAuthorityChange(){
+    if(this.deps.canAuthorize())return;
+    this.clearPendingPermit();
+    this.permits.clear();
+    const batch=this.batch;
+    if(!batch||!this.busy())return;
+    if(['authorizing','awaiting-consent','choosing-directory'].includes(batch.view.stage)){
+      if(batch.view.direction==='receive')this.rejectMessage(batch.view.batchId,'CONTROL_UNAVAILABLE');
+      else if(batch.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
+      this.finish(batch,'rejected','CONTROL_UNAVAILABLE');
+      return;
+    }
+    const entry=batch.view.entries[batch.view.currentIndex];
+    batch.holdQueue=true;
+    if(entry?.stage==='queued')this.stop(batch,'CONTROL_UNAVAILABLE');
+  }
+
+  async resumeQueue(){
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='send'||batch.view.stage!=='stopped')return;
+    this.requireAuthority();
+    const index=batch.view.currentIndex,entry=batch.view.entries[index];
+    if(!entry||entry.progress?.stage==='verified')return;
+    if(entry.progress&&entry.progress.durableOffset>0)throw new Error('CURRENT_FILE_RESUME_REQUIRED');
+    this.deps.send({type:'BATCH_CONTINUE',epoch:this.deps.epoch,batchId:batch.view.batchId,index});
+    batch.holdQueue=false;
+    batch.view.stage='transferring';
+    entry.stage='queued';
+    delete batch.view.reason;
+    this.publish(batch);
+    this.startNext(batch);
+  }
+
+  async retrySave(){
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='stopped'
+      ||batch.view.entries[batch.view.currentIndex]?.progress?.stage!=='verified')return;
+    if(!this.deps.canChooseDirectory())throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+    const directory=await this.deps.chooseDirectory();
+    if(!directory||!this.current(batch,'stopped'))return;
+    batch.directory=directory;
+    batch.view.folderName=directory.name;
+    await this.saveCurrent(batch);
+  }
+
+  async resumeRecord(record:TransferRecord){
+    this.requireAuthority();
+    if(this.closed||this.resume||!this.deps.file)throw new Error('BATCH_BUSY');
+    if(!this.deps.canChooseDirectory())throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+    const batch=this.batch;
+    const withinBatch=!!batch&&batch.view.direction==='receive'&&batch.view.stage==='stopped'
+      &&batch.view.entries[batch.view.currentIndex]?.transferId===record.manifest.transferId;
+    if(this.busy()&&!withinBatch)throw new Error('BATCH_BUSY');
+    const resume:NonNullable<BatchController['resume']>={id:record.manifest.transferId};
+    this.resume=resume;
+    try{
+      const directory=await this.deps.chooseDirectory();
+      if(this.closed||this.resume!==resume||!directory){if(this.resume===resume)this.resume=undefined;return;}
+      this.requireAuthority();
+      if(withinBatch){
+        if(!this.current(batch,'stopped'))throw new Error('BATCH_BUSY');
+        this.resume=undefined;
+        batch.directory=directory;
+        batch.view.folderName=directory.name;
+        batch.view.stage='transferring';
+        delete batch.view.reason;
+        this.publish(batch);
+      }else resume.directory=directory;
+      await this.deps.file.requestResume(record);
+    }catch(error){
+      if(this.resume===resume)this.resume=undefined;
+      if(withinBatch&&this.current(batch,'transferring'))this.stop(batch,failureCode(error,'RESUME_FAILED'));
+      throw error;
+    }
+  }
+
+  onResumeOffer(record:TransferRecord){
+    const batch=this.batch;
+    if(!batch||batch.view.direction!=='send'||batch.view.stage!=='stopped'
+      ||batch.view.entries[batch.view.currentIndex]?.transferId!==record.manifest.transferId)return;
+    batch.view.stage='transferring';
+    delete batch.view.reason;
+    this.publish(batch);
+  }
+
+  private async saveResumed(resume:NonNullable<BatchController['resume']>){
+    if(!resume.directory||!this.deps.file)return;
+    const abort=new AbortController();
+    resume.saving=abort;
+    try{
+      await this.deps.file.save(resume.id,resume.directory,abort.signal);
+      if(!abort.signal.aborted)this.deps.onResumeSaved?.(resume.id);
+    }
+    catch(error){this.deps.onResumeSaveError?.(failureCode(error,'EXPORT_FAILED'));}
+    finally{if(this.resume===resume)this.resume=undefined;}
+  }
+
+  dispose(){
+    if(this.closed)return;
+    this.closed=true;
+    if(this.batch){this.clearTimer(this.batch);this.batch.saving?.abort();}
+    this.resume?.saving?.abort();
+    this.resume=undefined;
+    this.clearPendingPermit();
+    this.permits.clear();
+    this.batch=undefined;
+  }
+
+  private requireAuthority(){if(!this.deps.canAuthorize())throw new Error('CONTROL_UNAVAILABLE');}
+  private current(batch:Batch,stage:BatchSnapshot['stage']){return !this.closed&&this.batch===batch&&batch.view.stage===stage;}
+  private busy(){return !!this.batch&&!['done','cancelled','rejected'].includes(this.batch.view.stage);}
+  private publish(batch:Batch){
+    if(this.closed||this.batch!==batch)return;
+    this.snapshot={...batch.view,entries:batch.view.entries.map(entry=>({...entry}))};
+    this.deps.onState?.(this.snapshot);
+  }
+  private clearTimer(batch:Batch){
+    if(batch.timer!==undefined)clearTimeout(batch.timer);
+    batch.timer=undefined;
+  }
+  private clearPendingPermit(){
+    if(this.pendingPermit)clearTimeout(this.pendingPermit.timer);
+    this.pendingPermit=undefined;
+  }
+  private waitForConsent(batch:Batch){
+    batch.view.stage='awaiting-consent';
+    batch.deadline=this.now()+BATCH_CONSENT_MS;
+    batch.timer=setTimeout(()=>this.expire(batch),BATCH_CONSENT_MS);
+    this.publish(batch);
+  }
+  private expire(batch:Batch){
+    if(this.batch!==batch||!['awaiting-consent','choosing-directory'].includes(batch.view.stage))return;
+    if(batch.view.direction==='receive')this.rejectMessage(batch.view.batchId,'BATCH_EXPIRED');
+    else this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
+    this.finish(batch,'rejected','BATCH_EXPIRED');
+  }
+  private finish(batch:Batch,stage:'done'|'rejected'|'cancelled',reason?:string){
+    this.clearTimer(batch);
+    if(stage!=='done')batch.saving?.abort();
+    batch.view.stage=stage;
+    batch.view.reason=reason;
+    batch.directory=undefined;
+    batch.files=[];
+    this.publish(batch);
+  }
+  private bestEffort(message:BatchMessage){
+    try{this.deps.send(message);return true;}
+    catch{return false;}
+  }
+  private rejectMessage(batchId:string,code:string){
+    this.bestEffort({type:'BATCH_REJECT',epoch:this.deps.epoch,batchId,code});
+  }
+}
+
+export function createBatchController(deps:BatchDependencies):BatchController {
+  return new BatchController(deps);
+}

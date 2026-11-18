@@ -9,10 +9,12 @@ function fixture(){
   const record:TransferRecord={schemaVersion:1,manifest:{protocolVersion:1,transferId:id,size:bytes.length,fullFileSha256:createHash('sha256').update(bytes).digest('hex'),integrityBlockSize:1048576,name:'Ảnh.bin',mimeType:'',lastModified:1},checkpoint:{durableOffset:bytes.length,nextBlockIndex:2},stage:'verified',updatedAt:0,locator:id+'.partial'};
   let saved:TransferRecord|null=record;const written=createHash('sha256');let writtenBytes=0;
   const writable={write:vi.fn(async(data:Uint8Array)=>{written.update(data);writtenBytes+=data.length;}),close:vi.fn(async()=>{}),abort:vi.fn(async()=>{})};
-  const destination={createWritable:vi.fn(async()=>writable)} as unknown as FileSystemFileHandle;
+  const destination={name:'Ảnh (1).bin',createWritable:vi.fn(async()=>writable)} as unknown as FileSystemFileHandle;
   const native:NativeExportPort={chooseDestination:vi.fn(async()=>destination)};
   const storage:StoragePort={create:vi.fn(),commitBlock:vi.fn(),recover:vi.fn(),verify:vi.fn(async()=>true),
-    get:vi.fn(async()=>saved),getFile:vi.fn(async()=>file),setStage:vi.fn(async(_id,stage)=>{saved={...saved!,stage};return saved;}),list:vi.fn(async()=>saved?[saved]:[]),close:vi.fn(async()=>{}),discard:vi.fn(async()=>{saved=null;})};
+    get:vi.fn(async()=>saved),getFile:vi.fn(async()=>file),setStage:vi.fn(async(_id,stage)=>{saved={...saved!,stage};return saved;}),
+    markSaved:vi.fn(async(_id,savedFileName)=>{saved={...saved!,stage:'saved',savedFileName};return saved;}),
+    list:vi.fn(async()=>saved?[saved]:[]),close:vi.fn(async()=>{}),discard:vi.fn(async()=>{saved=null;})};
   return {record,storage,native,writable,readSizes,get saved(){return saved;},get writtenBytes(){return writtenBytes;},written};
 }
 function downloadDom(){
@@ -28,6 +30,17 @@ it('download_started_remains_export_pending',async()=>{
   const dom=downloadDom(),f=fixture();expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,null)).toEqual({kind:'download-started'});
   expect(dom.click).toHaveBeenCalledOnce();expect(f.saved!.stage).toBe('export-pending');expect(dom.revoke).not.toHaveBeenCalled();expect(f.storage.discard).not.toHaveBeenCalled();
   await confirmSaved(f.record.manifest.transferId,false,f.storage);expect(f.saved!.stage).toBe('saved');expect(dom.revoke).toHaveBeenCalledWith('blob:owned-download');expect(f.storage.discard).not.toHaveBeenCalled();
+});
+it('directory_export_retries_the_journal_without_creating_a_second_destination',async()=>{
+  const f=fixture();
+  const native={...f.native,authorizedDirectory:true as const};
+  vi.mocked(f.storage.markSaved).mockRejectedValueOnce(new Error('STORAGE_FAILED'));
+  expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,native)).toEqual({kind:'failed',code:'STORAGE_FAILED'});
+  expect(f.saved?.stage).toBe('verified');
+  expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,native)).toEqual({kind:'saved'});
+  expect(native.chooseDestination).toHaveBeenCalledOnce();
+  expect(f.writable.close).toHaveBeenCalledOnce();
+  expect(f.saved?.savedFileName).toBe('Ảnh (1).bin');
 });
 it('picker_cancel_keeps_verified_partial',async()=>{
   const f=fixture();f.native.chooseDestination=async()=>{throw new DOMException('cancel','AbortError');};

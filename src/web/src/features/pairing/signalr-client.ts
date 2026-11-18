@@ -1,10 +1,11 @@
 import {HubConnectionBuilder,HttpTransportType,HubConnectionState,LogLevel,type HubConnection} from '@microsoft/signalr';
 import {ApiError,SessionClient} from './session-client';
-import type {Attempt,IceEnvelope,JoinRequestView,SdpEnvelope,SessionView,TransferPermit} from './session-types';
+import type {Attempt,BatchOfferPermit,IceEnvelope,JoinRequestView,SdpEnvelope,SessionView,TransferPermit} from './session-types';
 
 export interface SignalingEvents {
   JoinRequested:JoinRequestView;JoinRequestResolved:{requestId:string;reason:string};SessionChanged:SessionView;
   AttemptStarted:Attempt;SdpReceived:SdpEnvelope;IceReceived:IceEnvelope;FileOfferAuthorized:TransferPermit;
+  BatchOfferAuthorized:BatchOfferPermit;
   ControlSessionExpired:{sessionId:string;reason:string};UserClosedSession:{sessionId:string};CredentialInvalidated:{reason:string};
   ConnectionState:{state:'connecting'|'connected'|'reconnecting'|'disconnected'};
 }
@@ -61,6 +62,7 @@ export class SignalingClient {
       else if(this.earlyIce.length<256)this.earlyIce.push(value);else this.backlogFailed(value.sessionId);
     });
     receive('FileOfferAuthorized',value=>this.emit('FileOfferAuthorized',value));
+    receive('BatchOfferAuthorized',value=>this.emit('BatchOfferAuthorized',value));
     connection.on('ControlSessionExpired',(sessionId:string,reason:string)=>{
       if(this.connection!==connection)return;this.authorityValid=false;this.emit('ControlSessionExpired',{sessionId,reason});
     });
@@ -92,6 +94,7 @@ export class SignalingClient {
   relayIce(envelope:IceEnvelope){return this.invoke<void>('RelayIce',envelope);}
   heartbeat(sessionId:string){return this.invoke<void>('Heartbeat',sessionId);}
   authorizeFileOffer(sessionId:string,transferId:string){return this.invoke<TransferPermit>('AuthorizeFileOffer',sessionId,transferId);}
+  authorizeBatchOffer(sessionId:string,batchId:string){return this.invoke<BatchOfferPermit>('AuthorizeBatchOffer',sessionId,batchId);}
   private async invoke<T>(method:string,...args:unknown[]):Promise<T>{
     if(this.connection?.state!==HubConnectionState.Connected)throw new ApiError('SIGNALING_UNAVAILABLE',0);
     try{return await this.connection.invoke<T>(method,...args);}

@@ -174,6 +174,23 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
         return permit;
     }
 
+    public async Task<BatchOfferPermit> AuthorizeBatchOfferAsync(HubCallerContext context, Guid sessionId, Guid batchId)
+    {
+        BatchOfferPermit permit;
+        string receiver;
+        lock (gate)
+        {
+            var binding = Guard(context);
+            var session = sessions.RequirePaired(binding.ActorId, sessionId);
+            if (batchId == Guid.Empty) throw new DomainException("BATCH_ID_INVALID", 400);
+            var recipientId = binding.ActorId == session.OwnerId ? session.GuestId!.Value : session.OwnerId;
+            receiver = Online(recipientId).Context.ConnectionId;
+            permit = new(Guid.NewGuid(), sessionId, binding.ActorId, recipientId, batchId, clock.GetUtcNow().AddSeconds(10));
+        }
+        await Send(token => hub.Clients.Client(receiver).BatchOfferAuthorized(permit, token));
+        return permit;
+    }
+
     public async Task NotifyJoinAsync(JoinRequestView request)
     {
         string? target;

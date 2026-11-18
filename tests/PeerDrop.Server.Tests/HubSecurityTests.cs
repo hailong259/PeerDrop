@@ -10,6 +10,49 @@ namespace PeerDrop.Server.Tests;
 [Trait("Layer", "Integration")]
 public sealed class HubSecurityTests
 {
+    private sealed record BatchReply(Guid PermitId, Guid SessionId, Guid SenderId, Guid ReceiverId, Guid BatchId, DateTimeOffset ExpiresAt);
+
+    [Fact]
+    public async Task Batch_permit_requires_live_paired_peers_and_opaque_id()
+    {
+        await using var app = new ServerFixture();
+        var pair = await Pending(app);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        var sessionId = pair.Request.SessionId;
+        await Denied(() => owner.Connection.InvokeAsync<BatchReply>("AuthorizeBatchOffer", sessionId, Guid.NewGuid(), Token), "NOT_PAIRED");
+        await Approve(pair.Owner, pair.Request);
+        await Denied(() => owner.Connection.InvokeAsync<BatchReply>("AuthorizeBatchOffer", sessionId, Guid.NewGuid(), Token), "PEER_OFFLINE");
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        await Denied(() => owner.Connection.InvokeAsync<BatchReply>("AuthorizeBatchOffer", sessionId, Guid.Empty, Token), "BATCH_ID_INVALID");
+        app.Services.GetRequiredService<SessionRegistry>().Close(pair.Owner.ActorId, sessionId);
+        await Denied(() => owner.Connection.InvokeAsync<BatchReply>("AuthorizeBatchOffer", sessionId, Guid.NewGuid(), Token), "SESSION_EXPIRED");
+    }
+
+    [Fact]
+    public async Task Batch_permit_reaches_only_the_approved_recipient()
+    {
+        await using var app = new ServerFixture();
+        var pair = await Pending(app);
+        await Approve(pair.Owner, pair.Request);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        var outsiderActor = await app.CreateActorAsync();
+        await using var outsider = await SignalRTestClient.ConnectAsync(app, outsiderActor);
+        var recipient = new TaskCompletionSource<BatchReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unexpected = new System.Collections.Concurrent.ConcurrentQueue<BatchReply>();
+        using var expectedEvent = guest.Connection.On<BatchReply>("BatchOfferAuthorized", value => recipient.TrySetResult(value));
+        using var senderEvent = owner.Connection.On<BatchReply>("BatchOfferAuthorized", unexpected.Enqueue);
+        using var outsiderEvent = outsider.Connection.On<BatchReply>("BatchOfferAuthorized", unexpected.Enqueue);
+        var batchId = Guid.NewGuid();
+        var result = await owner.Connection.InvokeAsync<BatchReply>("AuthorizeBatchOffer", pair.Request.SessionId, batchId, Token);
+        Assert.Equal(batchId, result.BatchId);
+        Assert.Equal(pair.Owner.ActorId, result.SenderId);
+        Assert.Equal(pair.Guest.ActorId, result.ReceiverId);
+        Assert.Equal(pair.Request.SessionId, result.SessionId);
+        Assert.Equal(app.Clock.GetUtcNow().AddSeconds(10), result.ExpiresAt);
+        Assert.Equal(result, await recipient.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+        Assert.Empty(unexpected);
+    }
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static async Task<(TestActor Owner, TestActor Guest, CreateSessionReply Created, JoinRequestView Request)> Pending(ServerFixture app)
     {

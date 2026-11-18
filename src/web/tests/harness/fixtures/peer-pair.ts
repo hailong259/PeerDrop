@@ -25,3 +25,9 @@ export class PeerPair {
   }
   async dispose(){await Promise.all([this.ownerContext.close(),this.guestContext.close()]);}
 }
+
+export async function joinViaInvitation(owner: Page, guest: Page) {
+  const invite = await owner.getByTestId('invitation-link').getAttribute('href');
+  if (!invite) throw new Error('Missing invitation URL');
+  await guest.goto(invite);
+}

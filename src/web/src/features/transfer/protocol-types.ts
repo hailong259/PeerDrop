@@ -1,4 +1,6 @@
 import {validateManifest} from './manifest';
+import {parseBatchValue} from './batch-protocol';
+import type {BatchMessage} from './batch-types';
 import {BLOCK_BYTES,CONTROL_BYTES,CREDIT_BYTES,byteString,exactKeys,isObject,isSha256,isUint,isUuid,requireProtocol} from './protocol-validation';
 export interface FileManifest {protocolVersion:1;transferId:string;size:number;fullFileSha256:string;integrityBlockSize:1048576;name:string;mimeType:string;lastModified:number}
 export interface DataFrame {transferId:string;epoch:string;blockIndex:number;offset:number;payload:Uint8Array}
@@ -8,7 +10,8 @@ export const transferStages:readonly TransferStage[]=['idle','preparing','awaiti
 export interface TransferProgress {transferId:string;stage:TransferStage;bytesQueued:number;bytesReceived:number;durableOffset:number;totalBytes:number;bytesPerSecond:number|null;etaSeconds:number|null;updatedAt:number}
 type FileIdentity={epoch:string;transferId:string};
 export type ControlMessage=
-  |{type:'HELLO'|'ACCEPT_PROTOCOL';epoch:string;protocolVersion:1;maxMessageBytes:number;integrityBlockSize:1048576}
+  |BatchMessage
+  |{type:'HELLO'|'ACCEPT_PROTOCOL';epoch:string;protocolVersion:1|2;maxMessageBytes:number;integrityBlockSize:1048576}
   |{type:'FILE_OFFER';epoch:string;manifest:FileManifest;permitId:string}
   |{type:'RESUME_OFFER';epoch:string;manifest:FileManifest;permitId:string;durableOffset:number}
   |(FileIdentity&{type:'FILE_ACCEPT';durableOffset:number;creditBytes:number})
@@ -23,13 +26,14 @@ export type ControlMessage=
   |(FileIdentity&{type:'CANCEL';keepPartial:boolean})
   |(FileIdentity&{type:'ERROR';code:string});
 
-export function parseControl(json:string):ControlMessage{
-  requireProtocol(byteString(json,CONTROL_BYTES),'CONTROL_TOO_LARGE');
+export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlMessage{
+  requireProtocol(byteString(json,Math.min(CONTROL_BYTES,maxControlBytes)),'CONTROL_TOO_LARGE');
   let value:unknown;try{value=JSON.parse(json);}catch{throw new Error('PROTOCOL_INVALID');}
   requireProtocol(isObject(value)&&isUuid(value.epoch)&&typeof value.type==='string');
+  if(value.type.startsWith('BATCH_'))return parseBatchValue(value);
   const keys=['type','epoch'];
   if(value.type==='HELLO'||value.type==='ACCEPT_PROTOCOL'){
-    requireProtocol(value.protocolVersion===1&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=16384,'PROTOCOL_UNSUPPORTED');
+    requireProtocol((value.protocolVersion===1||value.protocolVersion===2)&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=16384,'PROTOCOL_UNSUPPORTED');
     keys.push('protocolVersion','maxMessageBytes','integrityBlockSize');
   }else if(value.type==='FILE_OFFER'||value.type==='RESUME_OFFER'){
     validateManifest(value.manifest);requireProtocol(isUuid(value.permitId));keys.push('manifest','permitId');

@@ -1,0 +1,72 @@
+import type {BatchOfferPermit,TransferPermit} from '../pairing/session-types';
+import {directoryDestination} from '../storage/directory-destination';
+import {exportVerifiedFile} from '../storage/export';
+import type {StoragePort,TransferRecord} from '../storage/storage-types';
+import {createBatchController,type BatchDependencies} from './batch-controller';
+import type {BatchSnapshot} from './batch-types';
+import type {TransferProgress} from './protocol-types';
+import {createTransferController,type TransferController} from './transfer-controller';
+
+interface SessionDependencies {
+  channel:RTCDataChannel;
+  epoch:string;
+  identity:BatchDependencies['identity'];
+  storage:StoragePort;
+  maxMessageBytes:number;
+  chooseDirectory:BatchDependencies['chooseDirectory'];
+  canChooseDirectory:BatchDependencies['canChooseDirectory'];
+  canAuthorize:()=>boolean;
+  authorizeFile:(transferId:string)=>Promise<TransferPermit>;
+  authorizeBatch:(batchId:string)=>Promise<BatchOfferPermit>;
+  onBatchState?:(snapshot:BatchSnapshot)=>void;
+  onProgress?:(progress:TransferProgress)=>void;
+  onResumeOffer?:(record:TransferRecord)=>void;
+  onProtocolUnavailable?:(code:string)=>void;
+  onResumeSaveError?:(code:string)=>void;
+  onResumeSaved?:(transferId:string)=>void;
+}
+
+export function createBatchTransferSession(deps:SessionDependencies){
+  let engine:TransferController;
+  const batch=createBatchController({
+    epoch:deps.epoch,identity:deps.identity,
+    send:message=>engine.sendBatch(message),maxMessageBytes:()=>engine.protocolMessageLimit,
+    waitForProtocol:()=>engine.waitForProtocol(),canAuthorize:deps.canAuthorize,
+    authorizeBatchOffer:deps.authorizeBatch,
+    chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,onState:deps.onBatchState,
+    onResumeSaveError:deps.onResumeSaveError,onResumeSaved:deps.onResumeSaved,
+    file:{
+      start:(file,id)=>engine.offer(file,id),
+      cancel:(id,keep)=>engine.progress?.transferId===id?engine.cancel(keep):Promise.resolve(),
+      requestResume:record=>engine.requestResume(record),
+      async save(id,directory,signal){
+        const record=await deps.storage.get(id);
+        if(!record)throw new Error('PARTIAL_FILE_MISSING');
+        const outcome=await exportVerifiedFile(record,deps.storage,signal,directoryDestination(directory));
+        if(outcome.kind!=='saved')throw new Error(outcome.kind==='failed'?outcome.code:'EXPORT_CANCELLED');
+        return (await deps.storage.get(id))?.savedFileName??record.manifest.name;
+      }
+    }
+  });
+  engine=createTransferController({
+    channel:deps.channel,epoch:deps.epoch,storage:deps.storage,maxMessageBytes:deps.maxMessageBytes,
+    authorization:deps.identity,canAuthorize:deps.canAuthorize,authorizeOffer:deps.authorizeFile,
+    onBatchMessage:message=>batch.onControl(message),onProtocolUnavailable:deps.onProtocolUnavailable,
+    allowIncomingOffer:manifest=>batch.allowsFile(manifest),
+    onOffer:manifest=>{
+      void (async()=>{
+        const directory=batch.receiveDirectoryFor(manifest);
+        if(!directory){engine.reject(manifest.transferId,'BATCH_CONSENT_REQUIRED');return;}
+        const query=Reflect.get(directory,'queryPermission') as ((opts:{mode:'readwrite'})=>Promise<PermissionState>)|undefined;
+        if(query&&await query.call(directory,{mode:'readwrite'})!=='granted'){
+          engine.reject(manifest.transferId,'DIRECTORY_PERMISSION_DENIED');
+          return;
+        }
+        await engine.accept(manifest.transferId);
+      })().catch(()=>{try{engine.reject(manifest.transferId,'DIRECTORY_PERMISSION_DENIED');}catch{}});
+    },
+    onProgress:progress=>{batch.onFileProgress(progress);deps.onProgress?.(progress);},
+    onResumeOffer:record=>{batch.onResumeOffer(record);deps.onResumeOffer?.(record);}
+  });
+  return {batch,engine,dispose:()=>{batch.dispose();engine.dispose();}};
+}

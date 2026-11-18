@@ -14,6 +14,16 @@ test('real_sandbox_native_export_streams_closes_and_matches_independent_artifact
   const artifact=await collectSandbox(page,path.join(app.artifactRoot,'native-export.bin'));expect(artifact.size).toBe(fixture.size);expect(artifact.sha256).toBe(fixture.sha256);
   await testInfo.attach('native-export',{body:JSON.stringify({exportMode:'sandbox file handle replaces OS picker',size:artifact.size,sha256:artifact.sha256,maxExportBufferBytes:result.maxExportBufferBytes}),contentType:'application/json'});
 });
+test('directory_export_renames_collision_and_preserves_real_existing_bytes',async({app})=>{
+  const {fixture,page,record}=await verifiedRecord(app);
+  const result=await page.evaluate(async id=>Reflect.get(window,'peerDropHarness').exportToDirectory(id),record.manifest.transferId);
+  expect(result.outcome).toEqual({kind:'saved'});
+  expect(result.record.savedFileName).toContain(' (1).');
+  expect(result.original).toEqual([13,14,15]);
+  const artifact=await collectSandbox(page,path.join(app.artifactRoot,'directory-export.bin'));
+  expect(artifact.size).toBe(fixture.size);
+  expect(artifact.sha256).toBe(fixture.sha256);
+});
 test('real_browser_download_retains_partial_until_artifact_checked_and_user_confirms',async({app})=>{
   const {fixture,page,record}=await verifiedRecord(app);
   const artifact=await collectDownload(page,path.join(app.artifactRoot,'download.bin'),()=>page.evaluate(async id=>Reflect.get(window,'peerDropHarness').exportRecord(id,'download'),record.manifest.transferId));

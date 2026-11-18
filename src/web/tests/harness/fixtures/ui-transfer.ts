@@ -1,14 +1,44 @@
+import {joinViaInvitation} from './peer-pair';
 import {expect,type Page,type BrowserContext} from '@playwright/test';
 import type {LocalApp} from './local-app';
 import type {PeerPair} from './peer-pair';
 export async function pairUi(app:LocalApp,existing?:PeerPair){
   const peers=existing??await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
-  const code=await peers.owner.getByTestId('pair-code').innerText();await peers.guest.getByLabel('Mã ghép đôi').fill(code);await peers.guest.getByRole('button',{name:'Tham gia'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);
   await peers.owner.getByTestId('approve-peer').click();
-  for(const page of [peers.owner,peers.guest])await expect(page.getByTestId('connection-state')).toHaveAttribute('data-state','connected');return peers;
+  for(const page of [peers.owner,peers.guest]){
+    await expect(page.getByTestId('connection-state')).toHaveAttribute('data-state','connected');
+    await chooseSandboxDirectory(page);
+  }
+  return peers;
 }
-export async function chooseAndOffer(page:Page,filename:string){await expect(page.getByLabel('Chọn file')).toBeEnabled();await page.getByLabel('Chọn file').setInputFiles(filename);await page.getByRole('button',{name:'Gửi file',exact:true}).click();}
-export async function expectVerified(page:Page){await expect(page.getByTestId('transfer-stage')).toHaveAttribute('data-stage','verified',{timeout:30000});await expect(page.getByTestId('transfer-stage')).toHaveText('Đã xác minh');}
+export async function chooseAndOffer(page:Page,filename:string){
+  const picker=page.getByLabel('Chọn file gửi',{exact:true});
+  await expect(picker).toBeEnabled();
+  await picker.setInputFiles(filename);
+  await page.getByTestId('send-batch').click();
+}
+export async function chooseSandboxDirectory(page:Page){
+  await page.evaluate(()=>Reflect.set(window,'__PEERDROP_TEST_DIRECTORY_MODE__','sandbox'));
+}
+export async function acceptBatch(page:Page){
+  await chooseSandboxDirectory(page);
+  await page.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
+}
+export async function expectVerified(page:Page){
+  if(await page.getByTestId('batch-stage').count())
+    await expect(page.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
+  await expect(page.getByTestId('transfer-stage')).toHaveAttribute('data-stage',/^(verified|saved)$/,{timeout:30000});
+}
+export async function downloadDirectoryFile(page:Page,name:string){
+  return page.evaluate(async name=>{
+    const directory=await (await navigator.storage.getDirectory()).getDirectoryHandle('peerdrop-receive-sandbox');
+    const file=await (await directory.getFileHandle(name)).getFile();
+    const url=URL.createObjectURL(file),link=document.createElement('a');
+    link.href=url;link.download=name;document.body.append(link);link.click();link.remove();
+    window.addEventListener('pagehide',()=>URL.revokeObjectURL(url),{once:true});
+  },name);
+}
 export async function storedFile(context:BrowserContext,origin:string,name:string){
   const tab=await context.newPage();try{
     await tab.goto(origin+'/tests/harness/host.html');return await tab.evaluate(async name=>{

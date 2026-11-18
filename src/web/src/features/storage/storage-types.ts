@@ -1,6 +1,6 @@
 import type {FileManifest,TransferStage} from '../transfer/protocol-types';
 export interface Checkpoint {durableOffset:number;nextBlockIndex:number}
-export interface TransferRecord {schemaVersion:1;manifest:FileManifest;checkpoint:Checkpoint;stage:TransferStage;updatedAt:number;locator:string}
+export interface TransferRecord {schemaVersion:1;manifest:FileManifest;checkpoint:Checkpoint;stage:TransferStage;updatedAt:number;locator:string;savedFileName?:string}
 export interface BlockRecord {transferId:string;index:number;length:number;sha256:string}
 export interface StoragePort {
   onBuffer?(listener:(bytes:number)=>void):()=>void;
@@ -12,6 +12,7 @@ export interface StoragePort {
   getFile(transferId:string):Promise<File>;
   get(transferId:string):Promise<TransferRecord|null>;
   setStage(transferId:string,stage:TransferStage):Promise<TransferRecord>;
+  markSaved(transferId:string,savedFileName:string):Promise<TransferRecord>;
   list():Promise<TransferRecord[]>;
   close(transferId:string):Promise<void>;
   discard(transferId:string):Promise<void>;

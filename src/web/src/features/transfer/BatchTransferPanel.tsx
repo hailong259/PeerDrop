@@ -1,0 +1,98 @@
+import {useState} from 'react';
+import type {BatchController} from './batch-controller';
+import {BATCH_MAX_FILES,type BatchSnapshot,type BatchStage} from './batch-types';
+import {formatBytes} from './progress';
+
+interface Props {
+  controller:BatchController|null;
+  snapshot:BatchSnapshot|null;
+  readiness:{canOffer:boolean;canChooseDirectory:boolean};
+}
+
+const stages:Record<BatchStage,string>={
+  authorizing:'Đang chuẩn bị lượt gửi', 'awaiting-consent':'Đang chờ chọn thư mục',
+  'choosing-directory':'Đang chọn thư mục',transferring:'Đang truyền file',
+  stopped:'Lượt gửi đang dừng',done:'Đã lưu toàn bộ file',cancelled:'Đã hủy lượt gửi',rejected:'Lượt gửi kết thúc'
+};
+const errors:Record<string,string>={
+  CONTROL_UNAVAILABLE:'Máy chủ điều phối chưa sẵn sàng. File hiện tại có thể hoàn tất nếu kết nối trực tiếp còn mở.',
+  DIRECTORY_PICKER_UNSUPPORTED:'Trình duyệt không hỗ trợ chọn thư mục có quyền ghi ở địa chỉ này.',
+  DIRECTORY_PERMISSION_DENIED:'Chưa được cấp quyền ghi vào thư mục. Hãy chọn thư mục khác.',
+  EXPORT_PERMISSION_DENIED:'Không thể ghi file vào thư mục. Bản đã xác minh vẫn được giữ.',
+  EXPORT_QUOTA_EXCEEDED:'Thư mục đã hết chỗ trống. Bản đã xác minh vẫn được giữ.',
+  BATCH_EXPIRED:'Lượt gửi hết thời gian chờ.',
+  USER_REJECTED:'Thiết bị nhận đã từ chối lượt gửi.',
+  BATCH_BUSY:'Thiết bị kia đang xử lý một lượt khác.',
+  SIMULTANEOUS_OFFER:'Đang xử lý lượt gửi của chủ phiên.',
+  CURRENT_FILE_RESUME_REQUIRED:'Hãy tiếp tục file hiện tại từ lịch sử trên thiết bị nhận.',
+  BATCH_FILE_LIMIT:'Mỗi lượt nhận tối đa 32 file.',
+  CONTROL_TOO_LARGE:'Danh sách file vượt giới hạn của kết nối. Hãy tách thành nhiều lượt.'
+};
+const items={queued:'Đang chờ',transferring:'Đang truyền',verified:'Đã xác minh',saving:'Đang lưu',saved:'Đã lưu',failed:'Gặp lỗi'};
+
+export function BatchTransferPanel({controller,snapshot,readiness}:Props){
+  const [files,setFiles]=useState<File[]>([]);
+  const [error,setError]=useState('');
+  const busy=!!snapshot&&!['done','cancelled','rejected'].includes(snapshot.stage);
+  const canOffer=readiness.canOffer&&!!controller&&!busy;
+  const current=snapshot?.entries[snapshot.currentIndex];
+  const incoming=snapshot?.direction==='receive';
+  const choosing=snapshot?.stage==='awaiting-consent'||snapshot?.stage==='choosing-directory';
+  const receiverRetry=incoming&&snapshot.stage==='stopped'&&current?.progress?.stage==='verified';
+  const senderContinue=!incoming&&snapshot?.stage==='stopped'&&current?.progress?.stage!=='verified'
+    &&!current?.progress?.durableOffset;
+  const code=error||snapshot?.reason;
+
+  function add(selection:FileList|null){
+    if(!selection||!canOffer)return;
+    const added=Array.from(selection);
+    if(files.length+added.length>BATCH_MAX_FILES){setError('BATCH_FILE_LIMIT');return;}
+    setError('');
+    setFiles(current=>[...current,...added]);
+  }
+  async function run(action:()=>Promise<void>){
+    setError('');
+    try{await action();}
+    catch(failure){
+      setError((failure as Error)?.name==='NotAllowedError'?'DIRECTORY_PERMISSION_DENIED':
+        failure instanceof Error?failure.message:'BATCH_FAILED');
+    }
+  }
+
+  return <section className="card batch" aria-label="Lượt gửi file">
+    <div className="batch-title"><h2>{incoming&&busy?'Nhận file':'Gửi file'}</h2>
+      {snapshot&&<span className="batch-state" role="status" data-testid="batch-stage" data-stage={snapshot.stage}>{stages[snapshot.stage]}</span>}
+    </div>
+    {(!busy||snapshot?.direction==='send')&&<>
+      <label className="batch-picker" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();add(event.dataTransfer.files);}}>
+        <span>Chọn file hoặc kéo vào đây</span>
+        <input type="file" multiple aria-label="Chọn file gửi" disabled={!canOffer} onChange={event=>{
+          add(event.currentTarget.files);event.currentTarget.value='';
+        }}/>
+      </label>
+      {files.length>0&&<ul className="batch-entries">{files.map((file,index)=>
+        <li key={index}><span className="filename">{file.name}</span><small>{formatBytes(file.size)}</small>
+          <button type="button" className="secondary" aria-label={`Xóa ${file.name}`} onClick={()=>setFiles(list=>list.filter((_,i)=>i!==index))}>Xóa</button></li>)}</ul>}
+      <button type="button" data-testid="send-batch" disabled={!canOffer||files.length===0} onClick={()=>void run(async()=>{
+        await controller!.offer(files);setFiles([]);
+      })}>{files.length?`Gửi ${files.length} file`:'Gửi file'}</button>
+    </>}
+    {snapshot&&<>
+      <p className="batch-summary" data-testid="batch-progress">{snapshot.entries.filter(entry=>entry.stage==='saved').length}/{snapshot.entries.length} file đã lưu
+        {' · '}{formatBytes(snapshot.entries.reduce((total,entry)=>total+entry.size,0))}</p>
+      {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>}
+      <ol className="batch-entries">{snapshot.entries.map(entry=><li key={entry.transferId}>
+        <span className="filename" data-testid={incoming?'incoming-name':undefined}>{entry.name}</span>
+        <small>{formatBytes(entry.size)}</small><span className="batch-item-state">{items[entry.stage]}</span>
+      </li>)}</ol>
+      {incoming&&choosing&&<div className="actions"><button type="button" disabled={!controller||!readiness.canChooseDirectory||snapshot.stage==='choosing-directory'} onClick={()=>void run(()=>controller!.accept())}>Chấp nhận và chọn thư mục</button>
+        <button type="button" className="secondary" onClick={()=>controller?.reject()}>Từ chối</button></div>}
+      {incoming&&choosing&&!readiness.canChooseDirectory&&<p className="notice">{errors.DIRECTORY_PICKER_UNSUPPORTED}</p>}
+      {receiverRetry&&<button type="button" onClick={()=>void run(()=>controller!.retrySave())}>Chọn thư mục và thử lưu lại</button>}
+      {senderContinue&&<button type="button" disabled={!readiness.canOffer} onClick={()=>void run(()=>controller!.resumeQueue())}>Tiếp tục lượt gửi</button>}
+      {busy&&!choosing&&<button className="secondary" type="button" onClick={()=>void run(()=>controller!.cancel(true))}>Dừng lượt gửi</button>}
+      {busy&&choosing&&!incoming&&<button className="secondary" type="button" onClick={()=>void run(()=>controller!.cancel(true))}>Hủy lời mời nhận</button>}
+    </>}
+    {code&&<p className="error" role="alert" data-error-code={code}>{errors[code]??'Không thể tiếp tục lượt gửi. Hãy kiểm tra kết nối hoặc nơi lưu file.'}</p>}
+  </section>;
+}

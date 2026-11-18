@@ -1,17 +1,32 @@
 [CmdletBinding()]
 param(
-    [string]$PublicOrigin = 'https://localhost:5173',
-    [Parameter(Mandatory)][string]$CertPem,
-    [Parameter(Mandatory)][string]$KeyPem,
+    [string]$PublicOrigin = 'http://localhost:5173',
+    [string]$CertPem,
+    [string]$KeyPem,
+    [string]$BindAddress,
     [string[]]$StunUrls = @()
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
-$origin = [Uri]$PublicOrigin
-if ($origin.Scheme -ne 'https' -or $origin.AbsolutePath -ne '/' -or $origin.Query -or $origin.Fragment -or $origin.UserInfo) { throw 'PublicOrigin must be an HTTPS origin.' }
+$origin = $null
+if (-not [Uri]::TryCreate($PublicOrigin, [UriKind]::Absolute, [ref]$origin) -or
+    $origin.Scheme -notin @('http', 'https') -or $PublicOrigin -notmatch '^https?://[^/?#@\\\s]+/?$' -or
+    $origin.AbsolutePath -ne '/') { throw 'PublicOrigin must be an HTTP or HTTPS origin.' }
+if (-not $BindAddress) {
+    $BindAddress = if ($origin.HostNameType -eq [UriHostNameType]::IPv6 -and $origin.IsLoopback) { '::1' }
+        elseif ($origin.IsLoopback) { '127.0.0.1' }
+        else { '0.0.0.0' }
+}
+$bindIp = $null
+if (-not [System.Net.IPAddress]::TryParse($BindAddress, [ref]$bindIp)) { throw 'BindAddress must be an IP address.' }
 foreach ($url in $StunUrls) { if ($url -notmatch '^stuns?:[^\s]+$') { throw 'Only STUN URLs are supported.' } }
-$certPath = (Resolve-Path -LiteralPath $CertPem).Path
-$keyPath = (Resolve-Path -LiteralPath $KeyPem).Path
+$certPath = $null
+$keyPath = $null
+if ($origin.Scheme -eq 'https') {
+    if (-not $CertPem -or -not $KeyPem) { throw 'CertPem and KeyPem are required when PublicOrigin uses HTTPS.' }
+    $certPath = (Resolve-Path -LiteralPath $CertPem).Path
+    $keyPath = (Resolve-Path -LiteralPath $KeyPem).Path
+}
 $dotnetPath = Join-Path $repoRoot '.dotnet/dotnet.exe'
 if (-not (Test-Path -LiteralPath $dotnetPath)) { throw 'Install SDK 10.0.115 into .dotnet first; see docs/development/local-https.md.' }
 $start = [System.Diagnostics.ProcessStartInfo]::new($dotnetPath)
@@ -33,7 +48,7 @@ try {
     $env:PEERDROP_KEY_PEM = $keyPath
     $env:PEERDROP_BACKEND_URL = 'http://127.0.0.1:5080'
     Push-Location $repoRoot
-    try { & npm.cmd run dev --workspace '@peerdrop/web' -- --port $origin.Port --strictPort; $result = $LASTEXITCODE }
+    try { & npm.cmd run dev --workspace '@peerdrop/web' -- --host $BindAddress --port $origin.Port --strictPort; $result = $LASTEXITCODE }
     finally { Pop-Location }
 }
 finally {

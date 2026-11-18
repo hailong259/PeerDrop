@@ -1,15 +1,21 @@
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Signaling;
+using PeerDrop.Server.Security;
 
 namespace PeerDrop.Server.Features.Sessions;
 
 public static class SessionEndpoints
 {
     public sealed record JoinBody(string Code, string? Label = null);
+    public sealed record CreateBody(string? Label = null);
     public static void MapSessions(this WebApplication app)
     {
         var group = app.MapGroup("/api").RequireAuthorization();
-        group.MapPost("/sessions", (HttpContext context, SessionRegistry registry) => registry.Create(ActorAuthentication.ActorId(context.User)));
+        group.MapPost("/sessions", (CreateBody? body, HttpContext context, SessionRegistry registry, PublicOrigin origin) =>
+        {
+            var created = registry.Create(ActorAuthentication.ActorId(context.User), body?.Label ?? "");
+            return new { created.Session, Invitation = ForClient(created.Invitation, origin) };
+        });
         group.MapPost("/join-requests", async (JoinBody body, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
             var request = registry.RequestJoin(ActorAuthentication.ActorId(context.User), body.Code ?? "", context.Connection.RemoteIpAddress?.ToString() ?? "local", body.Label ?? "");
@@ -27,11 +33,11 @@ public static class SessionEndpoints
             var request = registry.RejectPending(ActorAuthentication.ActorId(context.User), sessionId, requestId);
             await connections.NotifyRequestResolvedAsync(request, "OWNER_REJECTED"); return Results.NoContent();
         });
-        group.MapPost("/sessions/{sessionId:guid}/invitation", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        group.MapPost("/sessions/{sessionId:guid}/invitation", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections, PublicOrigin origin) =>
         {
             var outcome = registry.RefreshWithPending(ActorAuthentication.ActorId(context.User), sessionId);
             foreach (var request in outcome.Requests) await connections.NotifyRequestResolvedAsync(request, "INVITATION_REFRESHED");
-            return outcome.Invitation;
+            return ForClient(outcome.Invitation, origin);
         });
         group.MapPost("/sessions/{sessionId:guid}/close", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
@@ -41,4 +47,7 @@ public static class SessionEndpoints
             await connections.NotifyClosedAsync(outcome.Session); return Results.NoContent();
         });
     }
+
+    private static InvitationReply ForClient(Invitation invitation, PublicOrigin origin) =>
+        new(invitation.Code, invitation.ExpiresAt, origin.InvitationUrl(invitation.Code));
 }

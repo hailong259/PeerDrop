@@ -18,14 +18,15 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
     private readonly Dictionary<string, Queue<DateTimeOffset>> budgets = new(StringComparer.Ordinal);
     internal int TrackedRateKeys { get { lock (gate) return budgets.Count; } }
 
-    public CreateSessionReply Create(Guid ownerId)
+    public CreateSessionReply Create(Guid ownerId, string label = "")
     {
         lock (gate)
         {
             Sweep();
             if (sessions.Count >= options.MaxSessions) throw new DomainException("SESSION_CAPACITY", 429);
             Charge($"create:{ownerId}", 10);
-            var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting");
+            if (label.Length > 64) throw new DomainException("DEVICE_LABEL_TOO_LONG", 400);
+            var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting", label.Trim());
             var invitation = NewInvitation();
             sessions.Add(view.SessionId, new(view, invitation, clock.GetUtcNow()));
             invitations.Add(invitation.Code, view.SessionId);
@@ -67,7 +68,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
             Sweep(); var entry = Owner(ownerId, sessionId);
             if (entry.View.State != "inviting") throw new DomainException("SESSION_FULL", 409);
             if (!entry.Pending.TryGetValue(requestId, out var pending)) throw new DomainException("REQUEST_EXPIRED", 404);
-            entry.View = entry.View with { GuestId = pending.GuestId, State = "paired" };
+            entry.View = entry.View with { GuestId = pending.GuestId, GuestLabel = pending.Label, State = "paired" };
             entry.LastActivity = clock.GetUtcNow();
             RetireInvitation(entry);
             entry.Pending.Clear();

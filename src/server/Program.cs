@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -9,6 +11,8 @@ using PeerDrop.Server.Infrastructure;
 using PeerDrop.Server.Security;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton(services =>
+    PublicOrigin.Parse(services.GetRequiredService<IConfiguration>()["PeerDrop:PublicOrigin"]));
 builder.Services.AddSingleton<TimeProvider>(services =>
 {
     var file = services.GetRequiredService<IConfiguration>()["PeerDrop:TestClockFile"];
@@ -22,11 +26,12 @@ builder.Services.AddSingleton<PairingCodeGenerator>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddHostedService<SessionCleanupService>();
 builder.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-builder.Services.AddAntiforgery(options =>
+builder.Services.AddAntiforgery();
+builder.Services.AddOptions<AntiforgeryOptions>().Configure<PublicOrigin>((options, origin) =>
 {
     options.HeaderName = "X-CSRF-TOKEN";
-    options.Cookie.Name = "__Host-peerdrop-xsrf";
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    options.Cookie.Name = origin.CsrfCookieName;
+    options.Cookie.SecurePolicy = origin.IsHttps ? CookieSecurePolicy.Always : CookieSecurePolicy.None;
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.Path = "/";
@@ -41,22 +46,32 @@ builder.Services.AddSignalR(options =>
 });
 builder.Services.AddSingleton<SignalingOptions>();
 builder.Services.AddSingleton<SignalRConnections>();
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
+builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<PublicOrigin, IConfiguration>((options, origin, configuration) =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = 1; // Framework defaults trust loopback proxies only.
-    options.AllowedHosts.Add(new Uri(builder.Configuration["PeerDrop:PublicOrigin"]!).Host);
+    options.ForwardLimit = 1;
+    options.AllowedHosts.Add(origin.Address.Host);
+    foreach (var address in configuration.GetSection("PeerDrop:TrustedProxies").Get<string[]>() ?? [])
+    {
+        if (!IPAddress.TryParse(address, out var proxy))
+            throw new InvalidOperationException("PeerDrop:TrustedProxies must contain IP addresses.");
+        options.KnownProxies.Add(proxy);
+    }
 });
 var app = builder.Build();
 if (app.Configuration["PeerDrop:TestClockFile"] is not null && !app.Environment.IsEnvironment("Testing")) throw new InvalidOperationException("TEST_CLOCK_REQUIRES_TESTING");
-var publicOrigin = new Uri(app.Configuration["PeerDrop:PublicOrigin"]!);
-if (publicOrigin.Scheme != "https" || publicOrigin.AbsolutePath != "/") throw new InvalidOperationException("PeerDrop:PublicOrigin must be an HTTPS origin");
+_ = app.Services.GetRequiredService<PublicOrigin>();
 var stunUrls = (app.Configuration.GetSection("PeerDrop:StunUrls").Get<string[]>() ?? []).Distinct(StringComparer.Ordinal).ToArray();
 if (stunUrls.Any(url => (!url.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("stuns:", StringComparison.OrdinalIgnoreCase))
     || url.IndexOf(':') == url.Length - 1 || url.Any(char.IsWhiteSpace) || url.Contains('@')))
     throw new InvalidOperationException("STUN_ONLY: only STUN URLs without credentials are permitted");
 app.UseMiddleware<ApiErrors>();
 app.UseForwardedHeaders();
+if (Directory.Exists(app.Environment.WebRootPath))
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 app.UseWebSockets();
 app.UseAuthentication();
 app.UseMiddleware<OriginAndCsrf>();
