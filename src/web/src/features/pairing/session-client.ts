@@ -1,0 +1,47 @@
+import type { ActorReply,CreateSessionReply,Invitation,JoinRequestView,SessionView } from './session-types';
+export class ApiError extends Error {constructor(readonly code:string,readonly status:number){super(code);}}
+export class SessionClient {
+  private token='';
+  private bootstrapInFlight?:Promise<ActorReply>;
+  private renewalListeners=new Set<()=>Promise<void>>();
+  get csrfToken(){return this.token;}
+  bootstrap():Promise<ActorReply>{
+    return this.bootstrapInFlight??=this.post<ActorReply>('/api/actor',{},true).then(reply=>{
+      this.token=reply.csrfToken;return reply;
+    }).finally(()=>{this.bootstrapInFlight=undefined;});
+  }
+  create(){return this.post<CreateSessionReply>('/api/sessions');}
+  join(code:string,label=''){return this.post<JoinRequestView>('/api/join-requests',{code,label});}
+  approve(sessionId:string,requestId:string){return this.post<SessionView>(`/api/sessions/${encodeURIComponent(sessionId)}/requests/${encodeURIComponent(requestId)}/approve`);}
+  reject(sessionId:string,requestId:string){return this.post<void>(`/api/sessions/${encodeURIComponent(sessionId)}/requests/${encodeURIComponent(requestId)}/reject`);}
+  refreshInvitation(sessionId:string){return this.post<Invitation>(`/api/sessions/${encodeURIComponent(sessionId)}/invitation`);}
+  close(sessionId:string){return this.post<void>(`/api/sessions/${encodeURIComponent(sessionId)}/close`);}
+  async connectionConfig():Promise<{iceServers:RTCIceServer[];iceTransportPolicy:'all'}>{
+    if(!this.token)throw new ApiError('AUTH_NOT_READY',401);
+    let response:Response;
+    try{response=await fetch('/api/connection-config',{credentials:'same-origin'});}catch{throw new ApiError('NETWORK_ERROR',0);}
+    if(!response.ok)throw new ApiError('CONNECTION_CONFIGURATION_UNAVAILABLE',response.status);
+    const configuration=await response.json();
+    if(configuration.iceTransportPolicy!=='all'||!Array.isArray(configuration.iceServers))throw new ApiError('STUN_ONLY',0);
+    return configuration;
+  }
+  async renew(){
+    const reply=await this.post<ActorReply>('/api/actor/renew');this.token=reply.csrfToken;
+    for(const listener of this.renewalListeners)await listener();
+  }
+  onRenewed(listener:()=>Promise<void>){this.renewalListeners.add(listener);return()=>{this.renewalListeners.delete(listener);};}
+  private async post<T>(url:string,body:unknown={},bootstrap=false):Promise<T>{
+    if(!bootstrap&&!this.token)throw new ApiError('AUTH_NOT_READY',401);
+    const headers:Record<string,string>={'Content-Type':'application/json'};
+    if(bootstrap)headers['X-PeerDrop-Bootstrap']='1';else headers['X-CSRF-TOKEN']=this.token;
+    let response:Response;
+    try{response=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
+    catch{throw new ApiError('NETWORK_ERROR',0);}
+    if(!response.ok){
+      const error=await response.json().catch(()=>({}));
+      const code=typeof error.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(error.code)?error.code:`HTTP_${response.status}`;
+      throw new ApiError(code,response.status);
+    }
+    return response.status===204?undefined as T:await response.json() as T;
+  }
+}

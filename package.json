@@ -1,0 +1,4 @@
+{
+  "name":"peerdrop", "private":true, "workspaces":["src/web"],
+  "scripts":{"build":"npm run build --workspace @peerdrop/web","test":"npm run test:unit --workspace @peerdrop/web"}
+}

@@ -1,0 +1,44 @@
+using PeerDrop.Server.Features.Actors;
+using PeerDrop.Server.Features.Signaling;
+
+namespace PeerDrop.Server.Features.Sessions;
+
+public static class SessionEndpoints
+{
+    public sealed record JoinBody(string Code, string? Label = null);
+    public static void MapSessions(this WebApplication app)
+    {
+        var group = app.MapGroup("/api").RequireAuthorization();
+        group.MapPost("/sessions", (HttpContext context, SessionRegistry registry) => registry.Create(ActorAuthentication.ActorId(context.User)));
+        group.MapPost("/join-requests", async (JoinBody body, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        {
+            var request = registry.RequestJoin(ActorAuthentication.ActorId(context.User), body.Code ?? "", context.Connection.RemoteIpAddress?.ToString() ?? "local", body.Label ?? "");
+            await connections.NotifyJoinAsync(request); return request;
+        });
+        group.MapPost("/sessions/{sessionId:guid}/requests/{requestId:guid}/approve", async (Guid sessionId, Guid requestId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        {
+            var outcome = registry.ApproveWithPending(ActorAuthentication.ActorId(context.User), sessionId, requestId);
+            await connections.NotifySessionAsync(outcome.Session);
+            foreach (var request in outcome.Requests.Where(request => request.GuestId != outcome.Session.GuestId)) await connections.NotifyRequestResolvedAsync(request, "SESSION_PAIRED");
+            return outcome.Session;
+        });
+        group.MapPost("/sessions/{sessionId:guid}/requests/{requestId:guid}/reject", async (Guid sessionId, Guid requestId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        {
+            var request = registry.RejectPending(ActorAuthentication.ActorId(context.User), sessionId, requestId);
+            await connections.NotifyRequestResolvedAsync(request, "OWNER_REJECTED"); return Results.NoContent();
+        });
+        group.MapPost("/sessions/{sessionId:guid}/invitation", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        {
+            var outcome = registry.RefreshWithPending(ActorAuthentication.ActorId(context.User), sessionId);
+            foreach (var request in outcome.Requests) await connections.NotifyRequestResolvedAsync(request, "INVITATION_REFRESHED");
+            return outcome.Invitation;
+        });
+        group.MapPost("/sessions/{sessionId:guid}/close", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
+        {
+            var actorId = ActorAuthentication.ActorId(context.User);
+            var outcome = registry.CloseWithPending(actorId, sessionId);
+            foreach (var request in outcome.Requests) await connections.NotifyRequestResolvedAsync(request, "OWNER_CLOSED");
+            await connections.NotifyClosedAsync(outcome.Session); return Results.NoContent();
+        });
+    }
+}

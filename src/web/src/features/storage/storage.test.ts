@@ -1,0 +1,88 @@
+import {it,expect,vi} from 'vitest';
+import {OpfsClient} from './opfs-client';
+import {createHash} from 'node:crypto';
+import {DurableStorage} from './storage-engine';
+import type {JournalPort,StorageIo,LockedFile,TransferRecord,BlockRecord} from './storage-types';
+
+const blockBytes=1048576,id='550e8400-e29b-41d4-a716-446655440000';
+const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
+function fixture(){
+  const events:string[]=[],records=new Map<string,TransferRecord>(),blocks=new Map<number,BlockRecord>();
+  let data=new Uint8Array(0),locked=false,shortWrite=65536,quota=false,zeroWrite=false,holdCommit:Promise<void>|undefined;
+  const journal:JournalPort={
+    get:async id=>structuredClone(records.get(id)??null),list:async()=>structuredClone([...records.values()]),
+    put:async record=>{records.set(id,structuredClone(record));},block:async(_id,index)=>structuredClone(blocks.get(index)??null),
+    commit:async(record,block)=>{await holdCommit;blocks.set(block.index,structuredClone(block));records.set(id,structuredClone(record));events.push('journal-commit');},
+    rollback:async record=>{for(const index of blocks.keys())if(index>=record.checkpoint.nextBlockIndex)blocks.delete(index);records.set(id,structuredClone(record));},
+    remove:async()=>{records.delete(id);blocks.clear();}
+  };
+  const io:StorageIo={
+    open:async()=>{
+      if(locked)throw new Error('STORAGE_LOCKED');locked=true;
+      const file:LockedFile={
+        read:(bytes,offset)=>{const n=Math.max(0,Math.min(bytes.length,data.length-offset));bytes.set(data.subarray(offset,offset+n));return n;},
+        write:(bytes,offset)=>{if(quota)throw new DOMException('quota','QuotaExceededError');if(zeroWrite)return 0;const n=Math.min(shortWrite,bytes.length);if(data.length<offset+n){const next=new Uint8Array(offset+n);next.set(data);data=next;}data.set(bytes.subarray(0,n),offset);return n;},
+        flush:()=>{events.push('flush');},size:()=>data.length,truncate:size=>{data=data.slice(0,size);},
+        closeHandle:()=>{},snapshot:async()=>new File([data],id),release:async()=>{locked=false;}
+      };return file;
+    },remove:async()=>{data=new Uint8Array(0);}
+  };
+  const a=new Uint8Array(blockBytes).fill(31),b=new Uint8Array(blockBytes).fill(47);
+  const manifest={protocolVersion:1 as const,transferId:id,size:2*blockBytes,fullFileSha256:createHash('sha256').update(a).update(b).digest('hex'),integrityBlockSize:1048576 as const,name:'display.bin',mimeType:'',lastModified:1};
+  const make=(boundary?:(name:string)=>void|Promise<void>)=>new DurableStorage(io,journal,boundary??(phase=>{if(phase==='hash'||phase==='write-complete')events.push(phase);}));
+  return {events,records,blocks,journal,io,a,b,manifest,make,get data(){return data;},corrupt:()=>{data[blockBytes+1]^=1;},truncate:(n:number)=>{data=data.slice(0,n);},setQuota:()=>{quota=true;},setZero:()=>{zeroWrite=true;},hold:(value:Promise<void>)=>{holdCommit=value;},setShort:(n:number)=>{shortWrite=n;}};
+}
+it('ack_checkpoint_is_available_only_after_hash_write_flush_and_journal_commit',async()=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);f.events.length=0;
+  let release!:()=>void;f.hold(new Promise<void>(r=>release=r));let complete=false;
+  const commit=store.commitBlock(id,0,f.a,hash(f.a)).then(value=>{complete=true;f.events.push('checkpoint-return');return value;});
+  await new Promise(resolve=>setTimeout(resolve,0));expect(complete).toBe(false);expect((await f.journal.get(id))!.checkpoint.durableOffset).toBe(0);
+  release();expect((await commit).durableOffset).toBe(blockBytes);
+  expect(f.events).toEqual(['hash','write-complete','flush','journal-commit','checkpoint-return']);
+  expect(f.data).toEqual(f.a);
+});
+it('short_write_is_completed_before_flush',async()=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);f.events.length=0;
+  await store.commitBlock(id,0,f.a,hash(f.a));expect(f.data).toEqual(f.a);expect(f.events.indexOf('write-complete')).toBeLessThan(f.events.indexOf('flush'));
+});
+it('crash_after_flush_before_journal_rolls_back_tail',async()=>{
+  const f=fixture();let crash=false;const store=f.make(phase=>{if(crash&&phase==='flush')throw new Error('crash');});
+  await store.create(f.manifest);await store.commitBlock(id,0,f.a,hash(f.a));crash=true;
+  await expect(store.commitBlock(id,1,f.b,hash(f.b))).rejects.toThrow('crash');await store.close(id);
+  const recovered=await f.make().recover(id);expect(recovered.checkpoint.durableOffset).toBe(blockBytes);expect(f.data.length).toBe(blockBytes);
+});
+it.each(['short','corrupt'])('committed_metadata_with_%s_file_rolls_back_prefix',async mode=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);await store.commitBlock(id,0,f.a,hash(f.a));await store.commitBlock(id,1,f.b,hash(f.b));await store.close(id);
+  if(mode==='short')f.truncate(blockBytes+5);else f.corrupt();
+  const recovered=await f.make().recover(id);expect(recovered.checkpoint).toEqual({durableOffset:blockBytes,nextBlockIndex:1});expect(f.data.length).toBe(blockBytes);expect(f.blocks.has(1)).toBe(false);
+});
+it('second_writer_cannot_lock_same_transfer',async()=>{
+  const f=fixture(),one=f.make(),two=f.make();await one.create(f.manifest);
+  await expect(two.recover(id)).rejects.toThrow('STORAGE_LOCKED');await one.close(id);expect((await two.recover(id)).checkpoint.durableOffset).toBe(0);
+});
+it('quota_error_keeps_previous_checkpoint',async()=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);await store.commitBlock(id,0,f.a,hash(f.a));f.setQuota();
+  await expect(store.commitBlock(id,1,f.b,hash(f.b))).rejects.toMatchObject({name:'QuotaExceededError'});expect((await f.journal.get(id))!.checkpoint.durableOffset).toBe(blockBytes);
+});
+it('zero_write_fails_without_looping_or_acknowledging',async()=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);f.setZero();
+  await expect(store.commitBlock(id,0,f.a,hash(f.a))).rejects.toThrow('STORAGE_WRITE_FAILED');expect((await f.journal.get(id))!.checkpoint.durableOffset).toBe(0);
+});
+it('hash_mismatch_never_writes_or_commits',async()=>{
+  const f=fixture(),store=f.make();await store.create(f.manifest);f.events.length=0;
+  await expect(store.commitBlock(id,0,f.a,'0'.repeat(64))).rejects.toThrow('BLOCK_HASH_MISMATCH');expect(f.data.length).toBe(0);expect(f.blocks.size).toBe(0);
+});
+it('reports_bounded_live_storage_read_buffers_during_full_verification',async()=>{
+  const f=fixture(),live:number[]=[];const store=new DurableStorage(f.io,f.journal,undefined,bytes=>live.push(bytes));
+  await store.create(f.manifest);await store.commitBlock(id,0,f.a,hash(f.a));await store.commitBlock(id,1,f.b,hash(f.b));
+  expect(await store.verify(id)).toBe(true);expect(Math.max(...live)).toBe(1048576);expect(live.at(-1)).toBe(0);
+});
+it('interrupt_terminates_pending_worker_and_reopens_a_fresh_rpc_channel',async()=>{
+  class TestWorker {onmessage?:((event:{data:unknown})=>void);onerror?:()=>void;onmessageerror?:()=>void;postMessage=vi.fn();terminate=vi.fn();}
+  const workers:TestWorker[]=[];const client=new OpfsClient(()=>{const worker=new TestWorker();workers.push(worker);return worker as unknown as Worker;});
+  try{
+    const pending=client.verify(id).catch(error=>(error as {code:string}).code);await client.interrupt(id);
+    expect(await pending).toBe('STORAGE_INTERRUPTED');expect(workers[0].terminate).toHaveBeenCalledOnce();expect(workers).toHaveLength(2);
+    const query=client.get(id);const request=workers[1].postMessage.mock.calls.at(-1)![0];workers[1].onmessage!({data:{id:request.id,value:null}});expect(await query).toBeNull();
+  }finally{client.dispose();}
+});

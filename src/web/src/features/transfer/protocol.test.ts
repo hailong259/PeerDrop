@@ -1,0 +1,81 @@
+import {describe,it,expect} from 'vitest';
+import {encodeFrame,decodeFrame,payloadCeiling} from './framing';
+import {parseControl,serializeControl} from './protocol-types';
+import {validateManifest} from './manifest';
+
+const transferId='550e8400-e29b-41d4-a716-446655440000',epoch='650e8400-e29b-41d4-a716-446655440001';
+const limits={transferId,epoch,fileSize:2*1048576,maxMessageBytes:16384};
+const frame={transferId,epoch,blockIndex:0,offset:0,payload:new Uint8Array([0,1,127,255])};
+const manifest={protocolVersion:1 as const,transferId,size:4,fullFileSha256:'a'.repeat(64),integrityBlockSize:1048576 as const,name:'Ảnh <script>.bin',mimeType:'application/octet-stream',lastModified:1};
+describe('binary protocol',()=>{
+  it('round_trips_binary_uuid_and_absolute_offset',()=>{
+    const input={...frame,blockIndex:1,offset:1048576+19};
+    const result=decodeFrame(encodeFrame(input,16384),limits);
+    expect(result).toEqual(input);
+    expect(result.payload.buffer).toBeInstanceOf(ArrayBuffer);
+  });
+  it('frame_total_never_exceeds_16384',()=>{
+    expect(encodeFrame({...frame,payload:new Uint8Array(16320)},16384).byteLength).toBe(16384);
+    expect(()=>encodeFrame({...frame,payload:new Uint8Array(16321)},16384)).toThrow();
+    expect(payloadCeiling(1024)).toBe(960);expect(payloadCeiling(0)).toBe(16320);expect(payloadCeiling(Infinity)).toBe(16320);
+    expect(()=>payloadCeiling(64)).toThrow('PROTOCOL_UNSUPPORTED');
+    expect(()=>encodeFrame({...frame,payload:new Uint8Array(961)},1024)).toThrow();
+  });
+  it('truncated_or_oversized_payload_is_rejected',()=>{
+    const encoded=encodeFrame(frame,16384);
+    expect(()=>decodeFrame(encoded.slice(0,-1),limits)).toThrow();
+    const falseLength=encoded.slice(0);new DataView(falseLength).setUint32(52,0xffffffff);
+    expect(()=>decodeFrame(falseLength,limits)).toThrow();
+    const extra=new Uint8Array(encoded.byteLength+1);extra.set(new Uint8Array(encoded));
+    expect(()=>decodeFrame(extra.buffer,limits)).toThrow();
+  });
+  it('unsafe_offset_and_wrong_epoch_are_rejected',()=>{
+    const encoded=encodeFrame(frame,16384);new DataView(encoded).setBigUint64(44,9007199254740992n);
+    expect(()=>decodeFrame(encoded,limits)).toThrow();
+    expect(()=>decodeFrame(encodeFrame(frame,16384),{...limits,epoch:transferId})).toThrow();
+    expect(()=>decodeFrame(encodeFrame(frame,16384),{...limits,fileSize:3})).toThrow();
+    expect(()=>encodeFrame({...frame,offset:-1},16384)).toThrow();
+    expect(()=>encodeFrame({...frame,blockIndex:1},16384)).toThrow();
+    expect(()=>encodeFrame({...frame,offset:1048575},16384)).toThrow();
+  });
+  it('rejects_nonzero_reserved_bytes_unknown_magic_version_and_type',()=>{
+    for(const offset of [0,4,5,6,7,56,63]){
+      const mutated=encodeFrame(frame,16384);new Uint8Array(mutated)[offset]^=2;
+      expect(()=>decodeFrame(mutated,limits)).toThrow();
+    }
+  });
+  it('deterministic_malformed_lengths_and_offsets_never_escape_limits',()=>{
+    for(let i=0;i<100;i++){
+      const encoded=encodeFrame(frame,16384);const view=new DataView(encoded);
+      if(i%2)view.setUint32(52,5+i);else view.setBigUint64(44,BigInt(limits.fileSize+i));
+      expect(()=>decodeFrame(encoded,limits)).toThrow();
+    }
+  });
+});
+describe('bounded control and manifest',()=>{
+  it('unsupported_protocol_and_unbounded_control_json_are_rejected',()=>{
+    expect(()=>parseControl(JSON.stringify({type:'HELLO',protocolVersion:2,epoch,maxMessageBytes:16384,integrityBlockSize:1048576}))).toThrow();
+    expect(()=>parseControl(' '.repeat(8193))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'UNKNOWN'}))).toThrow();
+    expect(()=>parseControl('{')).toThrow();
+  });
+  it('control_round_trip_and_untrusted_display_metadata_are_validated',()=>{
+    const offer={type:'FILE_OFFER' as const,epoch,manifest,permitId:epoch};
+    expect(parseControl(serializeControl(offer))).toEqual(offer);
+    expect(validateManifest(manifest)).toEqual(manifest);
+    expect(()=>validateManifest({...manifest,name:'é'.repeat(513)})).toThrow();
+    expect(()=>validateManifest({...manifest,mimeType:'x'.repeat(257)})).toThrow();
+    expect(()=>validateManifest({...manifest,size:Number.MAX_SAFE_INTEGER+1})).toThrow();
+    expect(()=>validateManifest({...manifest,fullFileSha256:'wrong'})).toThrow();
+    expect(()=>validateManifest({...manifest,integrityBlockSize:2})).toThrow();
+    expect(()=>parseControl(serializeControl(offer).replace('"size":4','"size":-1'))).toThrow();
+  });
+  it('rejects_invalid_control_offsets_stages_and_extra_fields',()=>{
+    for(const value of [
+      {type:'CHECKPOINT_ACK',epoch,transferId,durableOffset:-1,creditBytes:4194304},
+      {type:'BLOCK_BEGIN',epoch,transferId,index:0,offset:0,length:1048577,sha256:'a'.repeat(64)},
+      {type:'TRANSFER_PROGRESS',epoch,transferId,stage:'saved-ish',bytesReceived:4,durableOffset:4,totalBytes:4},
+      {type:'FILE_END',epoch,transferId,cookie:'secret'}
+    ])expect(()=>parseControl(JSON.stringify(value))).toThrow();
+  });
+});

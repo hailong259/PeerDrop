@@ -1,0 +1,28 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {SessionClient} from './session-client';
+const actor={actorId:'actor-id',expiresAt:'2026-11-18T00:00:00Z',csrfToken:'initial-csrf'};
+const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
+afterEach(()=>vi.unstubAllGlobals());
+describe('session API authorization boundary',()=>{
+  it('bootstraps with same-origin cookies and a custom header',async()=>{
+    const fetch=vi.fn().mockResolvedValue(json(actor));vi.stubGlobal('fetch',fetch);
+    expect(await new SessionClient().bootstrap()).toEqual(actor);
+    expect(fetch).toHaveBeenCalledWith('/api/actor',expect.objectContaining({method:'POST',credentials:'same-origin',headers:expect.objectContaining({'X-PeerDrop-Bootstrap':'1'})}));
+  });
+  it('uses the renewed CSRF token for later mutations',async()=>{
+    const fetch=vi.fn().mockResolvedValueOnce(json(actor)).mockResolvedValueOnce(json({...actor,csrfToken:'renewed-csrf'})).mockResolvedValueOnce(json({session:{},invitation:{}}));
+    vi.stubGlobal('fetch',fetch);const client=new SessionClient();await client.bootstrap();await client.renew();await client.create();
+    expect(fetch.mock.calls[1][1].headers['X-CSRF-TOKEN']).toBe('initial-csrf');
+    expect(fetch.mock.calls[2][1].headers['X-CSRF-TOKEN']).toBe('renewed-csrf');
+    expect(fetch.mock.calls[2][1].credentials).toBe('same-origin');
+  });
+  it('rejects mutations before bootstrap without sending a request',async()=>{
+    const fetch=vi.fn();vi.stubGlobal('fetch',fetch);
+    await expect(new SessionClient().create()).rejects.toMatchObject({code:'AUTH_NOT_READY'});expect(fetch).not.toHaveBeenCalled();
+  });
+  it('preserves the API error code without exposing arbitrary response text',async()=>{
+    const fetch=vi.fn().mockResolvedValueOnce(json(actor)).mockResolvedValueOnce(json({code:'INVITATION_INVALID',message:'private response text'},400));
+    vi.stubGlobal('fetch',fetch);const client=new SessionClient();await client.bootstrap();
+    await expect(client.join('AAAAA')).rejects.toMatchObject({code:'INVITATION_INVALID',status:400,message:'INVITATION_INVALID'});
+  });
+});

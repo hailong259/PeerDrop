@@ -1,0 +1,69 @@
+import type {FileManifest,TransferStage} from '../transfer/protocol-types';
+import {transferStages} from '../transfer/protocol-types';
+import {validateManifest} from '../transfer/manifest';
+import {BLOCK_BYTES,isUint,isUuid} from '../transfer/protocol-validation';
+import {sha256} from '@noble/hashes/sha2.js';
+import {bytesToHex} from '@noble/hashes/utils.js';
+import type {JournalPort,LockedFile,StorageIo,StorageBoundary,StoragePort,TransferRecord} from './storage-types';
+import {StorageError} from './storage-types';
+import {blockSha256,readExactly,recoverPrefix} from './recovery';
+export class DurableStorage implements StoragePort {
+  private files=new Map<string,LockedFile>();
+  constructor(private io:StorageIo,private journal:JournalPort,private boundary:(name:StorageBoundary)=>void|Promise<void>=()=>{},private memory:(bytes:number)=>void=()=>{}){}
+  private async record(id:string){
+    if(!isUuid(id))throw new StorageError('TRANSFER_ID_INVALID');
+    const record=await this.journal.get(id);if(!record)throw new StorageError('PARTIAL_NOT_FOUND');
+    validateManifest(record.manifest);
+    if(record.schemaVersion!==1||record.manifest.transferId!==id||record.locator!==`${id}.partial`)throw new StorageError('JOURNAL_INVALID');
+    return record;
+  }
+  private async file(record:TransferRecord,create=false){
+    const id=record.manifest.transferId;let file=this.files.get(id);
+    if(!file){file=await this.io.open(id,record.locator,create);this.files.set(id,file);}return file;
+  }
+  async create(input:FileManifest){
+    const manifest=structuredClone(validateManifest(input)),id=manifest.transferId;
+    if(await this.journal.get(id))throw new StorageError('PARTIAL_ALREADY_EXISTS');
+    const record:TransferRecord={schemaVersion:1,manifest,checkpoint:{durableOffset:0,nextBlockIndex:0},stage:'transferring',updatedAt:Date.now(),locator:`${id}.partial`};
+    const file=await this.file(record,true);
+    try{await file.truncate(0);await file.flush();await this.journal.put(record);return record;}
+    catch(error){await this.close(id);throw error;}
+  }
+  async commitBlock(id:string,index:number,bytes:Uint8Array,expectedSha256:string){
+    const record=await this.record(id),offset=record.checkpoint.durableOffset;
+    if(!isUint(index)||index!==record.checkpoint.nextBlockIndex||offset!==index*BLOCK_BYTES||!['transferring','paused','recovering'].includes(record.stage)||!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length!==Math.min(BLOCK_BYTES,record.manifest.size-offset))throw new StorageError('STORAGE_BLOCK_INVALID');
+    if(blockSha256(bytes)!==expectedSha256)throw new StorageError('BLOCK_HASH_MISMATCH');
+    await this.boundary('hash');const file=await this.file(record);let written=0;
+    while(written<bytes.length){const n=await file.write(bytes.subarray(written),offset+written);if(!isUint(n)||n===0||n>bytes.length-written)throw new StorageError('STORAGE_WRITE_FAILED');written+=n;}
+    await this.boundary('write-complete');await file.flush();await this.boundary('flush');
+    const checkpoint={durableOffset:offset+bytes.length,nextBlockIndex:index+1};
+    await this.journal.commit({...record,checkpoint,stage:'transferring',updatedAt:Date.now()},{transferId:id,index,length:bytes.length,sha256:expectedSha256});
+    await this.boundary('journal-commit');return checkpoint;
+  }
+  async recover(id:string){const record=await this.record(id);return recoverPrefix(record,await this.file(record),this.journal,this.memory);}
+  async verify(id:string){
+    const record=await this.record(id);if(record.checkpoint.durableOffset!==record.manifest.size)throw new StorageError('FILE_INCOMPLETE');
+    const file=await this.file(record);if(await file.size()!==record.manifest.size)throw new StorageError('FILE_SIZE_MISMATCH');
+    await this.journal.put({...record,stage:'verifying',updatedAt:Date.now()});
+    const hash=sha256.create();let valid=false;
+    try{
+      for(let offset=0;offset<record.manifest.size;offset+=BLOCK_BYTES){hash.update(await readExactly(file,offset,Math.min(BLOCK_BYTES,record.manifest.size-offset),this.memory));this.memory(0);}
+      valid=bytesToHex(hash.digest())===record.manifest.fullFileSha256;
+    }finally{this.memory(0);hash.destroy();}
+    await this.journal.put({...record,stage:valid?'verified':'failed',updatedAt:Date.now()});return valid;
+  }
+  async getFile(id:string){const record=await this.record(id);return (await this.file(record)).snapshot();}
+  get(id:string){return this.journal.get(id);}
+  list(){return this.journal.list();}
+  async setStage(id:string,stage:TransferStage){
+    if(!transferStages.includes(stage))throw new StorageError('STORAGE_STAGE_INVALID');
+    const record={...await this.record(id),stage,updatedAt:Date.now()};await this.journal.put(record);return record;
+  }
+  async close(id:string){const file=this.files.get(id);if(file){this.files.delete(id);await file.release();}}
+  async discard(id:string){
+    const record=await this.record(id),file=await this.file(record,true);
+    // Keep the Web Lock until the journal and file are both removed.
+    try{file.closeHandle();await this.io.remove(record.locator);await this.journal.remove(id);}
+    finally{await this.close(id);}
+  }
+}

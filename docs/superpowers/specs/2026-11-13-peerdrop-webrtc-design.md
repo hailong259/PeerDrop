@@ -1,5 +1,9 @@
 # PeerDrop — Architecture Proposal: P2P file transfer với SignalR và STUN
 
+> **Bản lưu lịch sử, ghi nhận ngày 2026-11-16:** Tài liệu kiến trúc chính hiện là [System Architecture Document](../../architecture/peerdrop-architecture.md). Bản này giữ nội dung đã thảo luận/duyệt trước đó để đối chiếu; các cập nhật kiến trúc tiếp theo được duy trì trong architecture document. Xem [documentation index](../../README.md) để đọc theo trình tự architecture trước, plan chi tiết sau.
+
+> **Lưu ý về kiểm chứng:** Các physical/manual gates bên dưới là nội dung lịch sử. Người dùng đã thay bằng chính sách automation-only; xem architecture document và plan hiện hành, không dùng các gate lịch sử để yêu cầu thiết bị thật hoặc chặn execution.
+
 Ngày: 2026-11-13, Asia/Saigon. Trạng thái: **thiết kế đã được người dùng duyệt ngày 2026-11-13**. Bước tiếp theo là lập và review implementation plan, chưa bắt đầu triển khai sản phẩm.
 
 ## 1. Mục đích và cơ sở thiết kế

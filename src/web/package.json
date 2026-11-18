@@ -1,0 +1,38 @@
+{
+  "name": "@peerdrop/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173 --strictPort",
+    "build": "vite build",
+    "build:test": "vite build --mode test",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "test:unit": "vitest run",
+    "test:integration": "playwright test --project=integration-chromium",
+    "test:harness": "playwright test --project=harness-chromium",
+    "test:e2e": "playwright test --project=chromium --project=chromium-mobile",
+    "test:compat": "playwright test --project=webkit --project=webkit-mobile"
+  },
+  "dependencies": {
+    "@microsoft/signalr": "10.0.11",
+    "@noble/hashes": "2.4.0",
+    "idb": "8.0.4",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "22.15.0",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "jsqr": "1.4.0",
+    "pngjs": "7.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

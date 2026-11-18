@@ -1,0 +1,181 @@
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+using PeerDrop.Server.Features.Sessions;
+using PeerDrop.Server.Features.Signaling;
+
+namespace PeerDrop.Server.Tests;
+
+[Trait("Layer", "Integration")]
+public sealed class HubSecurityTests
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private static async Task<(TestActor Owner, TestActor Guest, CreateSessionReply Created, JoinRequestView Request)> Pending(ServerFixture app)
+    {
+        var owner = await app.CreateActorAsync(); var guest = await app.CreateActorAsync();
+        var reply = await owner.Client.PostAsJsonAsync("/api/sessions", new { }, Token); reply.EnsureSuccessStatusCode();
+        var created = (await reply.Content.ReadFromJsonAsync<CreateSessionReply>(Token))!;
+        var join = await guest.Client.PostAsJsonAsync("/api/join-requests", new { code = created.Invitation.Code }, Token); join.EnsureSuccessStatusCode();
+        return (owner, guest, created, (await join.Content.ReadFromJsonAsync<JoinRequestView>(Token))!);
+    }
+    private static async Task Approve(TestActor owner, JoinRequestView request)
+    {
+        var response = await owner.Client.PostAsJsonAsync($"/api/sessions/{request.SessionId}/requests/{request.RequestId}/approve", new { }, Token);
+        response.EnsureSuccessStatusCode();
+    }
+    private static async Task Denied(Func<Task> invoke, string code)
+    {
+        var error = await Assert.ThrowsAsync<HubException>(invoke);
+        Assert.Contains(code, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pending_peer_cannot_observe_or_relay()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app);
+        await using var pending = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        await Denied(() => pending.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token), "NOT_A_MEMBER");
+        await Denied(() => pending.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(pair.Request.SessionId, Guid.NewGuid(), "offer", "pending"), Token), "NOT_A_MEMBER");
+        Assert.Empty(pending.ReceivedSdp);
+    }
+
+    [Fact]
+    public async Task Spoofed_target_or_session_is_rejected()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        var outsiderActor = await app.CreateActorAsync(); await using var outsider = await SignalRTestClient.ConnectAsync(app, outsiderActor);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        await Denied(() => outsider.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token), "NOT_A_MEMBER");
+        await Denied(() => owner.Connection.InvokeAsync("ObserveSession", Guid.NewGuid(), Token), "SESSION_EXPIRED");
+        await Denied(() => guest.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token), "OWNER_REQUIRED");
+        var attempt = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
+        await owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, "offer", "owner-offer"), Token);
+        await guest.SdpArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.Single(guest.ReceivedSdp, envelope => envelope.Sdp == "owner-offer");
+        Assert.Empty(owner.ReceivedSdp); Assert.Empty(outsider.ReceivedSdp);
+    }
+
+    [Fact]
+    public async Task Revoked_membership_is_checked_on_existing_connection()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        await guest.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token);
+        app.Services.GetRequiredService<SessionRegistry>().Close(pair.Owner.ActorId, pair.Request.SessionId);
+        await Denied(() => guest.Connection.InvokeAsync("Heartbeat", pair.Request.SessionId, Token), "SESSION_EXPIRED");
+    }
+
+    [Fact]
+    public async Task Old_attempt_candidates_are_rejected()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        var old = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
+        var current = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
+        Assert.Equal(old.Generation + 1, current.Generation);
+        await Denied(() => owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(old.SessionId, old.AttemptId, "candidate:old", "0", 0), Token), "STALE_ATTEMPT");
+        await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(current.SessionId, current.AttemptId, null, null, null), Token);
+    }
+
+    [Fact]
+    public async Task Payload_and_candidate_budgets_are_enforced()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        var attempt = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
+        await Denied(() => owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, "offer", new string('a', 65537)), Token), "SDP_TOO_LARGE");
+        await Denied(() => owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, new string('a', 4097), "0", 0), Token), "CANDIDATE_TOO_LARGE");
+        for (var i = 0; i < 256; i++) await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, $"candidate:{i}", "0", 0), Token);
+        await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, "", null, null), Token);
+        await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, null, null, null), Token);
+        await Denied(() => owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, "candidate:overflow", "0", 0), Token), "CANDIDATE_BUDGET");
+    }
+
+    [Fact]
+    public async Task File_offer_permit_requires_live_paired_session()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await Denied(() => owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, Guid.NewGuid(), Token), "NOT_PAIRED");
+        await Approve(pair.Owner, pair.Request);
+        await Denied(() => owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, Guid.NewGuid(), Token), "PEER_OFFLINE");
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        var transferId = Guid.NewGuid();
+        var permit = await owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, transferId, Token);
+        Assert.Equal(pair.Owner.ActorId, permit.SenderId); Assert.Equal(pair.Guest.ActorId, permit.ReceiverId);
+        Assert.Equal(transferId, permit.TransferId); Assert.Equal(app.Clock.GetUtcNow().AddSeconds(10), permit.ExpiresAt);
+        await guest.PermitArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.Contains(guest.Permits, item => item.PermitId == permit.PermitId);
+        app.Clock.Advance(TimeSpan.FromMinutes(10));
+        await Denied(() => owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, Guid.NewGuid(), Token), "SESSION_EXPIRED");
+    }
+
+    [Theory]
+    [InlineData(false)][InlineData(true)]
+    public async Task Expiry_and_explicit_close_have_distinct_events(bool explicitClose)
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        await owner.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token);
+        await guest.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token);
+        if (explicitClose)
+        {
+            var response = await pair.Owner.Client.PostAsJsonAsync($"/api/sessions/{pair.Request.SessionId}/close", new { }, Token);
+            response.EnsureSuccessStatusCode();
+            Assert.Equal(pair.Request.SessionId, await guest.UserClosed.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+            Assert.Empty(guest.ExpiredSessions);
+        }
+        else
+        {
+            app.Clock.Advance(TimeSpan.FromMinutes(10));
+            await app.Services.GetRequiredService<SignalRConnections>().SweepAsync();
+            Assert.Equal(pair.Request.SessionId, await guest.Expired.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+            Assert.Empty(guest.UserClosedSessions);
+        }
+    }
+
+    [Fact]
+    public async Task Credential_rotation_notifies_existing_connection_without_user_close()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        var response = await pair.Owner.Client.PostAsJsonAsync("/api/actor/renew", new { }, Token); response.EnsureSuccessStatusCode();
+        Assert.Equal("CREDENTIAL_ROTATED", await owner.Invalidated.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+        await Assert.ThrowsAnyAsync<Exception>(() => owner.Connection.InvokeAsync("Heartbeat", pair.Request.SessionId, Token));
+        Assert.Empty(owner.UserClosedSessions);
+    }
+
+    [Theory]
+    [InlineData("reject","OWNER_REJECTED")]
+    [InlineData("refresh","INVITATION_REFRESHED")]
+    [InlineData("approve-other","SESSION_PAIRED")]
+    [InlineData("close","OWNER_CLOSED")]
+    public async Task Pending_guest_receives_only_own_request_resolution(string operation,string expectedReason)
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        string route;
+        if (operation == "approve-other")
+        {
+            var winner = await app.CreateActorAsync();
+            var join = await winner.Client.PostAsJsonAsync("/api/join-requests", new {code=pair.Created.Invitation.Code},Token);
+            var request = (await join.Content.ReadFromJsonAsync<JoinRequestView>(Token))!;
+            route = $"/api/sessions/{request.SessionId}/requests/{request.RequestId}/approve";
+        }
+        else route = operation switch
+        {
+            "reject" => $"/api/sessions/{pair.Request.SessionId}/requests/{pair.Request.RequestId}/reject",
+            "refresh" => $"/api/sessions/{pair.Request.SessionId}/invitation",
+            _ => $"/api/sessions/{pair.Request.SessionId}/close"
+        };
+        var response = await pair.Owner.Client.PostAsJsonAsync(route,new {},Token); response.EnsureSuccessStatusCode();
+        var resolution = await guest.JoinResolved.Task.WaitAsync(TimeSpan.FromSeconds(5),Token);
+        Assert.Equal(pair.Request.RequestId,resolution.RequestId);Assert.Equal(expectedReason,resolution.Reason);
+        Assert.Empty(guest.ReceivedSdp);Assert.Empty(guest.UserClosedSessions);
+    }
+}

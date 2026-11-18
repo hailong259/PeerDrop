@@ -1,1 +1,13 @@
 .superpowers/
+node_modules/
+**/bin/
+**/obj/
+**/dist/
+**/test-results/
+**/playwright-report/
+**/TestResults/
+test-artifacts/
+.certs/
+*.key
+*.pfx
+.dotnet/

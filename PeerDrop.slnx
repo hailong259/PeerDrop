@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/server/PeerDrop.Server.csproj" />
+  <Project Path="tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj" />
+</Solution>

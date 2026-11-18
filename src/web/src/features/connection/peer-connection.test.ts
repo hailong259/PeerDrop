@@ -1,0 +1,113 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {PeerConnectionController} from './peer-connection';
+import type {PeerConnectionOptions,ConnectionState} from './connection-types';
+import type {SignalingEvents} from '../pairing/signalr-client';
+import type {Attempt,IceEnvelope} from '../pairing/session-types';
+
+const session={sessionId:'a54da7a2-52e7-4275-8f27-85e859160b94',ownerId:'owner',guestId:'guest',actorId:'owner',state:'paired' as const};
+const attempt:Attempt={sessionId:session.sessionId,attemptId:'5fdb7efe-37df-4b5e-959d-10df4b13fa0d',generation:1};
+class SignalBoundary {
+  canSignal=true;private target=new EventTarget();
+  beginAttempt=vi.fn(async()=>({...attempt,generation:this.beginAttempt.mock.calls.length,attemptId:this.beginAttempt.mock.calls.length===1?attempt.attemptId:'e5d573d2-5210-4d01-82d9-80858ca6a3de'}));
+  relaySdp=vi.fn(async()=>{});relayIce=vi.fn(async()=>{});
+  on<K extends keyof SignalingEvents>(key:K,callback:(value:SignalingEvents[K])=>void){const fn=(event:Event)=>callback((event as CustomEvent).detail);this.target.addEventListener(key,fn);return()=>this.target.removeEventListener(key,fn);}
+  emit<K extends keyof SignalingEvents>(key:K,value:SignalingEvents[K]){this.target.dispatchEvent(new CustomEvent(key,{detail:value}));}
+}
+class ChannelBoundary extends EventTarget {
+  readyState='connecting';label='peerdrop.v1';ordered=true;maxRetransmits=null;maxPacketLifeTime=null;
+  close=vi.fn(()=>{if(this.readyState==='closed')return;this.readyState='closed';this.dispatchEvent(new Event('close'));});
+  open(){this.readyState='open';this.dispatchEvent(new Event('open'));}
+}
+class RtcBoundary extends EventTarget {
+  connectionState='new';iceConnectionState='new';localDescription:RTCSessionDescriptionInit|null=null;remoteDescription:RTCSessionDescriptionInit|null=null;
+  channel=new ChannelBoundary();
+  createDataChannel=vi.fn(()=>this.channel);
+  createOffer=vi.fn(async()=>({type:'offer',sdp:'offer'} as RTCSessionDescriptionInit));
+  createAnswer=vi.fn(async()=>({type:'answer',sdp:'answer'} as RTCSessionDescriptionInit));
+  setLocalDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.localDescription=value;});
+  setRemoteDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.remoteDescription=value;});
+  addIceCandidate=vi.fn(async(_value?:RTCIceCandidateInit|null)=>{});
+  restartIce=vi.fn();close=vi.fn(()=>{this.connectionState='closed';});
+  state(value:string){this.connectionState=value;this.dispatchEvent(new Event('connectionstatechange'));}
+}
+function fixture(guest=false){
+  const signaling=new SignalBoundary();const rtc=new RtcBoundary();const states:ConnectionState[]=[];const failures:string[]=[];const onChannel=vi.fn();
+  const factory=vi.fn(()=>rtc as unknown as RTCPeerConnection);
+  const options:PeerConnectionOptions={signaling,session:{...session,actorId:guest?'guest':'owner'},iceServers:[{urls:'stun:example.invalid:3478'}],createPeerConnection:factory,onState:(state,reason)=>{states.push(state);if(state==='failed'&&reason)failures.push(reason);},onChannel};
+  const controller=new PeerConnectionController(options);return {signaling,rtc,states,failures,onChannel,factory,options,controller};
+}
+beforeEach(()=>vi.useFakeTimers());afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();});
+describe('direct connection policy',()=>{
+  it('rejects_turn_configuration',()=>{
+    const f=fixture();expect(()=>new PeerConnectionController({...f.options,iceServers:[{urls:['stun:example.invalid','turn:relay.invalid']}]})).toThrow('STUN_ONLY');
+    expect(f.factory).not.toHaveBeenCalled();
+  });
+  it('queues_candidates_until_remote_description',async()=>{
+    const f=fixture();await f.controller.connect();
+    const candidate:IceEnvelope={sessionId:session.sessionId,attemptId:attempt.attemptId,candidate:'candidate:host typ host',sdpMid:'0',sdpMLineIndex:0};
+    await f.controller.acceptIce(candidate);expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
+    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'answer'});
+    expect(f.rtc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({candidate:candidate.candidate}));
+  });
+  it('drops_stale_attempts',async()=>{
+    const f=fixture();await f.controller.connect();
+    await f.controller.acceptSdp({...attempt,attemptId:'stale',type:'answer',sdp:'old'});
+    await f.controller.acceptIce({...attempt,attemptId:'stale',candidate:'old',sdpMid:'0',sdpMLineIndex:0});
+    expect(f.rtc.setRemoteDescription).not.toHaveBeenCalled();
+    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'current'});
+    expect(f.rtc.setRemoteDescription).toHaveBeenCalledOnce();
+    expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
+  });
+  it('owner_is_only_offerer',async()=>{
+    const f=fixture(true);await f.controller.connect();expect(f.signaling.beginAttempt).not.toHaveBeenCalled();expect(f.rtc.createOffer).not.toHaveBeenCalled();
+    f.signaling.emit('AttemptStarted',attempt);
+    await f.controller.acceptSdp({...attempt,type:'offer',sdp:'owner-offer'});
+    expect(f.rtc.createAnswer).toHaveBeenCalledOnce();expect(f.signaling.relaySdp).toHaveBeenCalledWith(expect.objectContaining({type:'answer'}));
+  });
+  it('times_out_at_20_seconds',async()=>{
+    const f=fixture();await f.controller.connect();await vi.advanceTimersByTimeAsync(19999);expect(f.states.at(-1)).toBe('negotiating');
+    await vi.advanceTimersByTimeAsync(1);expect(f.states.at(-1)).toBe('failed');
+  });
+  it('disconnect_grace_5_seconds_then_one_restart',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.state('connected');
+    f.rtc.state('disconnected');await vi.advanceTimersByTimeAsync(4999);expect(f.rtc.restartIce).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);expect(f.rtc.restartIce).toHaveBeenCalledOnce();expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+    f.rtc.state('disconnected');await vi.advanceTimersByTimeAsync(20000);
+    expect(f.rtc.restartIce).toHaveBeenCalledOnce();expect(f.states.at(-1)).toBe('failed');
+  });
+  it('stun_unavailable_does_not_alone_mean_ice_failure',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.dispatchEvent(Object.assign(new Event('icecandidateerror'),{errorCode:701}));
+    expect(f.states.at(-1)).toBe('negotiating');f.rtc.channel.open();expect(f.states.at(-1)).toBe('connected');
+    expect(f.factory).toHaveBeenCalledWith(expect.objectContaining({iceTransportPolicy:'all'}));
+  });
+  it('healthy_channel_survives_signaling_loss_until_explicit_close',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'disconnected'});
+    await f.controller.connect();expect(f.rtc.channel.close).not.toHaveBeenCalled();expect(f.rtc.close).not.toHaveBeenCalled();expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
+    f.controller.close('USER_CANCEL');expect(f.rtc.close).toHaveBeenCalledOnce();expect(f.states.at(-1)).toBe('closed');
+  });
+  it('new_restart_requires_authority_without_degrading_a_healthy_channel',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');f.signaling.canSignal=false;
+    await expect(f.controller.restartIce()).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'});
+    expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();expect(f.rtc.channel.close).not.toHaveBeenCalled();expect(f.states.at(-1)).toBe('connected');
+  });
+  it('reports_the_original_failure_once_when_native_close_follows_timeout',async()=>{
+    const f=fixture();await f.controller.connect();await vi.advanceTimersByTimeAsync(20000);
+    expect(f.failures).toEqual(['ICE_TIMEOUT']);
+  });
+  it('checking_ice_does_not_clear_restart_deadline_or_budget',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);f.rtc.iceConnectionState='checking';f.rtc.state('connected');
+    await vi.advanceTimersByTimeAsync(20000);expect(f.states.at(-1)).toBe('failed');expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+  });
+  it('queues_full_candidate_budget_plus_one_end_marker',async()=>{
+    const f=fixture();await f.controller.connect();
+    for(let i=0;i<256;i++)await f.controller.acceptIce({...attempt,candidate:`candidate:${i} typ host`,sdpMid:'0',sdpMLineIndex:0});
+    await f.controller.acceptIce({...attempt,candidate:null,sdpMid:null,sdpMLineIndex:null});
+    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'answer'});expect(f.rtc.addIceCandidate).toHaveBeenCalledTimes(257);
+  });
+  it('rejects_oversized_candidates_before_queueing',async()=>{
+    const f=fixture();await f.controller.connect();
+    await expect(f.controller.acceptIce({...attempt,candidate:'x'.repeat(4097),sdpMid:'0',sdpMLineIndex:0})).rejects.toMatchObject({code:'CANDIDATE_TOO_LARGE'});
+    expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
+  });
+});
