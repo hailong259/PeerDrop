@@ -19,17 +19,19 @@ public sealed class SignalRTestClient : IAsyncDisposable
     public TaskCompletionSource<TransferPermit> PermitArrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<Guid> UserClosed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<string> Invalidated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<(Guid RequestId,string Reason)> JoinResolved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private SignalRTestClient(ServerFixture app, TestActor actor)
+    private SignalRTestClient(ServerFixture app, TestActor actor, LongPollingGate? pollGate)
     {
         Connection = new HubConnectionBuilder().WithUrl(ServerFixture.Origin + "/hubs/peer", options =>
         {
             options.Transports = HttpTransportType.LongPolling;
-            options.HttpMessageHandlerFactory = _ => app.Server.CreateHandler();
+            options.HttpMessageHandlerFactory = _ => pollGate ?? app.Server.CreateHandler();
             options.Headers["Origin"] = ServerFixture.Origin;
             options.Headers["Cookie"] = actor.CookieHeader;
             options.Headers["X-CSRF-TOKEN"] = actor.CsrfToken;
         }).Build();
+        Connection.Closed += _ => { Closed.TrySetResult(); return Task.CompletedTask; };
         Connection.On<SdpEnvelope>("SdpReceived", value => { Add(ReceivedSdp, value); SdpArrived.TrySetResult(value); });
         Connection.On<TransferPermit>("FileOfferAuthorized", value => { Add(Permits, value); PermitArrived.TrySetResult(value); });
         Connection.On<Guid, string>("ControlSessionExpired", (id, _) => { Add(ExpiredSessions, id); Expired.TrySetResult(id); });
@@ -41,9 +43,9 @@ public sealed class SignalRTestClient : IAsyncDisposable
     {
         queue.Enqueue(value); while (queue.Count > 32) queue.TryDequeue(out _);
     }
-    public static async Task<SignalRTestClient> ConnectAsync(ServerFixture app, TestActor actor)
+    public static async Task<SignalRTestClient> ConnectAsync(ServerFixture app, TestActor actor, LongPollingGate? pollGate = null)
     {
-        var client = new SignalRTestClient(app, actor);
+        var client = new SignalRTestClient(app, actor, pollGate);
         try
         {
             await client.Connection.StartAsync(TestContext.Current.CancellationToken);

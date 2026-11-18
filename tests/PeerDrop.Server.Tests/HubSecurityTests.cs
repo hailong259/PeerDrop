@@ -139,13 +139,34 @@ public sealed class HubSecurityTests
         }
     }
 
-    [Fact]
-    public async Task Credential_rotation_notifies_existing_connection_without_user_close()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Credential_rotation_revokes_old_connection_and_cookie_without_user_close(bool holdPoll)
     {
         await using var app = new ServerFixture(); var pair = await Pending(app);
-        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
-        var response = await pair.Owner.Client.PostAsJsonAsync("/api/actor/renew", new { }, Token); response.EnsureSuccessStatusCode();
-        Assert.Equal("CREDENTIAL_ROTATED", await owner.Invalidated.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
+        using var poll = new LongPollingGate(app.Server.CreateHandler());
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner, poll);
+        if (holdPoll)
+        {
+            poll.HoldNextPoll();
+            // Wake any existing poll without waiting for its completion: the
+            // next poll may already be held before the invocation response.
+            _ = owner.Connection.InvokeAsync("Heartbeat", Guid.Empty, Token)
+                .ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+            await poll.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        }
+        try { var response = await pair.Owner.Client.PostAsJsonAsync("/api/actor/renew", new { }, Token); response.EnsureSuccessStatusCode(); }
+        finally { poll.Release(); }
+        // Notification is best effort. A fresh LongPolling request authenticates
+        // the old cookie again and can receive 401 before reading that message.
+        await owner.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        Assert.Equal(HubConnectionState.Disconnected, owner.Connection.State);
+        Assert.All(owner.InvalidCredentials, reason => Assert.Equal("CREDENTIAL_ROTATED", reason));
+        if (holdPoll) Assert.Contains(401, poll.PollStatuses);
+        using var oldClient = app.NewClient(); oldClient.DefaultRequestHeaders.Add("Cookie", pair.Owner.CookieHeader);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/api/actor", Token)).StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, (await pair.Owner.Client.GetAsync("/api/actor", Token)).StatusCode);
         await Assert.ThrowsAnyAsync<Exception>(() => owner.Connection.InvokeAsync("Heartbeat", pair.Request.SessionId, Token));
         Assert.Empty(owner.UserClosedSessions);
     }
