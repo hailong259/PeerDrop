@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Trạng thái, cập nhật 2026-11-17:** **Native MVP đã đạt automated acceptance 255/255 PASS; whole-branch review và fix pass đã hoàn tất.** Checkout triển khai cô lập: `.worktrees/native-mvp`, branch `feat/native-mvp`; ledger trong `.superpowers/sdd/2026-11-13-peerdrop-mvp/`. Architecture và chính sách automation là baseline; không commit/push khi chưa có yêu cầu.
+**Trạng thái, cập nhật 2026-11-18:** **Native MVP đã merge vào main theo yêu cầu; post-merge automated acceptance 257/257 PASS, không fail/skip/retry.** MVP commit `d4a6080`, test-contract follow-up `beb268e`; whole-branch review và fix pass đã hoàn tất trước merge. Checkout sử dụng tiếp là repo chính; ledger và bằng chứng giữ trong `.superpowers/`, báo cáo tại [MVP automated acceptance](../../validation/mvp-acceptance.md). Kiến trúc và chính sách automation là baseline; chưa push remote. Quan sát lỗi mobile trước đó vẫn chưa rõ nguyên nhân và được ghi nhận trong báo cáo.
 
 **Chính sách kiểm chứng, cập nhật theo yêu cầu người dùng:** Mọi gate bắt buộc đều được chạy và kết luận bằng automation. Bỏ các gate yêu cầu PC/Android/iPhone vật lý, thao tác thủ công, native OS dialog do người dùng bấm hoặc hai mạng Internet thật. Quyết định này thay thế các điều kiện physical/manual verification trong bản plan trước; phạm vi bằng chứng được ghi theo browser/runtime, capability profile và fault boundary thực sự đã chạy.
 
