@@ -78,12 +78,11 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
       {records.map(record=><article className="history-row" data-testid="history-row" data-stage={record.stage} data-transfer-id={record.manifest.transferId} data-durable={record.checkpoint.durableOffset} key={record.manifest.transferId}>
       <h3>{record.savedFileName??record.manifest.name}</h3><p>Checkpoint gần nhất: {formatBytes(record.checkpoint.durableOffset)} / {formatBytes(record.manifest.size)}.</p>
       <p>{exportable(record.stage)?'Dữ liệu đã xác minh.':'Có dữ liệu để kiểm tra và tiếp tục.'}</p>
-      {record.stage==='export-pending'&&<p className="notice">Đã bắt đầu tải xuống. Kiểm tra file ở nơi tải xuống rồi xác nhận đã lưu; bản trong trình duyệt chưa bị xóa.</p>}
-      {record.stage==='saved'&&<p className="notice">Đã lưu. Bản trong trình duyệt vẫn được giữ cho đến khi bạn yêu cầu xóa.</p>}
+      {record.stage==='export-pending'&&<p className="notice">Đang tải xuống • Tự động dọn dẹp bộ nhớ tạm sau 60s.</p>}
+      {record.stage==='saved'&&<p className="notice">Đã lưu • Đã tự động dọn dẹp bộ nhớ tạm.</p>}
       <div className="actions">
-        {exportable(record.stage)&&<><button type="button" disabled={unavailable} onClick={()=>void exportFile(record,false)}>Lưu file</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void exportFile(record,true)}>Tải xuống</button></>}
+        {exportable(record.stage)&&record.stage!=='saved'&&<><button type="button" disabled={unavailable} onClick={()=>void exportFile(record,false)}>Lưu file</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void exportFile(record,true)}>Tải xuống</button></>}
         {exporting===record.manifest.transferId&&<button type="button" className="secondary" onClick={()=>exportAbort.current?.abort()}>Hủy xuất file</button>}
-        {['saved','export-pending'].includes(record.stage)&&<><button type="button" disabled={unavailable} onClick={()=>void run(()=>confirm(record,false))}>Xác nhận đã lưu</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void run(()=>confirm(record,true))}>Xác nhận và xóa bản trong trình duyệt</button></>}
         <button className="secondary" type="button" disabled={unavailable} onClick={()=>void run(async()=>{const id=record.manifest.transferId;try{const recovered=await storage.recover(id);if(recovered.checkpoint.durableOffset===recovered.manifest.size&&!await storage.verify(id))throw new Error('FILE_HASH_MISMATCH');const checked=await storage.get(id);if(checked)onStageChange(id,checked.stage);}finally{await storage.close(id);}})}>Kiểm tra dữ liệu</button>
         <button className="secondary" type="button" disabled={unavailable} onClick={()=>setDeleting(record.manifest.transferId)}>Xóa dữ liệu</button>
         {deleting===record.manifest.transferId&&<button className="secondary" type="button" disabled={unavailable} onClick={()=>void run(async()=>{await discardBrowserCopy(record.manifest.transferId,storage);setDeleting(null);})}>Xác nhận xóa</button>}

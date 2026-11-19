@@ -21,15 +21,19 @@ function downloadDom(){
   const click=vi.fn(),anchor={href:'',download:'',click,remove:vi.fn()};vi.stubGlobal('document',{body:{append:vi.fn()},createElement:()=>anchor});
   vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:owned-download');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});return {click,revoke,anchor};
 }
-it('picker_close_success_can_mark_saved',async()=>{
-  const f=fixture(),buffers:number[]=[];expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,f.native,n=>buffers.push(n))).toEqual({kind:'saved'});
-  expect(f.saved!.stage).toBe('saved');expect(f.writable.close).toHaveBeenCalledOnce();expect(f.writtenBytes).toBe(f.record.manifest.size);expect(f.written.digest('hex')).toBe(f.record.manifest.fullFileSha256);
-  expect(f.readSizes).toEqual([1048576,17]);expect(Math.max(...buffers)).toBe(1048576);expect(buffers.at(-1)).toBe(0);expect(f.storage.discard).not.toHaveBeenCalled();
+it('picker_close_success_automatically_cleans_up_storage',async()=>{
+  const f=fixture(),buffers:number[]=[];expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,f.native,n=>buffers.push(n))).toMatchObject({kind:'saved'});
+  expect(f.writable.close).toHaveBeenCalledOnce();expect(f.writtenBytes).toBe(f.record.manifest.size);expect(f.written.digest('hex')).toBe(f.record.manifest.fullFileSha256);
+  expect(f.readSizes).toEqual([1048576,17]);expect(Math.max(...buffers)).toBe(1048576);expect(buffers.at(-1)).toBe(0);
+  expect(f.storage.discard).toHaveBeenCalledOnce();expect(f.saved).toBeNull();
 });
-it('download_started_remains_export_pending',async()=>{
+it('download_started_schedules_auto_cleanup',async()=>{
+  vi.useFakeTimers();
   const dom=downloadDom(),f=fixture();expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,null)).toEqual({kind:'download-started'});
   expect(dom.click).toHaveBeenCalledOnce();expect(f.saved!.stage).toBe('export-pending');expect(dom.revoke).not.toHaveBeenCalled();expect(f.storage.discard).not.toHaveBeenCalled();
-  await confirmSaved(f.record.manifest.transferId,false,f.storage);expect(f.saved!.stage).toBe('saved');expect(dom.revoke).toHaveBeenCalledWith('blob:owned-download');expect(f.storage.discard).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(f.storage.discard).toHaveBeenCalledOnce();expect(dom.revoke).toHaveBeenCalledWith('blob:owned-download');
+  vi.useRealTimers();
 });
 it('directory_export_retries_the_journal_without_creating_a_second_destination',async()=>{
   const f=fixture();
@@ -37,10 +41,11 @@ it('directory_export_retries_the_journal_without_creating_a_second_destination',
   vi.mocked(f.storage.markSaved).mockRejectedValueOnce(new Error('STORAGE_FAILED'));
   expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,native)).toEqual({kind:'failed',code:'STORAGE_FAILED'});
   expect(f.saved?.stage).toBe('verified');
-  expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,native)).toEqual({kind:'saved'});
+  expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,native)).toMatchObject({kind:'saved'});
   expect(native.chooseDestination).toHaveBeenCalledOnce();
   expect(f.writable.close).toHaveBeenCalledOnce();
-  expect(f.saved?.savedFileName).toBe('Ảnh (1).bin');
+  expect(f.storage.markSaved).toHaveBeenCalledWith(f.record.manifest.transferId,'Ảnh (1).bin');
+  expect(f.storage.discard).toHaveBeenCalledOnce();
 });
 it('picker_cancel_keeps_verified_partial',async()=>{
   const f=fixture();f.native.chooseDestination=async()=>{throw new DOMException('cancel','AbortError');};
@@ -50,8 +55,8 @@ it('quota_or_close_failure_keeps_verified_partial',async()=>{
   for(const operation of ['write','close'] as const){const f=fixture();f.writable[operation].mockRejectedValue(new DOMException('full','QuotaExceededError'));
     expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,f.native)).toEqual({kind:'failed',code:'EXPORT_QUOTA_EXCEEDED'});expect(f.saved!.stage).toBe('verified');expect(f.writable.abort).toHaveBeenCalled();expect(f.storage.discard).not.toHaveBeenCalled();}
 });
-it('partial_cleanup_requires_user_confirmation',async()=>{
-  const f=fixture();await exportVerifiedFile(f.record,f.storage,new AbortController().signal,f.native);expect(f.saved).not.toBeNull();
+it('confirmSaved_still_allows_explicit_cleanup_when_retained',async()=>{
+  const f=fixture();f.record.stage='export-pending';
   await confirmSaved(f.record.manifest.transferId,true,f.storage);expect(f.storage.discard).toHaveBeenCalledOnce();expect(f.saved).toBeNull();
 });
 it('active_or_unverified_file_cannot_export',async()=>{

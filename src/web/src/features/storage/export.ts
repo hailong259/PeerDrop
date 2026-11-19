@@ -1,6 +1,6 @@
 import type {StoragePort,TransferRecord} from './storage-types';
 import {validateResumeCheckpoint,sameManifest} from '../transfer/resume';
-export type ExportOutcome={kind:'saved'}|{kind:'download-started'}|{kind:'cancelled'}|{kind:'failed';code:string};
+export type ExportOutcome={kind:'saved';savedFileName?:string}|{kind:'download-started'}|{kind:'cancelled'}|{kind:'failed';code:string};
 export interface NativeExportPort {chooseDestination(name:string):Promise<FileSystemFileHandle>;authorizedDirectory?:true}
 const downloads=new Map<string,string>(),activeExports=new Set<string>();
 const closedDestinations=new WeakMap<StoragePort,Map<string,string>>();
@@ -37,7 +37,14 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
   try{
     signal.throwIfAborted();validateResumeCheckpoint(record);
     const pending=receipts(storage),closedName=pending.get(id);
-    if(closedName){await storage.markSaved(id,closedName);pending.delete(id);return {kind:'saved'};}
+    if(closedName){
+      await storage.markSaved(id,closedName);
+      pending.delete(id);
+      await storage.discard(id);
+      receipts(storage).delete(id);
+      revoke(id);
+      return {kind:'saved',savedFileName:closedName};
+    }
     if(!eligible(record))throw new Error('EXPORT_UNVERIFIED');
     const picker=native===undefined?defaultPicker():native;
     // Invoke the native boundary while the user's activation is still live.
@@ -66,12 +73,16 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
         await storage.markSaved(id,destination.name);
         pending.delete(id);
       }else await storage.setStage(id,'saved');
-      return {kind:'saved'};
+      await storage.discard(id);
+      receipts(storage).delete(id);
+      revoke(id);
+      return {kind:'saved',savedFileName:destination.name};
     }
     if(!downloads.has(id)&&downloads.size>=4)throw new Error('DOWNLOAD_LEASE_LIMIT');
     let url=downloads.get(id);if(!url){url=URL.createObjectURL(file);downloads.set(id,url);}
     const link=document.createElement('a');link.href=url;link.download=safeExportName(record.manifest.name);document.body.append(link);
     try{link.click();}finally{link.remove();}
+    setTimeout(()=>{void storage.discard(id).catch(()=>{});revoke(id);},60000);
     await storage.setStage(id,'export-pending');return {kind:'download-started'};
   }catch(error){
     if(writable)await writable.abort().catch(()=>{});await interrupted?.catch(()=>{});

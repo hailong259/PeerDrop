@@ -44,7 +44,7 @@ export function createBatchTransferSession(deps:SessionDependencies){
         if(!record)throw new Error('PARTIAL_FILE_MISSING');
         const outcome=await exportVerifiedFile(record,deps.storage,signal,directoryDestination(directory));
         if(outcome.kind!=='saved')throw new Error(outcome.kind==='failed'?outcome.code:'EXPORT_CANCELLED');
-        return (await deps.storage.get(id))?.savedFileName??record.manifest.name;
+        return outcome.savedFileName??(await deps.storage.get(id))?.savedFileName??record.manifest.name;
       }
     }
   });
