@@ -25,4 +25,16 @@ describe('session API authorization boundary',()=>{
     vi.stubGlobal('fetch',fetch);const client=new SessionClient();await client.bootstrap();
     await expect(client.join('AAAAA')).rejects.toMatchObject({code:'INVITATION_INVALID',status:400,message:'INVITATION_INVALID'});
   });
+  it('retrieves the active current session on 200 or returns null on 404',async()=>{
+    const mockSession={sessionId:'session-1',ownerId:'actor-id',guestId:'guest-id',state:'paired'};
+    const fetch=vi.fn()
+      .mockResolvedValueOnce(json(actor))
+      .mockResolvedValueOnce(json({session:mockSession}))
+      .mockResolvedValueOnce(json({error:'NO_ACTIVE_SESSION'},404));
+    vi.stubGlobal('fetch',fetch);
+    const client=new SessionClient();
+    await client.bootstrap();
+    expect(await client.getCurrentSession()).toEqual(mockSession);
+    expect(await client.getCurrentSession()).toBeNull();
+  });
 });

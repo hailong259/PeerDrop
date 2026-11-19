@@ -107,6 +107,15 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       try{
         const actor=await api.bootstrap();if(!active)return;actorRef.current=actor.actorId;setActorId(actor.actorId);
         await signaling.start();if(active){setReady(true);setError('');}
+        const activeSession=await api.getCurrentSession().catch(()=>null);
+        if(activeSession&&activeSession.state==='paired'&&active){
+          updateSession(activeSession);
+          setPhase('paired');
+          updatePending(null);
+          setRequests([]);
+          setInvitation(null);
+          await signaling.observe(activeSession.sessionId).catch(()=>{});
+        }
       }catch(failure){if(active){setError(codeOf(failure));setReady(false);}}
     })();
     return()=>{active=false;unsubscribers.forEach(unsubscribe=>unsubscribe());void signaling.stop();};

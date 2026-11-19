@@ -74,15 +74,27 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
 
     public async Task ObserveAsync(HubCallerContext context, Guid sessionId)
     {
-        Binding binding; SessionView session; JoinRequestView[] pending;
+        Binding binding; SessionView session; JoinRequestView[] pending; string? otherConnectionId = null;
         lock (gate)
         {
             binding = Guard(context); session = sessions.RequireMember(binding.ActorId, sessionId);
             binding.Observed.Add(sessionId);
             sessions.Heartbeat(binding.ActorId, sessionId);
             pending = session.OwnerId == binding.ActorId ? sessions.PendingForOwner(binding.ActorId, sessionId) : [];
+            if (session.State == "paired")
+            {
+                var otherActorId = session.OwnerId == binding.ActorId ? session.GuestId!.Value : session.OwnerId;
+                if (bindings.TryGetValue(otherActorId, out var otherBinding) && otherBinding.Observed.Contains(sessionId))
+                {
+                    otherConnectionId = otherBinding.Context.ConnectionId;
+                }
+            }
         }
         await TryNotify(token => hub.Clients.Client(context.ConnectionId).SessionChanged(session, token));
+        if (otherConnectionId is not null)
+        {
+            await TryNotify(token => hub.Clients.Client(otherConnectionId).SessionChanged(session, token));
+        }
         foreach (var request in pending) await TryNotify(token => hub.Clients.Client(context.ConnectionId).JoinRequested(request, token));
     }
 

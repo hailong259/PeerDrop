@@ -16,6 +16,19 @@ export class SessionClient {
   reject(sessionId:string,requestId:string){return this.post<void>(`/api/sessions/${encodeURIComponent(sessionId)}/requests/${encodeURIComponent(requestId)}/reject`);}
   refreshInvitation(sessionId:string){return this.post<Invitation>(`/api/sessions/${encodeURIComponent(sessionId)}/invitation`);}
   close(sessionId:string){return this.post<void>(`/api/sessions/${encodeURIComponent(sessionId)}/close`);}
+  async getCurrentSession():Promise<SessionView|null>{
+    if(!this.token)throw new ApiError('AUTH_NOT_READY',401);
+    let response:Response;
+    try{response=await fetch('/api/sessions/current',{credentials:'same-origin'});}catch{throw new ApiError('NETWORK_ERROR',0);}
+    if(response.status===404)return null;
+    if(!response.ok){
+      const error=await response.json().catch(()=>({}));
+      const code=typeof error.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(error.code)?error.code:`HTTP_${response.status}`;
+      throw new ApiError(code,response.status);
+    }
+    const data=await response.json();
+    return data.session as SessionView;
+  }
   async connectionConfig():Promise<{iceServers:RTCIceServer[];iceTransportPolicy:'all'}>{
     if(!this.token)throw new ApiError('AUTH_NOT_READY',401);
     let response:Response;
