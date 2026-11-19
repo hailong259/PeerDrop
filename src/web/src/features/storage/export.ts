@@ -1,6 +1,6 @@
 import type {StoragePort,TransferRecord} from './storage-types';
 import {validateResumeCheckpoint,sameManifest} from '../transfer/resume';
-export type ExportOutcome={kind:'saved';savedFileName?:string}|{kind:'download-started'}|{kind:'cancelled'}|{kind:'failed';code:string};
+export type ExportOutcome={kind:'saved'}|{kind:'download-started'}|{kind:'cancelled'}|{kind:'failed';code:string};
 export interface NativeExportPort {chooseDestination(name:string):Promise<FileSystemFileHandle>;authorizedDirectory?:true}
 const downloads=new Map<string,string>(),activeExports=new Set<string>();
 const closedDestinations=new WeakMap<StoragePort,Map<string,string>>();
@@ -40,10 +40,8 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
     if(closedName){
       await storage.markSaved(id,closedName);
       pending.delete(id);
-      await storage.discard(id);
-      receipts(storage).delete(id);
-      revoke(id);
-      return {kind:'saved',savedFileName:closedName};
+      setTimeout(()=>{void storage.discard(id).catch(()=>{});receipts(storage).delete(id);revoke(id);},60000);
+      return {kind:'saved'};
     }
     if(!eligible(record))throw new Error('EXPORT_UNVERIFIED');
     const picker=native===undefined?defaultPicker():native;
@@ -73,10 +71,8 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
         await storage.markSaved(id,destination.name);
         pending.delete(id);
       }else await storage.setStage(id,'saved');
-      await storage.discard(id);
-      receipts(storage).delete(id);
-      revoke(id);
-      return {kind:'saved',savedFileName:destination.name};
+      setTimeout(()=>{void storage.discard(id).catch(()=>{});receipts(storage).delete(id);revoke(id);},60000);
+      return {kind:'saved'};
     }
     if(!downloads.has(id)&&downloads.size>=4)throw new Error('DOWNLOAD_LEASE_LIMIT');
     let url=downloads.get(id);if(!url){url=URL.createObjectURL(file);downloads.set(id,url);}

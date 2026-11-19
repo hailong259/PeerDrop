@@ -11,10 +11,10 @@ public static class SessionEndpoints
     public static void MapSessions(this WebApplication app)
     {
         var group = app.MapGroup("/api").RequireAuthorization();
-        group.MapGet("/sessions/current", (HttpContext context, SessionRegistry registry) =>
+        group.MapGet("/sessions/current", (HttpContext context, SessionRegistry registry, Guid? sessionId) =>
         {
             var actorId = ActorAuthentication.ActorId(context.User);
-            var active = registry.FindActive(actorId);
+            var active = registry.FindActive(actorId, sessionId);
             if (active is null) return Results.NotFound(new { error = "NO_ACTIVE_SESSION" });
             return Results.Ok(new { session = active });
         });

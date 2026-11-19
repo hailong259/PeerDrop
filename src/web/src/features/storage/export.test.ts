@@ -22,10 +22,14 @@ function downloadDom(){
   vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:owned-download');const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});return {click,revoke,anchor};
 }
 it('picker_close_success_automatically_cleans_up_storage',async()=>{
+  vi.useFakeTimers();
   const f=fixture(),buffers:number[]=[];expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,f.native,n=>buffers.push(n))).toMatchObject({kind:'saved'});
   expect(f.writable.close).toHaveBeenCalledOnce();expect(f.writtenBytes).toBe(f.record.manifest.size);expect(f.written.digest('hex')).toBe(f.record.manifest.fullFileSha256);
   expect(f.readSizes).toEqual([1048576,17]);expect(Math.max(...buffers)).toBe(1048576);expect(buffers.at(-1)).toBe(0);
+  expect(f.saved!.stage).toBe('saved');
+  await vi.advanceTimersByTimeAsync(60000);
   expect(f.storage.discard).toHaveBeenCalledOnce();expect(f.saved).toBeNull();
+  vi.useRealTimers();
 });
 it('download_started_schedules_auto_cleanup',async()=>{
   vi.useFakeTimers();
@@ -36,6 +40,7 @@ it('download_started_schedules_auto_cleanup',async()=>{
   vi.useRealTimers();
 });
 it('directory_export_retries_the_journal_without_creating_a_second_destination',async()=>{
+  vi.useFakeTimers();
   const f=fixture();
   const native={...f.native,authorizedDirectory:true as const};
   vi.mocked(f.storage.markSaved).mockRejectedValueOnce(new Error('STORAGE_FAILED'));
@@ -45,7 +50,9 @@ it('directory_export_retries_the_journal_without_creating_a_second_destination',
   expect(native.chooseDestination).toHaveBeenCalledOnce();
   expect(f.writable.close).toHaveBeenCalledOnce();
   expect(f.storage.markSaved).toHaveBeenCalledWith(f.record.manifest.transferId,'Ảnh (1).bin');
+  await vi.advanceTimersByTimeAsync(60000);
   expect(f.storage.discard).toHaveBeenCalledOnce();
+  vi.useRealTimers();
 });
 it('picker_cancel_keeps_verified_partial',async()=>{
   const f=fixture();f.native.chooseDestination=async()=>{throw new DOMException('cancel','AbortError');};

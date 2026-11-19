@@ -7,12 +7,13 @@ import {normalizePairingCode,parseInvitationUrl} from './invitation-link';
 
 interface Props {
   api:SessionClient;signaling:SignalingClient;
-  onSessionChange?:(session:SessionView|null,actorId:string)=>void;
+  onSessionChange?:(session:SessionView|null,actorId:string,isReconnect?:boolean)=>void;
   onUserClose?:()=>void;
   onControlReset?:()=>void;canResetControl?:boolean;
 }
 const codeOf=(error:unknown)=>error instanceof ApiError?error.code:'REQUEST_FAILED';
 const labelKey = 'peerdrop-device-label';
+const sessionStoreKey = 'peerdrop-active-session';
 function savedLabel() {
   try { return localStorage.getItem(labelKey) ?? 'Thiết bị của tôi'; } catch { return 'Thiết bị của tôi'; }
 }
@@ -64,7 +65,12 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   const canJoin=ready&&!busy&&!session&&!pending;
   const showPairOptions=!pending&&phase!=='paired';
   const showErrorInJoin=showPairOptions&&['INVITATION_INVALID','INVITATION_REFRESHED','SELF_JOIN','QR_INVITATION_INVALID','CAMERA_UNAVAILABLE'].includes(error);
-  function updateSession(value:SessionView|null){sessionRef.current=value;setSession(value);onSessionChange?.(value,actorRef.current);}
+  function updateSession(value:SessionView|null,isReconnect=false){
+    sessionRef.current=value;setSession(value);
+    if(value&&value.state==='paired'){try{sessionStorage.setItem(sessionStoreKey,value.sessionId);}catch{}}
+    else{try{sessionStorage.removeItem(sessionStoreKey);}catch{}}
+    onSessionChange?.(value,actorRef.current,isReconnect);
+  }
   function updatePending(value:JoinRequestView|null){pendingRef.current=value;setPending(value);}
   function isPaired(){return sessionRef.current?.state==='paired';}
 
@@ -87,7 +93,8 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       }),
       signaling.on('SessionChanged',value=>{
         if(value.ownerId!==actorRef.current&&value.guestId!==actorRef.current)return;
-        updateSession(value);setPhase(value.state==='paired'?'paired':'inviting');
+        const isReconnect=sessionRef.current?.sessionId===value.sessionId&&sessionRef.current?.state==='paired'&&value.state==='paired';
+        updateSession(value,isReconnect);setPhase(value.state==='paired'?'paired':'inviting');
         if(value.state==='paired'){updatePending(null);setRequests([]);setInvitation(null);}
         if(signaling.observedSessionId!==value.sessionId)void signaling.observe(value.sessionId).catch(failure=>setError(codeOf(failure)));
       }),
@@ -99,7 +106,10 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       signaling.on('ControlSessionExpired',value=>{if(sessionRef.current?.sessionId===value.sessionId){setReady(false);setControl('unavailable');setError(value.reason);}}),
       signaling.on('CredentialInvalidated',value=>{setReady(false);setControl('unavailable');setError(value.reason);}),
       signaling.on('UserClosedSession',value=>{
-        if(sessionRef.current?.sessionId===value.sessionId){onUserClose?.();updateSession(null);updatePending(null);setRequests([]);setInvitation(null);setPhase('closed');}
+        if(sessionRef.current?.sessionId===value.sessionId){
+          try{sessionStorage.removeItem(sessionStoreKey);}catch{}
+          onUserClose?.();updateSession(null);updatePending(null);setRequests([]);setInvitation(null);setPhase('closed');
+        }
       })
     ];
     setReady(false);
@@ -107,14 +117,19 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       try{
         const actor=await api.bootstrap();if(!active)return;actorRef.current=actor.actorId;setActorId(actor.actorId);
         await signaling.start();if(active){setReady(true);setError('');}
-        const activeSession=await api.getCurrentSession().catch(()=>null);
-        if(activeSession&&activeSession.state==='paired'&&active){
-          updateSession(activeSession);
-          setPhase('paired');
-          updatePending(null);
-          setRequests([]);
-          setInvitation(null);
-          await signaling.observe(activeSession.sessionId).catch(()=>{});
+        const savedSessionId=(()=>{try{return sessionStorage.getItem(sessionStoreKey);}catch{return null;}})();
+        if(savedSessionId&&active){
+          const activeSession=await api.getCurrentSession(savedSessionId).catch(()=>null);
+          if(activeSession&&activeSession.state==='paired'&&active){
+            updateSession(activeSession,true);
+            setPhase('paired');
+            updatePending(null);
+            setRequests([]);
+            setInvitation(null);
+            await signaling.observe(activeSession.sessionId).catch(()=>{});
+          }else{
+            try{sessionStorage.removeItem(sessionStoreKey);}catch{}
+          }
         }
       }catch(failure){if(active){setError(codeOf(failure));setReady(false);}}
     })();
@@ -193,10 +208,12 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   async function refresh(){if(session)await run(async()=>{setInvitation(await api.refreshInvitation(session.sessionId));setRequests([]);});}
   async function close(){
     const current=session;if(!current)return;
+    try{sessionStorage.removeItem(sessionStoreKey);}catch{}
     onUserClose?.();updateSession(null);updatePending(null);setInvitation(null);setRequests([]);setPhase('closed');
     await run(()=>api.close(current.sessionId));
   }
   async function resetControl(){await run(async()=>{
+    try{sessionStorage.removeItem(sessionStoreKey);}catch{}
     await signaling.resetControl();sessionRef.current=null;setSession(null);updatePending(null);setRequests([]);setInvitation(null);setPhase('idle');onControlReset?.();
     const actor=await api.bootstrap();actorRef.current=actor.actorId;setActorId(actor.actorId);await signaling.start();setReady(true);setControl('connected');
   });}

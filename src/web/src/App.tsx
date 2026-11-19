@@ -66,16 +66,26 @@ export default function App(){
     setStoredTheme(nextPref);
   };
   const themeIcons:Record<ThemePreference,string>={system:'🌓 Tự động',dark:'🌙 Tối',light:'☀️ Sáng'};
+  const isConnecting=useRef(false);
   const closeConnection=useCallback(()=>{
+    isConnecting.current=false;
     void transferRef.current?.cancel(true).catch(()=>{});setTransport(null);
     generation.current++;cohort.current='';controller.current?.close('USER_CLOSE');controller.current=null;activeChannel.current=null;
   },[]);
-  const sessionChanged=useCallback((session:SessionView|null,actorId:string)=>{
+  const sessionChanged=useCallback((session:SessionView|null,actorId:string,isReconnect=false)=>{
     if(!session){setPair(null);closeConnection();return;}
     setPair({session,actorId});if(session.state!=='paired')return;
-    const key=session.sessionId+':'+actorId;if(cohort.current===key)return;
+    const key=session.sessionId+':'+actorId;
+    if(cohort.current===key){
+      if(!isReconnect)return;
+      if(isConnecting.current)return;
+      const currentState=controller.current?.connectionState;
+      const channelOpen=activeChannel.current?.channel.readyState==='open';
+      if(currentState==='connected'&&channelOpen)return;
+    }
     closeConnection();cohort.current=key;const ticket=++generation.current;
     if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
+    isConnecting.current=true;
     void (async()=>{
       try{
         const configuration=await services.api.connectionConfig();if(ticket!==generation.current)return;
@@ -87,6 +97,7 @@ export default function App(){
         });
         await controller.current.connect();
       }catch(error){if(ticket===generation.current)setConnection({state:'failed',reason:error instanceof Error?error.message:'CONNECTION_ERROR'});}
+      finally{if(ticket===generation.current)isConnecting.current=false;}
     })();
   },[services,closeConnection]);
   useEffect(()=>()=>closeConnection(),[closeConnection]);
