@@ -40,7 +40,6 @@ public static class ActorEndpoints
 
     private static IResult Reply(HttpContext context, ActorIdentity identity, IAntiforgery antiforgery)
     {
-        context.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new { identity.ActorId, identity.ExpiresAt, csrfToken = antiforgery.GetAndStoreTokens(context).RequestToken });
     }
 

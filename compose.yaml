@@ -9,3 +9,9 @@ services:
       PeerDrop__PublicOrigin: ${PeerDrop__PublicOrigin:-http://localhost:8080}
       PeerDrop__StunUrls__0:
       PeerDrop__TrustedProxies__0:
+      PeerDrop__DataProtectionKeysDir: /home/app/.aspnet/DataProtection-Keys
+    volumes:
+      - peerdrop-data-protection:/home/app/.aspnet/DataProtection-Keys
+
+volumes:
+  peerdrop-data-protection:

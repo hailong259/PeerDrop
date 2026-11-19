@@ -38,8 +38,9 @@ RUN dotnet publish src/server/PeerDrop.Server.csproj --configuration Release --n
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
 WORKDIR /app
-ENV ASPNETCORE_ENVIRONMENT=Production URLS=http://+:8080 PeerDrop__PublicOrigin=http://localhost:8080
+ENV ASPNETCORE_ENVIRONMENT=Production URLS=http://+:8080 PeerDrop__PublicOrigin=http://localhost:8080 PeerDrop__DataProtectionKeysDir=/home/app/.aspnet/DataProtection-Keys
 EXPOSE 8080
 COPY --from=server-build /publish/ ./
+RUN mkdir -p /home/app/.aspnet/DataProtection-Keys && chown -R $APP_UID:$APP_UID /home/app/.aspnet
 USER $APP_UID
 ENTRYPOINT ["dotnet", "PeerDrop.Server.dll"]

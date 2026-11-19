@@ -25,7 +25,13 @@ builder.Services.AddSingleton<PeerDrop.Server.Features.Sessions.SessionOptions>(
 builder.Services.AddSingleton<PairingCodeGenerator>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddHostedService<SessionCleanupService>();
-builder.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName("PeerDrop");
+var dataProtectionKeysDir = builder.Configuration["PeerDrop:DataProtectionKeysDir"];
+if (!string.IsNullOrWhiteSpace(dataProtectionKeysDir))
+{
+    Directory.CreateDirectory(dataProtectionKeysDir);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysDir));
+}
 builder.Services.AddAntiforgery();
 builder.Services.AddOptions<AntiforgeryOptions>().Configure<PublicOrigin>((options, origin) =>
 {
