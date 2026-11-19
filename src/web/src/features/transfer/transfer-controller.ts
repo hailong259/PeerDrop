@@ -29,6 +29,7 @@ export interface TransferDependencies {
 }
 export interface TransferController {
   readonly metrics:TransferMetrics;readonly progress:TransferProgress|null;
+  readonly currentFile:{transferId:string;name:string;direction:'send'|'receive'}|null;
   readonly protocolMessageLimit:number;
   waitForProtocol(signal?:AbortSignal):Promise<void>;
   sendBatch(message:BatchMessage):void;
@@ -107,6 +108,11 @@ class Controller implements TransferController {
   }
   private hello(){
     this.control({type:'HELLO',epoch:this.deps.epoch,protocolVersion:2,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});
+  }
+  get currentFile(){
+    const file=this.active;
+    const name=file?.manifest?.name??file?.file?.name;
+    return file&&name?{transferId:file.id,name,direction:file.mode}:null;
   }
   private clearProtocolTimers(){clearTimeout(this.protocolTimer);clearInterval(this.protocolRetry);}
   get protocolMessageLimit(){return this.maxMessage;}

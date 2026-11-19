@@ -1,6 +1,6 @@
 import {test,expect} from '../harness/fixtures/local-app';
 import {createFileFixture} from '../harness/fixtures/files';
-import {storedFile} from '../harness/fixtures/ui-transfer';
+import {openLocalFiles,storedFile} from '../harness/fixtures/ui-transfer';
 import {collectDownload} from '../harness/fixtures/native-export';
 import path from 'node:path';
 import type {Page} from '@playwright/test';
@@ -18,6 +18,7 @@ async function seedVerified(page:Page,origin:string,filename:string){
   });
   await page.goto(origin);
   await expect(page.getByTestId('history-row')).toHaveAttribute('data-stage','verified');
+  await openLocalFiles(page);
 }
 test('download_ui_waits_for_confirmation_then_cleans_up_only_when_requested',async({app})=>{
   const source=await createFileFixture(app.artifactRoot,8*1048576,'export.bin');const peers=await app.createPeers();

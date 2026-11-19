@@ -24,3 +24,16 @@ header h1{letter-spacing:-.045em}
 .batch-entries small,.batch-summary,.batch-item-state{color:#425774}
 .batch-item-state{font-size:.78rem}
 .batch>button+button{margin-left:.5rem}
+.manual-pair-code{text-transform:uppercase;letter-spacing:.12em;font-family:ui-monospace,monospace}
+.transfer,.local-files,.connection-diagnostics{margin-top:1rem}
+.batch .transfer,.batch .local-files{border-top:1px solid #dde8f0;padding-top:.85rem}
+.transfer .transfer-stage{margin-top:0}
+.batch-entries [aria-current=true]{background:#eef8f5;border-inline-start:3px solid #076f70}
+.local-management,.connection-diagnostics{color:#24515e}
+.local-management summary,.connection-diagnostics summary{width:fit-content;min-height:44px;padding:.6rem 0;cursor:pointer}
+.local-management summary:focus-visible,.connection-diagnostics summary:focus-visible{outline:3px solid #e4a533;outline-offset:3px}
+.local-resume+.local-management{margin-top:.4rem}
+.resume-list{padding:0;list-style:none;margin:.6rem 0}
+.resume-list li{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap;border:1px solid #dde8f0;border-radius:.65rem;padding:.65rem .8rem;margin-top:.4rem}
+.resume-list p{margin:0}
+.history-row+.history-row{border-top:1px solid #dde8f0;padding-top:.8rem;margin-top:.8rem}

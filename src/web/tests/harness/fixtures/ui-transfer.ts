@@ -25,6 +25,16 @@ export async function acceptBatch(page:Page){
   await chooseSandboxDirectory(page);
   await page.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
 }
+export async function openRecovery(page:Page){
+  const toggle=page.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true});
+  await expect(toggle).toBeVisible();
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+}
+export async function openLocalFiles(page:Page){
+  const toggle=page.getByText('Quản lý dữ liệu cục bộ',{exact:true});
+  await expect(toggle).toBeVisible();
+  if(!await toggle.evaluate(summary=>(summary.parentElement as HTMLDetailsElement).open))await toggle.click();
+}
 export async function expectVerified(page:Page){
   if(await page.getByTestId('batch-stage').count())
     await expect(page.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
