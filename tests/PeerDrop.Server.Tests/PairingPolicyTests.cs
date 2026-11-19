@@ -163,4 +163,36 @@ public sealed class PairingPolicyTests
         registry.RefreshInvitation(owner, created.Session.SessionId);
         Assert.Equal(404, Assert.Throws<DomainException>(() => registry.Approve(owner, request.SessionId, request.RequestId)).StatusCode);
     }
+
+    [Fact]
+    public void FindActive_returns_active_paired_session_for_both_owner_and_guest()
+    {
+        var registry = Registry();
+        var owner = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+
+        // 1. Unpaired returns null
+        Assert.Null(registry.FindActive(owner));
+        var created = registry.Create(owner);
+        Assert.Null(registry.FindActive(owner));
+
+        // 2. Once paired, returns session for both owner and guest
+        var request = registry.RequestJoin(guest, created.Invitation.Code);
+        var paired = registry.Approve(owner, created.Session.SessionId, request.RequestId);
+        var foundForOwner = registry.FindActive(owner);
+        var foundForGuest = registry.FindActive(guest);
+
+        Assert.NotNull(foundForOwner);
+        Assert.NotNull(foundForGuest);
+        Assert.Equal(paired.SessionId, foundForOwner.SessionId);
+        Assert.Equal(paired.SessionId, foundForGuest.SessionId);
+
+        // 3. Other random actors return null
+        Assert.Null(registry.FindActive(Guid.NewGuid()));
+
+        // 4. Closed session returns null
+        registry.Close(owner, paired.SessionId);
+        Assert.Null(registry.FindActive(owner));
+        Assert.Null(registry.FindActive(guest));
+    }
 }

@@ -85,4 +85,54 @@ public sealed class PairingEndpointTests
         var reply=await guest.Client.PostAsJsonAsync("/api/join-requests",new {code=session.Invitation.Code,label},Token);
         reply.EnsureSuccessStatusCode();Assert.Equal(label,(await reply.Content.ReadFromJsonAsync<JoinRequestView>(Token))!.Label);
     }
+
+    private sealed record CurrentSessionEnvelope(SessionView Session);
+
+    [Fact]
+    public async Task Current_session_returns_404_when_unpaired_and_200_with_session_when_paired()
+    {
+        await using var app = new ServerFixture();
+        var owner = await app.CreateActorAsync();
+        var guest = await app.CreateActorAsync();
+
+        // 1. Before pairing: both return 404
+        var ownerUnpaired = await owner.Client.GetAsync("/api/sessions/current", Token);
+        Assert.Equal(HttpStatusCode.NotFound, ownerUnpaired.StatusCode);
+        var guestUnpaired = await guest.Client.GetAsync("/api/sessions/current", Token);
+        Assert.Equal(HttpStatusCode.NotFound, guestUnpaired.StatusCode);
+
+        // 2. Create session & request join (still inviting, not paired)
+        var create = await owner.Client.PostAsJsonAsync("/api/sessions", new { }, Token);
+        create.EnsureSuccessStatusCode();
+        var session = (await create.Content.ReadFromJsonAsync<CreateSessionReply>(Token))!;
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.Client.GetAsync("/api/sessions/current", Token)).StatusCode);
+
+        var join = await guest.Client.PostAsJsonAsync("/api/join-requests", new { code = session.Invitation.Code }, Token);
+        join.EnsureSuccessStatusCode();
+        var request = (await join.Content.ReadFromJsonAsync<JoinRequestView>(Token))!;
+
+        // 3. Approve -> State is "paired"
+        var approve = await owner.Client.PostAsJsonAsync($"/api/sessions/{session.Session.SessionId}/requests/{request.RequestId}/approve", new { }, Token);
+        approve.EnsureSuccessStatusCode();
+
+        // 4. Now both owner and guest get 200 with the active session
+        var ownerCurrent = await owner.Client.GetAsync("/api/sessions/current", Token);
+        Assert.Equal(HttpStatusCode.OK, ownerCurrent.StatusCode);
+        var ownerEnvelope = await ownerCurrent.Content.ReadFromJsonAsync<CurrentSessionEnvelope>(Token);
+        Assert.NotNull(ownerEnvelope);
+        Assert.Equal(session.Session.SessionId, ownerEnvelope.Session.SessionId);
+        Assert.Equal("paired", ownerEnvelope.Session.State);
+
+        var guestCurrent = await guest.Client.GetAsync("/api/sessions/current", Token);
+        Assert.Equal(HttpStatusCode.OK, guestCurrent.StatusCode);
+        var guestEnvelope = await guestCurrent.Content.ReadFromJsonAsync<CurrentSessionEnvelope>(Token);
+        Assert.NotNull(guestEnvelope);
+        Assert.Equal(session.Session.SessionId, guestEnvelope.Session.SessionId);
+
+        // 5. Close session -> both return 404 again
+        var close = await owner.Client.PostAsJsonAsync($"/api/sessions/{session.Session.SessionId}/close", new { }, Token);
+        close.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.Client.GetAsync("/api/sessions/current", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.Client.GetAsync("/api/sessions/current", Token)).StatusCode);
+    }
 }

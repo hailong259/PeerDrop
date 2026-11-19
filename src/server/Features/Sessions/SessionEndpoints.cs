@@ -11,6 +11,13 @@ public static class SessionEndpoints
     public static void MapSessions(this WebApplication app)
     {
         var group = app.MapGroup("/api").RequireAuthorization();
+        group.MapGet("/sessions/current", (HttpContext context, SessionRegistry registry) =>
+        {
+            var actorId = ActorAuthentication.ActorId(context.User);
+            var active = registry.FindActive(actorId);
+            if (active is null) return Results.NotFound(new { error = "NO_ACTIVE_SESSION" });
+            return Results.Ok(new { session = active });
+        });
         group.MapPost("/sessions", (CreateBody? body, HttpContext context, SessionRegistry registry, PublicOrigin origin) =>
         {
             var created = registry.Create(ActorAuthentication.ActorId(context.User), body?.Label ?? "");

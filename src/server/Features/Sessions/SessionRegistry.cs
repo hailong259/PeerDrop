@@ -118,6 +118,22 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         }
     }
 
+    public SessionView? FindActive(Guid actorId)
+    {
+        lock (gate)
+        {
+            Sweep();
+            foreach (var entry in sessions.Values)
+            {
+                if (entry.View.State == "paired" && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
+                {
+                    return entry.View;
+                }
+            }
+            return null;
+        }
+    }
+
     public void SweepExpired() { lock (gate) Sweep(); }
 
     public SessionView RequireMember(Guid actorId, Guid sessionId)
