@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import {ApiError,SessionClient} from './session-client';
 import {SignalingClient} from './signalr-client';
 import type {Invitation,JoinRequestView,SessionView} from './session-types';
-import {parseInvitationUrl} from './invitation-link';
+import {normalizePairingCode,parseInvitationUrl} from './invitation-link';
 
 interface Props {
   api:SessionClient;signaling:SignalingClient;
@@ -19,7 +19,7 @@ function savedLabel() {
 const messages:Record<string,string>={
   INVITATION_INVALID:'Mã mời không hợp lệ hoặc đã hết hạn. Hãy kiểm tra mã mới.',
   OWNER_REJECTED:'Chủ phiên đã từ chối yêu cầu ghép đôi.',
-  INVITATION_REFRESHED:'Chủ phiên đã đổi mã. Hãy quét QR mới.',
+  INVITATION_REFRESHED:'Chủ phiên đã đổi mã. Hãy nhập mã mới hoặc quét lại QR.',
   SESSION_PAIRED:'Phiên đã ghép đôi với một thiết bị khác.',
   OWNER_CLOSED:'Chủ phiên đã đóng lời mời.',
   REQUEST_EXPIRED:'Yêu cầu đã hết hạn. Hãy gửi lại yêu cầu ghép đôi.',
@@ -33,9 +33,9 @@ const messages:Record<string,string>={
   CREDENTIAL_EXPIRED:'Phiên trình duyệt đã hết hạn. Hãy kết nối lại.',
   CREDENTIAL_ROTATED:'Thông tin phiên đã được làm mới. Đang kết nối lại.',
   CONNECTION_REPLACED:'Một tab khác đang sử dụng phiên điều phối của trình duyệt này.',
-  SELF_JOIN:'Mã này thuộc thiết bị của bạn. Hãy quét QR trên thiết bị còn lại.',
+  SELF_JOIN:'Mã này thuộc thiết bị của bạn. Hãy dùng mã hoặc QR của thiết bị còn lại.',
   QR_INVITATION_INVALID:'QR này không chứa lời mời hợp lệ của PeerDrop tại địa chỉ hiện tại.',
-  CAMERA_UNAVAILABLE:'Trang này không mở được camera. Hãy quét QR bằng app camera của thiết bị rồi mở liên kết.',
+  CAMERA_UNAVAILABLE:'Trang này không mở được camera. Hãy nhập mã hoặc dùng app camera của thiết bị để mở liên kết.',
   DEVICE_LABEL_TOO_LONG:'Tên thiết bị tối đa 64 ký tự.',
   CSRF_REJECTED:'Không thể xác thực yêu cầu. Hãy tải lại trang và thử lại.'
 };
@@ -48,6 +48,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   const [pending,setPending]=useState<JoinRequestView|null>(null);const pendingRef=useRef<JoinRequestView|null>(null);
   const [requests,setRequests]=useState<JoinRequestView[]>([]);const resolutions=useRef(new Map<string,string>());
   const [label,setLabel]=useState(savedLabel);
+  const [manualCode,setManualCode]=useState('');
   const [startupInvite,setStartupInvite]=useState<{code:string|null}|null>(null);
   const [retryInvite,setRetryInvite]=useState<string|null>(null);
   const [scanning,setScanning]=useState(false);
@@ -59,6 +60,10 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   const [error,setError]=useState('');const [control,setControl]=useState('connecting');
   const isOwner=session?.ownerId===actorId;
   const invitationUrl=invitation?.url??'';
+  const codeToSubmit=normalizePairingCode(manualCode);
+  const canJoin=ready&&!busy&&!session&&!pending;
+  const showPairOptions=!pending&&phase!=='paired';
+  const showErrorInJoin=showPairOptions&&['INVITATION_INVALID','INVITATION_REFRESHED','SELF_JOIN','QR_INVITATION_INVALID','CAMERA_UNAVAILABLE'].includes(error);
   function updateSession(value:SessionView|null){sessionRef.current=value;setSession(value);onSessionChange?.(value,actorRef.current);}
   function updatePending(value:JoinRequestView|null){pendingRef.current=value;setPending(value);}
   function isPaired(){return sessionRef.current?.state==='paired';}
@@ -186,14 +191,15 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     await signaling.resetControl();sessionRef.current=null;setSession(null);updatePending(null);setRequests([]);setInvitation(null);setPhase('idle');onControlReset?.();
     const actor=await api.bootstrap();actorRef.current=actor.actorId;setActorId(actor.actorId);await signaling.start();setReady(true);setControl('connected');
   });}
+  const errorMessage=error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể hoàn tất yêu cầu. Hãy thử lại.'}</p>;
   return <section className="pairing" aria-label="Ghép đôi thiết bị">
     <div className="status-line"><span data-testid="pair-status" data-state={phase}>{({idle:'Sẵn sàng ghép đôi',inviting:'Đang chờ thiết bị',pending:'Đang chờ chủ phiên duyệt',paired:'Đã ghép đôi',closed:'Phiên đã đóng'})[phase]}</span><small data-testid="control-status" data-state={control}>{control==='connected'?'Đã kết nối điều phối':'Chưa có kết nối điều phối'}</small></div>
     {typeof RTCPeerConnection!=='function'&&<p className="notice" data-testid="capability-warning">Trình duyệt chưa hỗ trợ WebRTC cần thiết để truyền file. Hãy thử trình duyệt khác.</p>}
-    {error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể hoàn tất yêu cầu. Hãy thử lại.'}</p>}
+    {!showErrorInJoin&&errorMessage}
     {retryInvite&&<button type="button" disabled={!ready||busy} onClick={()=>void join(retryInvite)}>Thử lại lời mời</button>}
     {!ready&&<button type="button" onClick={()=>setRetry(value=>value+1)}>Thử lại kết nối</button>}
     {!ready&&session&&<div className="actions"><button type="button" disabled={!canResetControl||busy} onClick={()=>void resetControl()}>Ghép đôi phiên mới</button>{!canResetControl&&<p className="storage-note">File hiện tại vẫn tiếp tục. Có thể ghép đôi phiên mới sau khi file hoàn tất hoặc kết nối trực tiếp đã đóng.</p>}</div>}
-    {!pending&&phase!=='paired'&&<div className="pair-options">
+    {showPairOptions&&<div className="pair-options">
       <section className="card invite-card" aria-label="Mời thiết bị"><h2>Mời thiết bị</h2>
         {invitation&&isOwner?<><div className="invitation">
           {qr&&<button type="button" className="qr-button" aria-label="Phóng to QR" onClick={()=>enlargedQr.current?.showModal()}>
@@ -203,14 +209,27 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
             <a data-testid="invitation-link" href={invitationUrl}>Liên kết mời</a>
             <p>Hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}</p></div>
         </div><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void refresh()}>Đổi mã</button></>
-          :<><p>Tạo QR để thiết bị còn lại quét.</p><button type="button" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
+          :<><p>Tạo mã hoặc QR để mời thiết bị còn lại.</p><button type="button" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
       </section>
-      <section className="card" aria-label="Tham gia bằng QR"><h2>Tham gia bằng QR</h2>
+      <section className="card" aria-label="Tham gia"><h2>Tham gia</h2>
         <label>Tên thiết bị<input aria-label="Tên thiết bị" value={label} maxLength={64} onChange={event=>{
           const value=event.target.value;setLabel(value);try{localStorage.setItem(labelKey,value);}catch{}
         }}/></label>
-        {scanning?<button type="button" className="secondary" onClick={cancelCamera}>Hủy quét</button>:
-          <button type="button" disabled={!ready||busy||!!session} onClick={()=>void openCamera()}>Bật camera quét QR</button>}
+        <form onSubmit={event=>{
+          event.preventDefault();
+          if(!canJoin||!codeToSubmit||joining.current)return;
+          cancelCamera();
+          void join(codeToSubmit);
+        }}>
+          <label>Nhập mã 5 ký tự<input className="manual-pair-code" value={manualCode} autoComplete="off"
+            autoCapitalize="characters" spellCheck={false} disabled={!canJoin} onChange={event=>setManualCode(event.target.value)}/></label>
+          <div className="actions">
+            <button type="submit" disabled={!canJoin||!codeToSubmit}>Tham gia</button>
+            {scanning?<button type="button" className="secondary" onClick={cancelCamera}>Hủy quét</button>:
+              <button type="button" className="secondary" disabled={!canJoin} onClick={()=>void openCamera()}>Bật camera quét QR</button>}
+          </div>
+        </form>
+        {showErrorInJoin&&errorMessage}
         <div className="camera-preview" hidden={!scanning}><video ref={camera} muted playsInline aria-label="Camera quét QR"/></div>
       </section>
     </div>}

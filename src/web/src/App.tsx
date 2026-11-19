@@ -18,7 +18,7 @@ import {UiProgressCoalescer} from './features/transfer/progress';
 import type {TransferProgress} from './features/transfer/protocol-types';
 import {OpfsClient} from './features/storage/opfs-client';
 import {detectStorageCapabilities,requireStorageCapabilities} from './features/storage/capabilities';
-import type {StorageCapabilities,TransferRecord} from './features/storage/storage-types';
+import type {TransferRecord} from './features/storage/storage-types';
 import {HistoryPanel} from './features/storage/HistoryPanel';
 import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
@@ -34,7 +34,7 @@ export default function App(){
   const [batch,setBatch]=useState<BatchController|null>(null),[batchSnapshot,setBatchSnapshot]=useState<BatchSnapshot|null>(null);
   const [lastSaved,setLastSaved]=useState<string|null>(null);
   const [resumeRequest,setResumeRequest]=useState<TransferRecord|null>(null),[historyStorage,setHistoryStorage]=useState<OpfsClient|null>(null);
-  const [storage,setStorage]=useState<StorageCapabilities|null>(null),[storageError,setStorageError]=useState(''),[storageLoading,setStorageLoading]=useState(false),[canOffer,setCanOffer]=useState(false);
+  const [storageError,setStorageError]=useState(''),[storageLoading,setStorageLoading]=useState(false),[canOffer,setCanOffer]=useState(false);
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
@@ -82,7 +82,7 @@ export default function App(){
     const offBatch=services.signaling.on('BatchOfferAuthorized',permit=>{
       if(adapter)adapter.batch.onPermit(permit);else if(batchPermits.length<2)batchPermits.push(permit);
     });
-    setTransfer(null);setBatch(null);setBatchSnapshot(null);setProgress(null);setLastSaved(null);setResumeRequest(null);setStorage(null);setStorageError('');setStorageLoading(true);
+    setTransfer(null);setBatch(null);setBatchSnapshot(null);setProgress(null);setLastSaved(null);setResumeRequest(null);setStorageError('');setStorageLoading(true);
     void(async()=>{
       try{
         const capabilities=await detectStorageCapabilities();requireStorageCapabilities(capabilities);if(!active)return;
@@ -106,7 +106,7 @@ export default function App(){
         });
         engine=adapter.engine;batchRef.current=adapter.batch;setBatch(adapter.batch);
         batchPermits.forEach(permit=>adapter!.batch.onPermit(permit));batchPermits.length=0;
-        permits.forEach(permit=>engine!.onPermit(permit));permits.length=0;transferRef.current=engine;setTransfer(engine);setStorage(capabilities);
+        permits.forEach(permit=>engine!.onPermit(permit));permits.length=0;transferRef.current=engine;setTransfer(engine);
       }catch(error){if(active)setStorageError(error instanceof Error?error.message:'STORAGE_UNSUPPORTED');}
       finally{if(active)setStorageLoading(false);}
     })();
@@ -119,23 +119,37 @@ export default function App(){
   const saved=progress&&(lastSaved===progress.transferId||batchSnapshot?.entries.some(
     item=>item.transferId===progress.transferId&&item.stage==='saved'));
   const displayProgress=progress?.stage==='verified'&&saved?{...progress,stage:'saved' as const}:progress;
-  const stateText:Record<ConnectionState,string>={idle:'Chưa tạo kết nối trực tiếp',negotiating:'Đang tạo kết nối trực tiếp',connected:'Kết nối trực tiếp đã sẵn sàng',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
+  const showTransfer=pair?.session.state==='paired'&&!!(transport||progress);
+  const fileActive=isTransferActive(progress);
+  const batchWorking=showTransfer&&!!batchSnapshot&&['authorizing','awaiting-consent','choosing-directory','transferring'].includes(batchSnapshot.stage);
+  const partOfBatch=!!batchSnapshot?.entries.some(item=>item.transferId===progress?.transferId);
+  const visibleBatch=batchWorking||!progress||partOfBatch?batchSnapshot:null;
+  const currentFile=transfer?.currentFile;
+  const displayedFile=currentFile&&currentFile.transferId===progress?.transferId?currentFile:undefined;
+  const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
+  const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
   return <main><header><h1>PeerDrop</h1><p>Truyền file trực tiếp giữa hai thiết bị.</p></header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
     {pair?.session.state==='paired'&&<section className="card" aria-label="Kết nối trực tiếp"><h2 data-testid="peer-label">{peerLabel||'Thiết bị đã ghép đôi'}</h2><p data-testid="connection-state" data-state={connection.state} data-reason={connection.reason}>{stateText[connection.state]}</p>
-      {connection.state==='failed'&&pair.actorId===pair.session.ownerId&&<button type="button" disabled={!canOffer} onClick={()=>{void controller.current?.connect().catch(()=>{});}}>Thử lại kết nối trực tiếp</button>}
+      {connection.state==='failed'&&<>
+        {pair.actorId===pair.session.ownerId&&<button type="button" disabled={!canOffer} onClick={()=>{void controller.current?.connect().catch(()=>{});}}>Thử lại kết nối trực tiếp</button>}
+        <DiagnosticsPanel pc={controller.current?.peerConnection??null} transfer={transfer} progress={displayProgress}/>
+      </>}
     </section>}
-    {transport&&!resumeRequest&&<BatchTransferPanel controller={batch} snapshot={batchSnapshot} readiness={{
-      canOffer:!!authorizedTransport&&!!dataOpen&&!isTransferActive(progress),
-      canChooseDirectory:canChooseReceiveDirectory()
-    }}/>}
-    {(transport||progress)&&<TransferPanel controller={transfer} resumeRequest={resumeRequest} progress={displayProgress} canOffer={!!authorizedTransport} dataOpen={!!dataOpen} storage={storage} storageError={storageError} loading={storageLoading} onCancel={keep=>{
-      const current=batchSnapshot?.entries[batchSnapshot.currentIndex];
-      return batch&&current?.transferId===progress?.transferId?batch.cancel(keep):transfer!.cancel(keep);
-    }}/>}
-    {historyStorage&&<HistoryPanel storage={historyStorage} controller={transfer} progress={displayProgress}
-      refreshKey={`${batchSnapshot?.batchId??''}:${batchSnapshot?.currentIndex??0}:${lastSaved??''}`}
-      canResume={!!authorizedTransport&&!!dataOpen&&!!batch} onResume={record=>batch!.resumeRecord(record)}
-      onStageChange={(id,stage)=>setProgress(current=>current?.transferId===id?{...current,stage,updatedAt:Date.now()}:current)}/>}
-    <DiagnosticsPanel pc={controller.current?.peerConnection??null} transfer={transfer} progress={displayProgress}/>
+    <BatchTransferPanel controller={batch} snapshot={visibleBatch} showTransfer={showTransfer}
+      showPicker={!!transport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
+      readiness={{canOffer:!!authorizedTransport&&!!dataOpen&&!fileActive,canChooseDirectory:canChooseReceiveDirectory()}}>
+      {showTransfer&&<TransferPanel key={resumeRequest?.manifest.transferId} controller={transfer} resumeRequest={resumeRequest}
+        progress={currentProgress} fileName={partOfBatch?undefined:displayedFile?.name} canOffer={!!authorizedTransport} dataOpen={!!dataOpen}
+        storageError={storageError} loading={storageLoading} onCancel={async keep=>{
+          const current=batchSnapshot?.entries[batchSnapshot.currentIndex];
+          if(batch&&current?.transferId===progress?.transferId)await batch.cancel(keep);
+          else await transfer?.cancel(keep);
+        }}/>}
+      {historyStorage&&<HistoryPanel storage={historyStorage} progress={showTransfer?displayProgress:null} working={batchWorking}
+        refreshKey={`${batchSnapshot?.batchId??''}:${batchSnapshot?.currentIndex??0}:${lastSaved??''}`}
+        canResume={!!authorizedTransport&&!!dataOpen&&!!batch}
+        onResume={async record=>{if(batch)await batch.resumeRecord(record);}}
+        onStageChange={(id,stage)=>setProgress(current=>current?.transferId===id?{...current,stage,updatedAt:Date.now()}:current)}/>}
+    </BatchTransferPanel>
     <footer>Giữ trang này hiển thị trong lúc truyền. File được gửi trực tiếp giữa hai thiết bị; kết nối không thành công sẽ được báo rõ.</footer></main>;
 }

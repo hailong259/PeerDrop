@@ -84,7 +84,7 @@ For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS 
 | TLS/readiness failure | Docker is running; chosen ports are free; retain setup log. Do not bypass TLS validation. |
 | Direct connection fails | Inspect local candidate type/protocol/RTT from the connection panel; a missing stat remains unknown. No TURN/upload fallback is attempted. |
 | Signaling unavailable mid-file | Keep both pages visible. The current approved file can finish on a healthy DataChannel. The next file waits for signaling authorization. |
-| Browser reopened | Re-pair if needed, choose the history record, then reselect the original source. Both full source hash and receiver prefix are checked. |
+| Browser reopened | Open **Tiếp tục file chưa hoàn tất**, re-pair if needed, and choose the partial file and destination directory. The sender reselects the original source. PeerDrop checks the full source hash and the retained prefix. |
 | Download started | Verify the downloaded file, then explicitly confirm saved. The retained browser copy is removed only on request. |
 | Storage missing/locked/full | Keep the source; close a competing writer or free space. Deleted browser data cannot be resumed. |
 

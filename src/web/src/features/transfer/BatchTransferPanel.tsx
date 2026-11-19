@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {type ReactNode,useState} from 'react';
 import type {BatchController} from './batch-controller';
 import {BATCH_MAX_FILES,type BatchSnapshot,type BatchStage} from './batch-types';
 import {formatBytes} from './progress';
@@ -7,6 +7,11 @@ interface Props {
   controller:BatchController|null;
   snapshot:BatchSnapshot|null;
   readiness:{canOffer:boolean;canChooseDirectory:boolean};
+  showTransfer:boolean;
+  showPicker:boolean;
+  fileActive:boolean;
+  direction?:'send'|'receive';
+  children:ReactNode;
 }
 
 const stages:Record<BatchStage,string>={
@@ -24,13 +29,13 @@ const errors:Record<string,string>={
   USER_REJECTED:'Thiết bị nhận đã từ chối lượt gửi.',
   BATCH_BUSY:'Thiết bị kia đang xử lý một lượt khác.',
   SIMULTANEOUS_OFFER:'Đang xử lý lượt gửi của chủ phiên.',
-  CURRENT_FILE_RESUME_REQUIRED:'Hãy tiếp tục file hiện tại từ lịch sử trên thiết bị nhận.',
+  CURRENT_FILE_RESUME_REQUIRED:'Hãy tiếp tục file chưa hoàn tất trên thiết bị nhận.',
   BATCH_FILE_LIMIT:'Mỗi lượt nhận tối đa 32 file.',
   CONTROL_TOO_LARGE:'Danh sách file vượt giới hạn của kết nối. Hãy tách thành nhiều lượt.'
 };
 const items={queued:'Đang chờ',transferring:'Đang truyền',verified:'Đã xác minh',saving:'Đang lưu',saved:'Đã lưu',failed:'Gặp lỗi'};
 
-export function BatchTransferPanel({controller,snapshot,readiness}:Props){
+export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,showPicker,fileActive,direction,children}:Props){
   const [files,setFiles]=useState<File[]>([]);
   const [error,setError]=useState('');
   const busy=!!snapshot&&!['done','cancelled','rejected'].includes(snapshot.stage);
@@ -59,11 +64,12 @@ export function BatchTransferPanel({controller,snapshot,readiness}:Props){
     }
   }
 
-  return <section className="card batch" aria-label="Lượt gửi file">
-    <div className="batch-title"><h2>{incoming&&busy?'Nhận file':'Gửi file'}</h2>
+  return <section className={showTransfer?'card batch':'before-transfer'} aria-label={showTransfer?'Lượt gửi file':undefined}>
+    {showTransfer&&<>
+    <div className="batch-title"><h2>{incoming||(!snapshot&&direction==='receive')?'Nhận file':'Gửi file'}</h2>
       {snapshot&&<span className="batch-state" role="status" data-testid="batch-stage" data-stage={snapshot.stage}>{stages[snapshot.stage]}</span>}
     </div>
-    {(!busy||snapshot?.direction==='send')&&<>
+    {showPicker&&(!busy||snapshot?.direction==='send')&&<>
       <label className="batch-picker" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();add(event.dataTransfer.files);}}>
         <span>Chọn file hoặc kéo vào đây</span>
         <input type="file" multiple aria-label="Chọn file gửi" disabled={!canOffer} onChange={event=>{
@@ -81,7 +87,8 @@ export function BatchTransferPanel({controller,snapshot,readiness}:Props){
       <p className="batch-summary" data-testid="batch-progress">{snapshot.entries.filter(entry=>entry.stage==='saved').length}/{snapshot.entries.length} file đã lưu
         {' · '}{formatBytes(snapshot.entries.reduce((total,entry)=>total+entry.size,0))}</p>
       {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>}
-      <ol className="batch-entries">{snapshot.entries.map(entry=><li key={entry.transferId}>
+      <ol className="batch-entries">{snapshot.entries.map((entry,index)=><li key={entry.transferId}
+        aria-current={fileActive&&index===snapshot.currentIndex?'true':undefined}>
         <span className="filename" data-testid={incoming?'incoming-name':undefined}>{entry.name}</span>
         <small>{formatBytes(entry.size)}</small><span className="batch-item-state">{items[entry.stage]}</span>
       </li>)}</ol>
@@ -90,9 +97,11 @@ export function BatchTransferPanel({controller,snapshot,readiness}:Props){
       {incoming&&choosing&&!readiness.canChooseDirectory&&<p className="notice">{errors.DIRECTORY_PICKER_UNSUPPORTED}</p>}
       {receiverRetry&&<button type="button" onClick={()=>void run(()=>controller!.retrySave())}>Chọn thư mục và thử lưu lại</button>}
       {senderContinue&&<button type="button" disabled={!readiness.canOffer} onClick={()=>void run(()=>controller!.resumeQueue())}>Tiếp tục lượt gửi</button>}
-      {busy&&!choosing&&<button className="secondary" type="button" onClick={()=>void run(()=>controller!.cancel(true))}>Dừng lượt gửi</button>}
+      {busy&&!choosing&&!fileActive&&<button className="secondary" type="button" onClick={()=>void run(()=>controller!.cancel(true))}>Dừng lượt gửi</button>}
       {busy&&choosing&&!incoming&&<button className="secondary" type="button" onClick={()=>void run(()=>controller!.cancel(true))}>Hủy lời mời nhận</button>}
     </>}
     {code&&<p className="error" role="alert" data-error-code={code}>{errors[code]??'Không thể tiếp tục lượt gửi. Hãy kiểm tra kết nối hoặc nơi lưu file.'}</p>}
+    </>}
+    {children}
   </section>;
 }

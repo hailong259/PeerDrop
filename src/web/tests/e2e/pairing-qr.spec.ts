@@ -35,7 +35,9 @@ test('camera_qr_auto_requests_without_navigation', async ({app}) => {
 });
 
 test('cancelling_pending_camera_permission_stops_a_late_stream',async ({app}) => {
+  test.setTimeout(60000);
   const {guest} = await app.createPeers();
+  await expect(guest.getByTestId('control-status')).toHaveAttribute('data-state','connected',{timeout:20000});
   await guest.evaluate(()=>{
     navigator.mediaDevices.getUserMedia = () => new Promise(resolve=>{
       Reflect.set(window,'resolveCamera',()=>resolve({
