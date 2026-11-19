@@ -23,9 +23,24 @@ public sealed class PublicOrigin
         return new PublicOrigin(new Uri(address.GetLeftPart(UriPartial.Authority)));
     }
 
-    public bool MatchesHost(HostString host) =>
-        string.Equals(host.Host.Trim('[', ']'), Address.IdnHost.Trim('[', ']'), StringComparison.OrdinalIgnoreCase)
-        && (host.Port ?? (IsHttps ? 443 : 80)) == Address.Port;
+    public bool MatchesHost(HostString host)
+    {
+        var requestHost = host.Host.Trim('[', ']');
+        var configHost = Address.IdnHost.Trim('[', ']');
+        var portMatches = (host.Port ?? (IsHttps ? 443 : 80)) == Address.Port;
+        if (!portMatches) return false;
+
+        if (string.Equals(requestHost, configHost, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return IsLoopbackHost(configHost) && IsLoopbackHost(requestHost);
+    }
+
+    public static bool IsLoopbackHost(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        return System.Net.IPAddress.TryParse(host, out var ip) && System.Net.IPAddress.IsLoopback(ip);
+    }
 
     public string InvitationUrl(string code) => QueryHelpers.AddQueryString(Origin + "/", "code", code);
 

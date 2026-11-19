@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {SessionClient} from './features/pairing/session-client';
 import {SignalingClient} from './features/pairing/signalr-client';
-import {PairingPanel} from './features/pairing/PairingPanel';
+import {PairingPanel, labelKey, savedLabel} from './features/pairing/PairingPanel';
 import {PeerConnectionController} from './features/connection/peer-connection';
 import {candidateFaultBoundary} from './features/connection/connection-signaling';
 import type {ConnectionState} from './features/connection/connection-types';
@@ -41,6 +41,16 @@ export default function App(){
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
+  const [deviceLabel,setDeviceLabel]=useState(savedLabel);
+  const handleEditDeviceLabel=()=>{
+    if(typeof window==='undefined')return;
+    const nextName=window.prompt('Nhập tên thiết bị của bạn:',deviceLabel);
+    if(nextName&&nextName.trim()){
+      const clean=nextName.trim().slice(0,64);
+      setDeviceLabel(clean);
+      try{localStorage.setItem(labelKey,clean);}catch{}
+    }
+  };
   const [themePref,setThemePref]=useState<ThemePreference>(getStoredTheme);
   const [systemDark,setSystemDark]=useState(()=>{
     if(typeof window==='undefined'||!window.matchMedia)return false;
@@ -169,19 +179,34 @@ export default function App(){
   const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
   return <main><header>
     <div className="header-brand">
-      <h1>PeerDrop</h1>
-      <p>Truyền file trực tiếp giữa hai thiết bị.</p>
+      <div className="header-logo-icon">⚡</div>
+      <div className="header-text">
+        <h1>PeerDrop</h1>
+        <p className="header-subtitle">Truyền file trực tiếp giữa hai thiết bị • Mã hóa E2E</p>
+      </div>
     </div>
-    <button
-      type="button"
-      className="theme-toggle-btn"
-      aria-label="Chuyển chế độ giao diện"
-      onClick={cycleTheme}
-    >
-      {themeIcons[themePref]}
-    </button>
+    <div className="header-actions">
+      <button
+        type="button"
+        className="device-pill"
+        title="Nhấp để đổi tên thiết bị của bạn"
+        onClick={handleEditDeviceLabel}
+      >
+        <span className="device-pill-icon">💻</span>
+        <span className="device-pill-name">{deviceLabel}</span>
+        <span className="device-pill-edit">✏️</span>
+      </button>
+      <button
+        type="button"
+        className="theme-toggle-btn"
+        aria-label="Chuyển chế độ giao diện"
+        onClick={cycleTheme}
+      >
+        {themeIcons[themePref]}
+      </button>
+    </div>
   </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
-    {pair?.session.state==='paired'&&(
+    {pair?.session.state==='paired' ? (
       <ConnectedPeerCard
         peerName={peerLabel}
         connectionState={connection.state}
@@ -194,6 +219,18 @@ export default function App(){
       >
         <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
       </ConnectedPeerCard>
+    ) : (
+      <div className="standby-zone card">
+        <div className="standby-icon">📂</div>
+        <h3>Vùng truyền nhận file trực tiếp</h3>
+        <p className="standby-text">Ghép đôi với thiết bị khác ở trên để bắt đầu gửi và nhận file qua WebRTC với tốc độ tối đa của mạng nội bộ.</p>
+        <div className="standby-tags">
+          <span className="standby-tag">⚡ Không qua server</span>
+          <span className="standby-tag">🔒 Mã hóa trực tiếp</span>
+          <span className="standby-tag">📁 Không giới hạn dung lượng</span>
+          <span className="standby-tag">🧹 Tự động dọn dẹp bộ nhớ tạm</span>
+        </div>
+      </div>
     )}
     <BatchTransferPanel controller={batch} snapshot={visibleBatch} showTransfer={showTransfer}
       showPicker={!!transport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}

@@ -12,9 +12,9 @@ interface Props {
   onControlReset?:()=>void;canResetControl?:boolean;
 }
 const codeOf=(error:unknown)=>error instanceof ApiError?error.code:'REQUEST_FAILED';
-const labelKey = 'peerdrop-device-label';
-const sessionStoreKey = 'peerdrop-active-session';
-function savedLabel() {
+export const labelKey = 'peerdrop-device-label';
+export const sessionStoreKey = 'peerdrop-active-session';
+export function savedLabel() {
   try { return localStorage.getItem(labelKey) ?? 'Thiết bị của tôi'; } catch { return 'Thiết bị của tôi'; }
 }
 const messages:Record<string,string>={
@@ -38,7 +38,9 @@ const messages:Record<string,string>={
   QR_INVITATION_INVALID:'QR này không chứa lời mời hợp lệ của PeerDrop tại địa chỉ hiện tại.',
   CAMERA_UNAVAILABLE:'Trang này không mở được camera. Hãy nhập mã hoặc dùng app camera của thiết bị để mở liên kết.',
   DEVICE_LABEL_TOO_LONG:'Tên thiết bị tối đa 64 ký tự.',
-  CSRF_REJECTED:'Không thể xác thực yêu cầu. Hãy tải lại trang và thử lại.'
+  CSRF_REJECTED:'Không thể xác thực yêu cầu. Hãy tải lại trang và thử lại.',
+  HOST_REJECTED:'Địa chỉ truy cập không khớp cấu hình máy chủ. Hãy truy cập đúng địa chỉ (ví dụ: http://localhost:8080).',
+  ORIGIN_REJECTED:'Địa chỉ nguồn không hợp lệ. Hãy kiểm tra URL trên thanh địa chỉ.'
 };
 export function PairingPanel({api,signaling,onSessionChange,onUserClose,onControlReset,canResetControl=true}:Props){
   const [actorId,setActorId]=useState('');const actorRef=useRef('');
@@ -219,26 +221,39 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   });}
   const errorMessage=error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể hoàn tất yêu cầu. Hãy thử lại.'}</p>;
   return <section className="pairing" aria-label="Ghép đôi thiết bị">
-    <div className="status-line"><span data-testid="pair-status" data-state={phase}>{({idle:'Sẵn sàng ghép đôi',inviting:'Đang chờ thiết bị',pending:'Đang chờ chủ phiên duyệt',paired:'Đã ghép đôi',closed:'Phiên đã đóng'})[phase]}</span><small data-testid="control-status" data-state={control}>{control==='connected'?'Đã kết nối điều phối':'Chưa có kết nối điều phối'}</small></div>
+    <div className="status-line">
+      <div className="status-badge-wrapper">
+        <span className="pair-status-dot" data-state={phase} />
+        <span data-testid="pair-status" data-state={phase}>{({idle:'Sẵn sàng ghép đôi',inviting:'Đang chờ thiết bị',pending:'Đang chờ chủ phiên duyệt',paired:'Đã ghép đôi',closed:'Phiên đã đóng'})[phase]}</span>
+      </div>
+      <small data-testid="control-status" data-state={control} className="control-status-badge">
+        <span className={`control-indicator-dot dot-${control}`} />
+        {control==='connected'?'Đã kết nối điều phối':'Chưa có kết nối điều phối'}
+      </small>
+    </div>
     {typeof RTCPeerConnection!=='function'&&<p className="notice" data-testid="capability-warning">Trình duyệt chưa hỗ trợ WebRTC cần thiết để truyền file. Hãy thử trình duyệt khác.</p>}
     {!showErrorInJoin&&errorMessage}
     {retryInvite&&<button type="button" disabled={!ready||busy} onClick={()=>void join(retryInvite)}>Thử lại lời mời</button>}
-    {!ready&&<button type="button" onClick={()=>setRetry(value=>value+1)}>Thử lại kết nối</button>}
+    {!ready&&<button type="button" className="retry-btn" onClick={()=>setRetry(value=>value+1)}>Thử lại kết nối</button>}
     {!ready&&session&&<div className="actions"><button type="button" disabled={!canResetControl||busy} onClick={()=>void resetControl()}>Ghép đôi phiên mới</button>{!canResetControl&&<p className="storage-note">File hiện tại vẫn tiếp tục. Có thể ghép đôi phiên mới sau khi file hoàn tất hoặc kết nối trực tiếp đã đóng.</p>}</div>}
     {showPairOptions&&<div className="pair-options">
-      <section className="card invite-card" aria-label="Mời thiết bị"><h2>Mời thiết bị</h2>
+      <section className="card invite-card" aria-label="Mời thiết bị">
+        <div className="card-header-icon">📡</div>
+        <h2>Mời thiết bị</h2>
         {invitation&&isOwner?<><div className="invitation">
           {qr&&<button type="button" className="qr-button" aria-label="Phóng to QR" onClick={()=>enlargedQr.current?.showModal()}>
             <img data-testid="pair-qr" src={qr} width={148} height={148} alt="QR chứa liên kết mời"/>
           </button>}
           <div><strong data-testid="pair-code" className="pair-code">{invitation.code}</strong>
             <a data-testid="invitation-link" href={invitationUrl}>Liên kết mời</a>
-            <p>Hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}</p></div>
+            <p className="expiry-text">Hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}</p></div>
         </div><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void refresh()}>Đổi mã</button></>
-          :<><p>Tạo mã hoặc QR để mời thiết bị còn lại.</p><button type="button" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
+          :<><p className="card-subtitle">Tạo mã hoặc QR để mời thiết bị còn lại.</p><button type="button" className="create-session-btn" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
       </section>
-      <section className="card" aria-label="Tham gia"><h2>Tham gia</h2>
-        <label>Tên thiết bị<input aria-label="Tên thiết bị" value={label} maxLength={64} onChange={event=>{
+      <section className="card join-card" aria-label="Tham gia">
+        <div className="card-header-icon">🔗</div>
+        <h2>Tham gia</h2>
+        <label>Tên thiết bị<input aria-label="Tên thiết bị" value={label} maxLength={64} placeholder="Ví dụ: Laptop cá nhân" onChange={event=>{
           const value=event.target.value;setLabel(value);try{localStorage.setItem(labelKey,value);}catch{}
         }}/></label>
         <form onSubmit={event=>{
@@ -248,7 +263,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
           void join(codeToSubmit);
         }}>
           <label>Nhập mã 5 ký tự<input className="manual-pair-code" value={manualCode} autoComplete="off"
-            autoCapitalize="characters" spellCheck={false} disabled={!canJoin} onChange={event=>setManualCode(event.target.value)}/></label>
+            autoCapitalize="characters" spellCheck={false} placeholder="VD: ABC12" disabled={!canJoin} onChange={event=>setManualCode(event.target.value)}/></label>
           <div className="actions">
             <button type="submit" disabled={!canJoin||!codeToSubmit}>Tham gia</button>
             {scanning?<button type="button" className="secondary" onClick={cancelCamera}>Hủy quét</button>:
@@ -263,12 +278,12 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       <img width={220} height={220} src={qr} alt="QR ghép đôi phóng to"/>
       <form method="dialog"><button type="submit">Đóng</button></form>
     </dialog>}
-    {pending&&<div className="card"><h2>Chờ phê duyệt</h2><p>Đối chiếu mã yêu cầu <strong data-testid="request-reference">{pending.reference}</strong> trên thiết bị chủ phiên.</p></div>}
-    {isOwner&&requests.map(request=><article className="card" key={request.requestId} data-testid="pending-peer"><h3>{request.label||'Thiết bị khách'}</h3><p>Mã yêu cầu: <strong>{request.reference}</strong></p><div className="actions">
+    {pending&&<div className="card pending-card"><h2>Chờ phê duyệt</h2><p>Đối chiếu mã yêu cầu <strong data-testid="request-reference">{pending.reference}</strong> trên thiết bị chủ phiên.</p></div>}
+    {isOwner&&requests.map(request=><article className="card approval-card" key={request.requestId} data-testid="pending-peer"><h3>{request.label||'Thiết bị khách'}</h3><p>Mã yêu cầu: <strong>{request.reference}</strong></p><div className="actions">
       <button type="button" data-testid="approve-peer" disabled={!ready||busy} onClick={()=>void approve(request)}>Chấp nhận</button>
-      <button type="button" disabled={!ready||busy} onClick={()=>void reject(request)}>Từ chối</button>
+      <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void reject(request)}>Từ chối</button>
     </div></article>)}
     {phase==='paired'&&<p className="notice">Hai thiết bị đã ghép đôi.</p>}
-    {session&&isOwner&&<button type="button" className="secondary" disabled={busy} onClick={()=>void close()}>Đóng phiên</button>}
+    {session&&isOwner&&<button type="button" className="secondary close-session-btn" disabled={busy} onClick={()=>void close()}>Đóng phiên</button>}
   </section>;
 }
