@@ -2,6 +2,7 @@ import {type ReactNode,useState} from 'react';
 import type {BatchController} from './batch-controller';
 import {BATCH_MAX_FILES,type BatchSnapshot,type BatchStage} from './batch-types';
 import {formatBytes} from './progress';
+import {DropZone} from '../dashboard/DropZone';
 
 interface Props {
   controller:BatchController|null;
@@ -69,28 +70,32 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     <div className="batch-title"><h2>{incoming||(!snapshot&&direction==='receive')?'Nhận file':'Gửi file'}</h2>
       {snapshot&&<span className="batch-state" role="status" data-testid="batch-stage" data-stage={snapshot.stage}>{stages[snapshot.stage]}</span>}
     </div>
-    {showPicker&&(!busy||snapshot?.direction==='send')&&<>
-      <label className="batch-picker" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();add(event.dataTransfer.files);}}>
-        <span>Chọn file hoặc kéo vào đây</span>
-        <input type="file" multiple aria-label="Chọn file gửi" disabled={!canOffer} onChange={event=>{
-          add(event.currentTarget.files);event.currentTarget.value='';
-        }}/>
-      </label>
-      {files.length>0&&<ul className="batch-entries">{files.map((file,index)=>
-        <li key={index}><span className="filename">{file.name}</span><small>{formatBytes(file.size)}</small>
-          <button type="button" className="secondary" aria-label={`Xóa ${file.name}`} onClick={()=>setFiles(list=>list.filter((_,i)=>i!==index))}>Xóa</button></li>)}</ul>}
-      <button type="button" data-testid="send-batch" disabled={!canOffer||files.length===0} onClick={()=>void run(async()=>{
-        await controller!.offer(files);setFiles([]);
-      })}>{files.length?`Gửi ${files.length} file`:'Gửi file'}</button>
-    </>}
+    {showPicker&&(!busy||snapshot?.direction==='send')&&(
+      <DropZone
+        canOffer={canOffer}
+        onFilesSelected={selection => add(selection)}
+        pendingFiles={files}
+        onRemovePendingFile={index => setFiles(list => list.filter((_, i) => i !== index))}
+        onSendBatch={() => void run(async () => {
+          await controller!.offer(files);
+          setFiles([]);
+        })}
+      />
+    )}
     {snapshot&&<>
       <p className="batch-summary" data-testid="batch-progress">{snapshot.entries.filter(entry=>entry.stage==='saved').length}/{snapshot.entries.length} file đã lưu
         {' · '}{formatBytes(snapshot.entries.reduce((total,entry)=>total+entry.size,0))}</p>
       {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>}
       <ol className="batch-entries">{snapshot.entries.map((entry,index)=><li key={entry.transferId}
         aria-current={fileActive&&index===snapshot.currentIndex?'true':undefined}>
-        <span className="filename" data-testid={incoming?'incoming-name':undefined}>{entry.name}</span>
-        <small>{formatBytes(entry.size)}</small><span className="batch-item-state">{items[entry.stage]}</span>
+        <div className="batch-entry-left">
+          <span className="filename" data-testid={incoming?'incoming-name':undefined}>{entry.name}</span>
+          <small>{formatBytes(entry.size)}</small>
+        </div>
+        <div className="batch-entry-right">
+          <span className={`batch-item-state item-stage-${entry.stage}`}>{items[entry.stage]??entry.stage}</span>
+          {entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
+        </div>
       </li>)}</ol>
       {incoming&&choosing&&<div className="actions"><button type="button" disabled={!controller||!readiness.canChooseDirectory||snapshot.stage==='choosing-directory'} onClick={()=>void run(()=>controller!.accept())}>Chấp nhận và chọn thư mục</button>
         <button type="button" className="secondary" onClick={()=>controller?.reject()}>Từ chối</button></div>}

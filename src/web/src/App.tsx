@@ -22,6 +22,7 @@ import type {TransferRecord} from './features/storage/storage-types';
 import {HistoryPanel} from './features/storage/HistoryPanel';
 import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
+import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
 import './app.css';
 export default function App(){
   const [services]=useState(()=>{const api=new SessionClient();return {api,signaling:new SignalingClient(api)};});
@@ -129,12 +130,20 @@ export default function App(){
   const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
   const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
   return <main><header><h1>PeerDrop</h1><p>Truyền file trực tiếp giữa hai thiết bị.</p></header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
-    {pair?.session.state==='paired'&&<section className="card" aria-label="Kết nối trực tiếp"><h2 data-testid="peer-label">{peerLabel||'Thiết bị đã ghép đôi'}</h2><p data-testid="connection-state" data-state={connection.state} data-reason={connection.reason}>{stateText[connection.state]}</p>
-      {connection.state==='failed'&&<>
-        {pair.actorId===pair.session.ownerId&&<button type="button" disabled={!canOffer} onClick={()=>{void controller.current?.connect().catch(()=>{});}}>Thử lại kết nối trực tiếp</button>}
-        <DiagnosticsPanel pc={controller.current?.peerConnection??null} transfer={transfer} progress={displayProgress}/>
-      </>}
-    </section>}
+    {pair?.session.state==='paired'&&(
+      <ConnectedPeerCard
+        peerName={peerLabel}
+        connectionState={connection.state}
+        stateReason={connection.reason}
+        isTransferring={batchRunning || fileActive}
+        isOwner={pair.actorId === pair.session.ownerId}
+        canOffer={canOffer}
+        onDisconnect={closeConnection}
+        onRetry={() => { void controller.current?.connect().catch(() => {}); }}
+      >
+        <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
+      </ConnectedPeerCard>
+    )}
     <BatchTransferPanel controller={batch} snapshot={visibleBatch} showTransfer={showTransfer}
       showPicker={!!transport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
       readiness={{canOffer:!!authorizedTransport&&!!dataOpen&&!fileActive,canChooseDirectory:canChooseReceiveDirectory()}}>
