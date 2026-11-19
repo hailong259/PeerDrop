@@ -23,6 +23,8 @@ import {HistoryPanel} from './features/storage/HistoryPanel';
 import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
+import {getStoredTheme, resolveTheme, setStoredTheme, type ThemePreference} from './features/theme/theme';
+import './styles/theme.css';
 import './app.css';
 export default function App(){
   const [services]=useState(()=>{const api=new SessionClient();return {api,signaling:new SignalingClient(api)};});
@@ -39,6 +41,31 @@ export default function App(){
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
+  const [themePref,setThemePref]=useState<ThemePreference>(getStoredTheme);
+  const [systemDark,setSystemDark]=useState(()=>{
+    if(typeof window==='undefined'||!window.matchMedia)return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+  useEffect(()=>{
+    if(typeof window==='undefined'||!window.matchMedia)return;
+    const media=window.matchMedia('(prefers-color-scheme: dark)');
+    const listener=(e:MediaQueryListEvent)=>setSystemDark(e.matches);
+    media.addEventListener('change',listener);
+    return()=>media.removeEventListener('change',listener);
+  },[]);
+  const activeTheme=resolveTheme(themePref,systemDark);
+  useEffect(()=>{
+    if(typeof document!=='undefined'){
+      document.documentElement.setAttribute('data-theme',activeTheme);
+    }
+  },[activeTheme]);
+  const cycleTheme=()=>{
+    const next:Record<ThemePreference,ThemePreference>={system:'dark',dark:'light',light:'system'};
+    const nextPref=next[themePref];
+    setThemePref(nextPref);
+    setStoredTheme(nextPref);
+  };
+  const themeIcons:Record<ThemePreference,string>={system:'🌓 Tự động',dark:'🌙 Tối',light:'☀️ Sáng'};
   const closeConnection=useCallback(()=>{
     void transferRef.current?.cancel(true).catch(()=>{});setTransport(null);
     generation.current++;cohort.current='';controller.current?.close('USER_CLOSE');controller.current=null;activeChannel.current=null;
@@ -129,7 +156,20 @@ export default function App(){
   const displayedFile=currentFile&&currentFile.transferId===progress?.transferId?currentFile:undefined;
   const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
   const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
-  return <main><header><h1>PeerDrop</h1><p>Truyền file trực tiếp giữa hai thiết bị.</p></header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
+  return <main><header>
+    <div className="header-brand">
+      <h1>PeerDrop</h1>
+      <p>Truyền file trực tiếp giữa hai thiết bị.</p>
+    </div>
+    <button
+      type="button"
+      className="theme-toggle-btn"
+      aria-label="Chuyển chế độ giao diện"
+      onClick={cycleTheme}
+    >
+      {themeIcons[themePref]}
+    </button>
+  </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
     {pair?.session.state==='paired'&&(
       <ConnectedPeerCard
         peerName={peerLabel}
