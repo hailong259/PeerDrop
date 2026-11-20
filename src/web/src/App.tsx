@@ -100,12 +100,20 @@ export default function App(){
   };
   const themeIcons:Record<ThemePreference,string>={system:'🌓 Tự động',dark:'🌙 Tối',light:'☀️ Sáng'};
   const isConnecting=useRef(false);
+  const closeSessionRef = useRef<(() => Promise<void>) | null>(null);
   const closeConnection=useCallback(()=>{
     isConnecting.current=false;
     textController.current=null;
     void transferRef.current?.cancel(true).catch(()=>{});setTransport(null);
     generation.current++;cohort.current='';controller.current?.close('USER_CLOSE');controller.current=null;activeChannel.current=null;
   },[]);
+  const handleDisconnect = useCallback(() => {
+    if (closeSessionRef.current) {
+      void closeSessionRef.current();
+    } else {
+      closeConnection();
+    }
+  }, [closeConnection]);
   const sessionChanged=useCallback((session:SessionView|null,actorId:string,isReconnect=false)=>{
     if(!session){setPair(null);closeConnection();return;}
     setPair({session,actorId});if(session.state!=='paired')return;
@@ -241,7 +249,7 @@ export default function App(){
         {themeIcons[themePref]}
       </button>
     </div>
-  </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
+  </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen} onRequestCloseRef={closeSessionRef}/>
     {pair?.session.state==='paired' ? (
       <>
         <ConnectedPeerCard
@@ -252,7 +260,7 @@ export default function App(){
           isOwner={pair.actorId === pair.session.ownerId}
           canOffer={canOffer}
           routeType={routeType}
-          onDisconnect={closeConnection}
+          onDisconnect={handleDisconnect}
           onRetry={() => { void controller.current?.connect().catch(() => {}); }}
         >
           <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
