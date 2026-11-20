@@ -24,6 +24,7 @@ import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
 import {getStoredTheme, resolveTheme, setStoredTheme, type ThemePreference} from './features/theme/theme';
+import {WakeLockManager} from './features/device/wake-lock';
 import {TextTransferController} from './features/transfer/text-controller';
 import {TextShareCard} from './features/transfer/TextShareCard';
 import './styles/theme.css';
@@ -41,6 +42,8 @@ export default function App(){
   const [resumeRequest,setResumeRequest]=useState<TransferRecord|null>(null),[historyStorage,setHistoryStorage]=useState<OpfsClient|null>(null);
   const [storageError,setStorageError]=useState(''),[storageLoading,setStorageLoading]=useState(false),[canOffer,setCanOffer]=useState(false);
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
+  const wakeLock=useRef<WakeLockManager>(new WakeLockManager());
+  useEffect(()=>()=>wakeLock.current.dispose(),[]);
   const textController=useRef<TextTransferController|null>(null);
   const [lastReceivedText,setLastReceivedText]=useState<string|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
@@ -182,6 +185,11 @@ export default function App(){
   const displayProgress=progress?.stage==='verified'&&saved?{...progress,stage:'saved' as const}:progress;
   const showTransfer=pair?.session.state==='paired'&&!!(transport||progress);
   const fileActive=isTransferActive(progress);
+  const isTransferring=batchRunning||fileActive;
+  useEffect(()=>{
+    if(isTransferring){void wakeLock.current.acquire();}
+    else{wakeLock.current.release();}
+  },[isTransferring]);
   const batchWorking=showTransfer&&!!batchSnapshot&&['authorizing','awaiting-consent','choosing-directory','transferring'].includes(batchSnapshot.stage);
   const partOfBatch=!!batchSnapshot?.entries.some(item=>item.transferId===progress?.transferId);
   const visibleBatch=batchWorking||!progress||partOfBatch?batchSnapshot:null;
