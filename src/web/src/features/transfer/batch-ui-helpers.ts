@@ -1,0 +1,75 @@
+import type { BatchItemStage, BatchSnapshot, BatchStage } from './batch-types';
+
+const stagesReceiver: Record<BatchStage, string> = {
+  authorizing: 'Đang chuẩn bị lượt gửi',
+  'awaiting-consent': 'Đang chờ chọn thư mục',
+  'choosing-directory': 'Đang chọn thư mục',
+  transferring: 'Đang truyền file',
+  stopped: 'Lượt gửi đang dừng',
+  done: 'Đã lưu toàn bộ file',
+  cancelled: 'Đã hủy lượt gửi',
+  rejected: 'Lượt gửi kết thúc'
+};
+
+const stagesSender: Record<BatchStage, string> = {
+  ...stagesReceiver,
+  transferring: 'Đang gửi file',
+  done: 'Đã gửi toàn bộ file'
+};
+
+const itemsReceiver: Record<string, string> = {
+  queued: 'Đang chờ',
+  transferring: 'Đang truyền',
+  verified: 'Đã xác minh',
+  saving: 'Đang lưu',
+  saved: 'Đã lưu',
+  failed: 'Gặp lỗi'
+};
+
+const itemsSender: Record<string, string> = {
+  ...itemsReceiver,
+  transferring: 'Đang gửi',
+  verified: 'Đã gửi',
+  saving: 'Đang gửi',
+  saved: 'Đã gửi'
+};
+
+export function getBatchStageLabel(stage: BatchStage, isSend: boolean): string {
+  const dict = isSend ? stagesSender : stagesReceiver;
+  return dict[stage] ?? stage;
+}
+
+export function getBatchItemLabel(stage: BatchItemStage, isSend: boolean): string {
+  const dict = isSend ? itemsSender : itemsReceiver;
+  return dict[stage] ?? stage;
+}
+
+export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
+  completedBytes: number;
+  totalBytes: number;
+  percent: number;
+} {
+  if (!snapshot || !snapshot.entries || snapshot.entries.length === 0) {
+    return { completedBytes: 0, totalBytes: 0, percent: 0 };
+  }
+  const totalBytes = snapshot.entries.reduce((total, entry) => total + entry.size, 0);
+  if (snapshot.stage === 'done') {
+    return { completedBytes: totalBytes, totalBytes, percent: 100 };
+  }
+
+  const savedBytes = snapshot.entries
+    .filter(entry => entry.stage === 'saved')
+    .reduce((total, entry) => total + entry.size, 0);
+
+  let activeBytes = 0;
+  const current = snapshot.entries[snapshot.currentIndex];
+  if (current && current.stage === 'transferring') {
+    const received = current.progress?.bytesReceived ?? current.progress?.bytesQueued ?? 0;
+    activeBytes = Math.min(current.size, Math.max(0, received));
+  }
+
+  const completedBytes = Math.min(totalBytes, savedBytes + activeBytes);
+  const percent = totalBytes > 0 ? Math.min(100, Math.round((completedBytes / totalBytes) * 100)) : 0;
+
+  return { completedBytes, totalBytes, percent };
+}

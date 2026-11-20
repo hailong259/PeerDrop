@@ -1,0 +1,76 @@
+import { describe, it, expect } from 'vitest';
+import { calculateBatchProgress, getBatchStageLabel, getBatchItemLabel } from './batch-ui-helpers';
+import type { BatchSnapshot } from './batch-types';
+
+describe('batch-ui-helpers', () => {
+  it('getBatchStageLabel returns sender-specific and receiver-specific labels', () => {
+    expect(getBatchStageLabel('done', true)).toBe('Đã gửi toàn bộ file');
+    expect(getBatchStageLabel('done', false)).toBe('Đã lưu toàn bộ file');
+    expect(getBatchStageLabel('transferring', true)).toBe('Đang gửi file');
+    expect(getBatchStageLabel('transferring', false)).toBe('Đang truyền file');
+    expect(getBatchStageLabel('authorizing', true)).toBe('Đang chuẩn bị lượt gửi');
+  });
+
+  it('getBatchItemLabel returns sender-specific and receiver-specific labels', () => {
+    expect(getBatchItemLabel('saved', true)).toBe('Đã gửi');
+    expect(getBatchItemLabel('saved', false)).toBe('Đã lưu');
+    expect(getBatchItemLabel('transferring', true)).toBe('Đang gửi');
+    expect(getBatchItemLabel('transferring', false)).toBe('Đang truyền');
+    expect(getBatchItemLabel('queued', true)).toBe('Đang chờ');
+    expect(getBatchItemLabel('queued', false)).toBe('Đang chờ');
+  });
+
+  it('calculateBatchProgress returns 0% for empty or null snapshot', () => {
+    expect(calculateBatchProgress(null)).toEqual({ completedBytes: 0, totalBytes: 0, percent: 0 });
+  });
+
+  it('calculateBatchProgress returns 100% when stage is done', () => {
+    const snapshot: BatchSnapshot = {
+      batchId: 'batch-1',
+      direction: 'send',
+      stage: 'done',
+      currentIndex: 2,
+      entries: [
+        { transferId: 't1', name: 'f1.txt', size: 1000, stage: 'saved' },
+        { transferId: 't2', name: 'f2.txt', size: 2000, stage: 'saved' }
+      ]
+    };
+    const result = calculateBatchProgress(snapshot);
+    expect(result).toEqual({ completedBytes: 3000, totalBytes: 3000, percent: 100 });
+  });
+
+  it('calculateBatchProgress calculates active item progress accurately during transfer', () => {
+    const snapshot: BatchSnapshot = {
+      batchId: 'batch-1',
+      direction: 'send',
+      stage: 'transferring',
+      currentIndex: 1,
+      entries: [
+        { transferId: 't1', name: 'f1.txt', size: 1000, stage: 'saved' },
+        {
+          transferId: 't2',
+          name: 'f2.txt',
+          size: 2000,
+          stage: 'transferring',
+          progress: {
+            transferId: 't2',
+            bytesQueued: 1000,
+            bytesReceived: 1000,
+            durableOffset: 1000,
+            totalBytes: 2000,
+            stage: 'transferring',
+            bytesPerSecond: 500,
+            etaSeconds: 2,
+            updatedAt: Date.now()
+          }
+        },
+        { transferId: 't3', name: 'f3.txt', size: 1000, stage: 'queued' }
+      ]
+    };
+    const result = calculateBatchProgress(snapshot);
+    // completedBytes: 1000 (from f1) + 1000 (from f2) = 2000. Total = 4000. Percent = 50%
+    expect(result.completedBytes).toBe(2000);
+    expect(result.totalBytes).toBe(4000);
+    expect(result.percent).toBe(50);
+  });
+});

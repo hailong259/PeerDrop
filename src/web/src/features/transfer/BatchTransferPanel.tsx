@@ -7,6 +7,8 @@ import {DropZone} from '../dashboard/DropZone';
 import {canPreviewMedia} from '../storage/media-preview';
 import {MediaPreviewModal} from '../storage/MediaPreviewModal';
 
+import {calculateBatchProgress,getBatchStageLabel,getBatchItemLabel} from './batch-ui-helpers';
+
 interface Props {
   controller:BatchController|null;
   snapshot:BatchSnapshot|null;
@@ -18,11 +20,6 @@ interface Props {
   children:ReactNode;
 }
 
-const stages:Record<BatchStage,string>={
-  authorizing:'Đang chuẩn bị lượt gửi', 'awaiting-consent':'Đang chờ chọn thư mục',
-  'choosing-directory':'Đang chọn thư mục',transferring:'Đang truyền file',
-  stopped:'Lượt gửi đang dừng',done:'Đã lưu toàn bộ file',cancelled:'Đã hủy lượt gửi',rejected:'Lượt gửi kết thúc'
-};
 const errors:Record<string,string>={
   CONTROL_UNAVAILABLE:'Máy chủ điều phối chưa sẵn sàng. File hiện tại có thể hoàn tất nếu kết nối trực tiếp còn mở.',
   DIRECTORY_PICKER_UNSUPPORTED:'Trình duyệt không hỗ trợ chọn thư mục có quyền ghi ở địa chỉ này.',
@@ -37,7 +34,6 @@ const errors:Record<string,string>={
   BATCH_FILE_LIMIT:'Mỗi lượt nhận tối đa 32 file.',
   CONTROL_TOO_LARGE:'Danh sách file vượt giới hạn của kết nối. Hãy tách thành nhiều lượt.'
 };
-const items={queued:'Đang chờ',transferring:'Đang truyền',verified:'Đã xác minh',saving:'Đang lưu',saved:'Đã lưu',failed:'Gặp lỗi'};
 
 export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,showPicker,fileActive,direction,children}:Props){
   const [files,setFiles]=useState<File[]>([]);
@@ -46,11 +42,18 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
 
   async function openPreview(entry:BatchItem){
     try{
-      const dir=controller?.currentDirectory;
-      if(dir){
-        const handle=await dir.getFileHandle(entry.savedFileName??entry.name);
-        const file=await handle.getFile();
-        setPreview({file,name:entry.savedFileName??entry.name,mimeType:file.type||''});
+      if(incoming){
+        const dir=controller?.currentDirectory;
+        if(dir){
+          const handle=await dir.getFileHandle(entry.savedFileName??entry.name);
+          const file=await handle.getFile();
+          setPreview({file,name:entry.savedFileName??entry.name,mimeType:file.type||''});
+        }
+      }else{
+        const file=controller?.getFile(entry.transferId);
+        if(file){
+          setPreview({file,name:file.name,mimeType:file.type||''});
+        }
       }
     }catch{}
   }
@@ -90,10 +93,10 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     }
   }
 
-  return <section className={showTransfer?'card batch':'before-transfer'} aria-label={showTransfer?'Lượt gửi file':undefined}>
+  return <section className={showTransfer?'card batch':'before-transfer'} data-stage={snapshot?.stage} aria-label={showTransfer?'Lượt gửi file':undefined}>
     {showTransfer&&<>
     <div className="batch-title"><h2>{incoming||(!snapshot&&direction==='receive')?'Nhận file':'Gửi file'}</h2>
-      {snapshot&&<span className="batch-state" role="status" data-testid="batch-stage" data-stage={snapshot.stage}>{stages[snapshot.stage]}</span>}
+      {snapshot&&<span className="batch-state" role="status" data-testid="batch-stage" data-stage={snapshot.stage}>{getBatchStageLabel(snapshot.stage,!incoming)}</span>}
     </div>
     {showPicker&&(!busy||snapshot?.direction==='send')&&(
       <DropZone
@@ -108,18 +111,32 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
       />
     )}
     {snapshot&&<>
-      <p className="batch-summary" data-testid="batch-progress">{snapshot.entries.filter(entry=>entry.stage==='saved').length}/{snapshot.entries.length} file đã lưu
+      <p className="batch-summary" data-testid="batch-progress">{snapshot.entries.filter(entry=>entry.stage==='saved').length}/{snapshot.entries.length} {incoming?'file đã lưu':'file đã gửi'}
         {' · '}{formatBytes(snapshot.entries.reduce((total,entry)=>total+entry.size,0))}</p>
+      {snapshot.entries.length>0&&(()=>{
+        const calc=calculateBatchProgress(snapshot);
+        return <div className="batch-overall-progress-card" data-testid="batch-overall-progress-card">
+          <div className="batch-overall-header">
+            <span className="font-semibold">{incoming?'Tiến trình nhận: ':'Tiến trình gửi: '}{calc.percent}%</span>
+            <span>{formatBytes(calc.completedBytes)} / {formatBytes(calc.totalBytes)}</span>
+          </div>
+          <progress className="batch-overall-progress" data-testid="batch-overall-progress" aria-label={incoming?'Tiến trình nhận file':'Tiến trình gửi file'} value={calc.percent} max={100}/>
+        </div>;
+      })()}
       {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>}
       <ol className="batch-entries">{snapshot.entries.map((entry,index)=><li key={entry.transferId}
         aria-current={fileActive&&index===snapshot.currentIndex?'true':undefined}>
         <div className="batch-entry-left">
           <span className="filename" data-testid={incoming?'incoming-name':undefined}>{entry.name}</span>
           <small>{formatBytes(entry.size)}</small>
+          {entry.stage==='transferring'&&(
+            <progress className="mini-progress-bar" data-testid="item-mini-progress" aria-label={`Tiến trình ${entry.name}`}
+              value={entry.progress&&entry.size>0?Math.min(100,Math.round((entry.progress.bytesReceived/entry.size)*100)):0} max={100}/>
+          )}
         </div>
         <div className="batch-entry-right">
-          <span className={`batch-item-state item-stage-${entry.stage}`}>{items[entry.stage]??entry.stage}</span>
-          {entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
+          <span className={`batch-item-state item-stage-${entry.stage}`}>{getBatchItemLabel(entry.stage,!incoming)}</span>
+          {incoming&&entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
           {entry.stage==='saved'&&canPreviewMedia('',entry.name)&&<button type="button" className="secondary preview-btn" data-testid="preview-button" onClick={()=>void openPreview(entry)}>👁️ Xem trước</button>}
         </div>
       </li>)}</ol>

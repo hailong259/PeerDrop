@@ -31,6 +31,19 @@ header h1{letter-spacing:-.045em}
 .manual-pair-code{text-transform:uppercase;letter-spacing:.12em;font-family:ui-monospace,monospace}
 .transfer,.local-files,.connection-diagnostics{margin-top:1rem}
 .batch .transfer,.batch .local-files{border-top:1px solid #dde8f0;padding-top:.85rem}
+.batch[data-stage="done"] .transfer{display:none}
+.batch-overall-progress-card{background:var(--pd-bg-subtle, #f8fafc);border:1px solid var(--pd-border, #e2e8f0);border-radius:.85rem;padding:.75rem 1rem;margin:.75rem 0}
+.batch-overall-header{display:flex;justify-content:space-between;align-items:center;font-size:.85rem;margin-bottom:.4rem;flex-wrap:wrap;gap:.5rem}
+.batch-overall-progress{width:100%;height:8px;border-radius:9999px;border:none;overflow:hidden;background:var(--pd-border, #e2e8f0);display:block}
+.batch-overall-progress::-webkit-progress-bar{background-color:var(--pd-border, #e2e8f0);border-radius:9999px}
+.batch-overall-progress::-webkit-progress-value{background:linear-gradient(90deg, #0284c7, #10b981);border-radius:9999px;transition:width .2s ease}
+.batch-overall-progress::-moz-progress-bar{background:linear-gradient(90deg, #0284c7, #10b981);border-radius:9999px}
+.mini-progress-bar{width:100%;height:4px;border-radius:9999px;border:none;margin-top:.35rem;background:#e2e8f0;display:block}
+.mini-progress-bar::-webkit-progress-bar{background-color:#e2e8f0;border-radius:9999px}
+.mini-progress-bar::-webkit-progress-value{background:#0284c7;border-radius:9999px}
+.mini-progress-bar::-moz-progress-bar{background:#0284c7;border-radius:9999px}
+.item-stage-saved{background:#ecfdf5;color:#065f46;padding:.2rem .45rem;border-radius:.35rem;font-weight:600}
+.batch-entries .batch-entry-left{display:flex;flex-direction:column;min-width:0;flex:1}
 .transfer .transfer-stage{margin-top:0}
 .batch-entries [aria-current=true]{background:#eef8f5;border-inline-start:3px solid #076f70}
 .local-management,.connection-diagnostics{color:#24515e}
