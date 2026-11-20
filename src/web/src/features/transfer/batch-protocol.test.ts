@@ -30,3 +30,11 @@ it('requires file identity and an in-range index for a saved receipt',()=>{
   expect(parseBatchMessage(JSON.stringify(message),8192)).toEqual(message);
   expect(()=>parseBatchMessage(JSON.stringify({...message,index:BATCH_MAX_FILES}),8192)).toThrow('PROTOCOL_INVALID');
 });
+
+it('round trips BATCH_RESUME with completedIndices',()=>{
+  const {epoch,batchId}=offer();
+  const message={type:'BATCH_RESUME' as const,epoch,batchId,completedIndices:[0,1]};
+  const raw=serializeBatchMessage(message,8192);
+  expect(parseBatchMessage(raw,8192)).toEqual(message);
+});
+

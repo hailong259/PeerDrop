@@ -203,6 +203,26 @@ export class BatchController {
     }
     if(message.type==='BATCH_DONE'&&batch.view.direction==='receive'
       &&batch.view.currentIndex===batch.view.entries.length)this.finish(batch,'done');
+    if(message.type==='BATCH_RESUME'&&batch.view.direction==='send'){
+      for(const idx of message.completedIndices){
+        if(batch.view.entries[idx]){
+          batch.view.entries[idx].stage='saved';
+        }
+      }
+      let nextIndex=message.nextIndex??0;
+      while(nextIndex<batch.view.entries.length&&message.completedIndices.includes(nextIndex)){
+        nextIndex++;
+      }
+      batch.view.currentIndex=nextIndex;
+      batch.view.stage='transferring';
+      delete batch.view.reason;
+      this.publish(batch);
+      this.startNext(batch);
+    }
+  }
+
+  resumeBatch(batchId:string,completedIndices:number[],nextIndex?:number):void{
+    this.deps.send({type:'BATCH_RESUME',epoch:this.deps.epoch,batchId,completedIndices,nextIndex});
   }
 
   onMessage(message:BatchMessage):void{

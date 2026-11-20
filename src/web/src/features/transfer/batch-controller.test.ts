@@ -194,3 +194,17 @@ it.each([false,true])('control_loss_requires_explicit_resume even if signaling a
   expect(start).toHaveBeenCalledTimes(2);
   f.controller.dispose();
 });
+
+it('sender_resumes_at_next_incomplete_file_upon_BATCH_RESUME',async()=>{
+  const f=fixture();
+  const start=vi.fn(async()=>{});
+  f.deps.file={start,cancel:async()=>{},save:async()=>'',requestResume:async()=>{}};
+  await f.controller.offer([file(),file(),file()]);
+  const {batchId,entries}=f.controller.snapshot!;
+  f.controller.onControl({type:'BATCH_RESUME',epoch,batchId,completedIndices:[0]});
+  expect(f.controller.snapshot?.entries[0].stage).toBe('saved');
+  expect(f.controller.snapshot?.currentIndex).toBe(1);
+  expect(start).toHaveBeenCalledWith(expect.any(File),entries[1].transferId);
+  f.controller.dispose();
+});
+

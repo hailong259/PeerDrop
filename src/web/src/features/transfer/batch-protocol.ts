@@ -60,6 +60,11 @@ export function parseBatchValue(value:unknown):BatchMessage {
     case 'BATCH_CONTINUE':
       if('index' in value){requireIndex(value.index);keys.push('index');}
       break;
+    case 'BATCH_RESUME':
+      requireProtocol(Array.isArray(value.completedIndices)&&value.completedIndices.every(isUint));
+      keys.push('completedIndices');
+      if('nextIndex' in value){requireIndex(value.nextIndex);keys.push('nextIndex');}
+      break;
     default:throw new Error('PROTOCOL_UNSUPPORTED');
   }
   exactKeys(value,keys);

@@ -29,5 +29,6 @@ export type BatchMessage = BatchIdentity & (
   | {type:'BATCH_FILE_SAVED';transferId:string;index:number;holdQueue?:true}
   | {type:'BATCH_STOP';index?:number;code?:string;reason?:string}
   | {type:'BATCH_CONTINUE';index?:number}
+  | {type:'BATCH_RESUME';completedIndices:number[];nextIndex?:number}
 );
 import type {TransferProgress} from './protocol-types';
