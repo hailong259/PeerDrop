@@ -97,7 +97,8 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
           {entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
         </div>
       </li>)}</ol>
-      {incoming&&choosing&&<div className="actions"><button type="button" disabled={!controller||snapshot.stage==='choosing-directory'} onClick={()=>void run(()=>controller!.accept())}>{readiness.canChooseDirectory?'Chấp nhận và chọn thư mục':'Chấp nhận tải về'}</button>
+      {incoming&&choosing&&<div className="actions"><button type="button" disabled={!controller||!readiness.canChooseDirectory||snapshot.stage==='choosing-directory'} onClick={()=>void run(()=>controller!.accept())}>Chấp nhận và chọn thư mục</button>
+        {!readiness.canChooseDirectory&&<button type="button" onClick={()=>void run(()=>controller!.accept())}>Chấp nhận tải về</button>}
         <button type="button" className="secondary" onClick={()=>controller?.reject()}>Từ chối</button></div>}
       {incoming&&choosing&&!readiness.canChooseDirectory&&snapshot.entries.reduce((total,entry)=>total+entry.size,0)>524_288_000&&<p className="notice" style={{background:'#fef3c7',borderColor:'#f59e0b',color:'#92400e'}}>⚠️ Cả lượt lớn hơn 500MB trên trình duyệt không có thư mục trực tiếp. Hãy đảm bảo máy đủ bộ nhớ trống.</p>}
       {receiverRetry&&<button type="button" onClick={()=>void run(()=>controller!.retrySave())}>Chọn thư mục và thử lưu lại</button>}
