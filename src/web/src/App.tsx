@@ -12,6 +12,7 @@ import {createBatchTransferSession} from './features/transfer/batch-transfer-ses
 import {BatchTransferPanel} from './features/transfer/BatchTransferPanel';
 import type {BatchController} from './features/transfer/batch-controller';
 import type {BatchSnapshot} from './features/transfer/batch-types';
+import {batchKvStore} from './features/storage/batch-kv';
 import {canChooseReceiveDirectory,chooseReceiveDirectory} from './features/storage/directory-destination';
 import {TransferPanel} from './features/transfer/TransferPanel';
 import {UiProgressCoalescer} from './features/transfer/progress';
@@ -112,9 +113,6 @@ export default function App(){
     if(cohort.current===key){
       if(!isReconnect)return;
       if(isConnecting.current)return;
-      const currentState=controller.current?.connectionState;
-      const channelOpen=activeChannel.current?.channel.readyState==='open';
-      if(currentState==='connected'&&channelOpen)return;
     }
     closeConnection();cohort.current=key;const ticket=++generation.current;
     if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
@@ -136,6 +134,7 @@ export default function App(){
   useEffect(()=>()=>closeConnection(),[closeConnection]);
   useEffect(()=>{
     let active=true,client:OpfsClient|undefined;
+    void batchKvStore.listActiveSessions().catch(()=>{});
     void detectStorageCapabilities().then(capabilities=>{requireStorageCapabilities(capabilities);if(!active)return;client=new OpfsClient();setHistoryStorage(client);}).catch(()=>{});
     return()=>{active=false;client?.dispose();};
   },[]);

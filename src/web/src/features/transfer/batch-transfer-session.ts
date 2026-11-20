@@ -2,6 +2,7 @@ import type {BatchOfferPermit,TransferPermit} from '../pairing/session-types';
 import {directoryDestination} from '../storage/directory-destination';
 import {exportVerifiedFile} from '../storage/export';
 import type {StoragePort,TransferRecord} from '../storage/storage-types';
+import {batchKvStore} from '../storage/batch-kv';
 import {createBatchController,type BatchDependencies} from './batch-controller';
 import type {BatchSnapshot} from './batch-types';
 import type {TransferProgress} from './protocol-types';
@@ -49,7 +50,12 @@ export function createBatchTransferSession(deps:SessionDependencies){
         if(!record)throw new Error('PARTIAL_FILE_MISSING');
         const outcome=await exportVerifiedFile(record,deps.storage,signal,directoryDestination(directory));
         if(outcome.kind!=='saved')throw new Error(outcome.kind==='failed'?outcome.code:'EXPORT_CANCELLED');
-        return (await deps.storage.get(id))?.savedFileName??record.manifest.name;
+        const savedName=(await deps.storage.get(id))?.savedFileName??record.manifest.name;
+        const currentBatch=batch.snapshot;
+        if(currentBatch){
+          void batchKvStore.markFileCompleted(currentBatch.batchId,currentBatch.currentIndex).catch(()=>{});
+        }
+        return savedName;
       }
     }
   });
