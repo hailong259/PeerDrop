@@ -6,7 +6,7 @@ export function parseBatchValue(value:unknown):BatchMessage {
   const keys=['type','epoch','batchId'];
   switch(value.type){
     case 'BATCH_OFFER': {
-      requireProtocol(isUuid(value.permitId)&&Array.isArray(value.entries)&&value.entries.length>=1&&value.entries.length<=BATCH_MAX_FILES);
+      requireProtocol(isUuid(value.permitId)&&Array.isArray(value.entries)&&value.entries.length>=1&&value.entries.length<=32);
       const seen=new Set<string>();let total=0;
       for(const entry of value.entries){
         requireProtocol(isObject(entry)&&isUuid(entry.transferId)&&!seen.has(entry.transferId));
@@ -16,14 +16,50 @@ export function parseBatchValue(value:unknown):BatchMessage {
       }
       keys.push('permitId','entries');break;
     }
+    case 'BATCH_OFFER_START':
+      requireProtocol(
+        isUuid(value.permitId) &&
+        isUint(value.totalFiles) &&
+        value.totalFiles >= 1 &&
+        value.totalFiles <= BATCH_MAX_FILES &&
+        isUint(value.totalBytes) &&
+        isUint(value.partsCount) &&
+        value.partsCount >= 1
+      );
+      keys.push('permitId','totalFiles','totalBytes','partsCount');
+      break;
+    case 'BATCH_OFFER_PART': {
+      requireProtocol(
+        isUint(value.partIndex) &&
+        Array.isArray(value.entries) &&
+        value.entries.length >= 1 &&
+        value.entries.length <= 50
+      );
+      for(const entry of value.entries){
+        requireProtocol(isObject(entry) && isUuid(entry.transferId));
+        exactKeys(entry,['transferId','name','size']);
+        requireProtocol(byteString(entry.name,1024) && isUint(entry.size) && Math.ceil(entry.size/BLOCK_BYTES) <= 0x100000000);
+      }
+      keys.push('partIndex','entries');
+      break;
+    }
+    case 'BATCH_OFFER_COMMIT':
+      break;
     case 'BATCH_ACCEPT':case 'BATCH_CANCEL':case 'BATCH_DONE':break;
     case 'BATCH_REJECT':requireCode(value.code);keys.push('code');break;
     case 'BATCH_FILE_SAVED':
       requireProtocol(isUuid(value.transferId));requireIndex(value.index);keys.push('transferId','index');
       if('holdQueue' in value){requireProtocol(value.holdQueue===true);keys.push('holdQueue');}
       break;
-    case 'BATCH_STOP':requireIndex(value.index);requireCode(value.code);keys.push('index','code');break;
-    case 'BATCH_CONTINUE':requireIndex(value.index);keys.push('index');break;
+    case 'BATCH_STOP':
+      if('index' in value){requireIndex(value.index);keys.push('index');}
+      if('code' in value){requireCode(value.code);keys.push('code');}
+      if('reason' in value){requireCode(value.reason);keys.push('reason');}
+      requireProtocol(keys.includes('code')||keys.includes('reason'));
+      break;
+    case 'BATCH_CONTINUE':
+      if('index' in value){requireIndex(value.index);keys.push('index');}
+      break;
     default:throw new Error('PROTOCOL_UNSUPPORTED');
   }
   exactKeys(value,keys);

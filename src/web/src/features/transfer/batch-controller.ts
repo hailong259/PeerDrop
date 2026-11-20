@@ -26,6 +26,7 @@ interface BatchFilePort {
 }
 
 import {RELAY_MAX_BYTES} from './transfer-controller';
+import {filterZeroByteCloudFiles} from './file-preflight';
 
 export interface BatchDependencies {
   epoch:string;
@@ -61,6 +62,7 @@ export class BatchController {
   private readonly id:()=>string;
   private pendingPermit?:{offer:Offer;timer:Timer};
   private resume?:{id:string;directory?:FileSystemDirectoryHandle;saving?:AbortController};
+  private pendingMultipart?:{batchId:string;permitId:string;totalFiles:number;totalBytes:number;partsCount:number;parts:Map<number,BatchEntry[]>};
   snapshot:BatchSnapshot|null=null;
 
   constructor(private readonly deps:BatchDependencies){
@@ -72,7 +74,10 @@ export class BatchController {
   async offer(files:readonly File[]):Promise<void>{
     this.requireAuthority();
     if(this.closed||this.busy()||this.resume)throw new Error('BATCH_BUSY');
-    if(files.length<1||files.length>BATCH_MAX_FILES)throw new Error('BATCH_FILE_LIMIT');
+    const {valid}=filterZeroByteCloudFiles(files);
+    if(valid.length<1)throw new Error('BATCH_NO_VALID_FILES');
+    files=valid;
+    if(files.length>BATCH_MAX_FILES)throw new Error('BATCH_FILE_LIMIT');
     const totalBytes=files.reduce((acc,f)=>acc+f.size,0);
     if(this.deps.getRoute?.()==='TURN'&&totalBytes>RELAY_MAX_BYTES)throw new Error('RELAY_LIMIT_EXCEEDED');
     const batchId=this.id();
@@ -86,13 +91,23 @@ export class BatchController {
       if(!this.current(batch,'authorizing'))return;
       this.requireAuthority();
       const metadata=entries.map(({transferId,name,size})=>({transferId,name,size}));
-      const offer:Offer={type:'BATCH_OFFER',epoch:this.deps.epoch,batchId,permitId:batchId,entries:metadata};
-      serializeBatchMessage(offer,this.deps.maxMessageBytes());
       const permit=await this.deps.authorizeBatchOffer(batchId);
       if(!this.current(batch,'authorizing'))return;
       this.requireAuthority();
       if(!validBatchPermit(permit,this.deps.identity,batchId,true,this.now()))throw new Error('PERMIT_INVALID');
-      this.deps.send({...offer,permitId:permit.permitId});
+      if(metadata.length<=32){
+        const offer:Offer={type:'BATCH_OFFER',epoch:this.deps.epoch,batchId,permitId:permit.permitId,entries:metadata};
+        serializeBatchMessage(offer,this.deps.maxMessageBytes());
+        this.deps.send(offer);
+      }else{
+        const partsCount=Math.ceil(metadata.length/50);
+        this.deps.send({type:'BATCH_OFFER_START',epoch:this.deps.epoch,batchId,permitId:permit.permitId,totalFiles:metadata.length,totalBytes,partsCount});
+        for(let i=0;i<partsCount;i++){
+          const slice=metadata.slice(i*50,(i+1)*50);
+          this.deps.send({type:'BATCH_OFFER_PART',epoch:this.deps.epoch,batchId,partIndex:i,entries:slice});
+        }
+        this.deps.send({type:'BATCH_OFFER_COMMIT',epoch:this.deps.epoch,batchId});
+      }
       batch.announced=true;
       this.waitForConsent(batch);
     }catch(error){
@@ -111,6 +126,25 @@ export class BatchController {
 
   onControl(message:BatchMessage):void{
     if(this.closed||message.epoch!==this.deps.epoch)return;
+    if(message.type==='BATCH_OFFER_START'){
+      this.pendingMultipart={batchId:message.batchId,permitId:message.permitId,totalFiles:message.totalFiles,totalBytes:message.totalBytes,partsCount:message.partsCount,parts:new Map()};
+      return;
+    }
+    if(message.type==='BATCH_OFFER_PART'){
+      if(this.pendingMultipart?.batchId===message.batchId){
+        this.pendingMultipart.parts.set(message.partIndex,message.entries);
+      }
+      return;
+    }
+    if(message.type==='BATCH_OFFER_COMMIT'){
+      if(this.pendingMultipart?.batchId===message.batchId){
+        const mp=this.pendingMultipart;this.pendingMultipart=undefined;
+        const allEntries:BatchEntry[]=[];
+        for(let i=0;i<mp.partsCount;i++){const part=mp.parts.get(i);if(part)allEntries.push(...part);}
+        this.receiveOffer({type:'BATCH_OFFER',epoch:message.epoch,batchId:message.batchId,permitId:mp.permitId,entries:allEntries});
+      }
+      return;
+    }
     if(message.type==='BATCH_OFFER'){this.receiveOffer(message);return;}
     const pending=this.pendingPermit;
     if(message.type==='BATCH_CANCEL'&&pending?.offer.batchId===message.batchId){

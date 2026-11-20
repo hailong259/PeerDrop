@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {expect,it} from 'vitest';
 import {parseBatchMessage,serializeBatchMessage} from './batch-protocol';
+import {BATCH_MAX_FILES} from './batch-types';
 
 const entry = () => ({transferId:randomUUID(),name:'Ảnh.bin',size:0});
 const offer = () => ({
@@ -27,5 +28,5 @@ it('requires file identity and an in-range index for a saved receipt',()=>{
   const {epoch,batchId,entries}=offer();
   const message={type:'BATCH_FILE_SAVED',epoch,batchId,index:0,transferId:entries[0].transferId};
   expect(parseBatchMessage(JSON.stringify(message),8192)).toEqual(message);
-  expect(()=>parseBatchMessage(JSON.stringify({...message,index:32}),8192)).toThrow('PROTOCOL_INVALID');
+  expect(()=>parseBatchMessage(JSON.stringify({...message,index:BATCH_MAX_FILES}),8192)).toThrow('PROTOCOL_INVALID');
 });
