@@ -25,6 +25,7 @@ import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
 import {getStoredTheme, resolveTheme, setStoredTheme, type ThemePreference} from './features/theme/theme';
 import {WakeLockManager} from './features/device/wake-lock';
+import {InAppBrowserBanner} from './features/device/InAppBrowserBanner';
 import {TextTransferController} from './features/transfer/text-controller';
 import {TextShareCard} from './features/transfer/TextShareCard';
 import './styles/theme.css';
@@ -197,7 +198,7 @@ export default function App(){
   const displayedFile=currentFile&&currentFile.transferId===progress?.transferId?currentFile:undefined;
   const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
   const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
-  return <main><header>
+  return <main><InAppBrowserBanner /><header>
     <div className="header-brand">
       <div className="header-logo-icon">⚡</div>
       <div className="header-text">
