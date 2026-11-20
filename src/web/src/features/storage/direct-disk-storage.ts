@@ -23,7 +23,7 @@ export class DirectDiskStorage {
     const flush = async () => {
       if (bufferedBytes === 0) return;
       if (buffer.length === 1) {
-        await writable.write(buffer[0]);
+        await writable.write(buffer[0] as unknown as BufferSource);
       } else {
         const combined = new Uint8Array(bufferedBytes);
         let offset = 0;
@@ -31,7 +31,7 @@ export class DirectDiskStorage {
           combined.set(chunk, offset);
           offset += chunk.length;
         }
-        await writable.write(combined);
+        await writable.write(combined as unknown as BufferSource);
       }
       buffer = [];
       bufferedBytes = 0;

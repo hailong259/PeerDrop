@@ -1,4 +1,5 @@
-import {type ReactNode,useState} from 'react';
+import {type ReactNode,useEffect,useState} from 'react';
+import confetti from 'canvas-confetti';
 import type {BatchController} from './batch-controller';
 import {BATCH_MAX_FILES,type BatchSnapshot,type BatchStage} from './batch-types';
 import {formatBytes} from './progress';
@@ -49,6 +50,15 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     &&!current?.progress?.durableOffset;
   const code=error||snapshot?.reason;
 
+  useEffect(()=>{
+    if(snapshot?.stage==='done'){
+      try{
+        confetti({particleCount:100,spread:70,origin:{y:0.6}});
+        if(typeof navigator!=='undefined'&&'vibrate' in navigator)navigator.vibrate(300);
+      }catch{}
+    }
+  },[snapshot?.stage]);
+
   function add(selection:FileList|null){
     if(!selection||!canOffer)return;
     const added=Array.from(selection);
@@ -97,6 +107,11 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
           {entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
         </div>
       </li>)}</ol>
+      {snapshot.stage==='done'&&snapshot.folderName&&<div className="actions" style={{marginTop:'.5rem'}}>
+        <button type="button" className="secondary" onClick={async()=>{
+          try{if('showOpenFilePicker' in window)await (window as unknown as {showOpenFilePicker:()=>Promise<unknown>}).showOpenFilePicker();}catch{}
+        }}>📂 Mở thư mục tải về</button>
+      </div>}
       {incoming&&choosing&&<div className="actions"><button type="button" disabled={!controller||!readiness.canChooseDirectory||snapshot.stage==='choosing-directory'} onClick={()=>void run(()=>controller!.accept())}>Chấp nhận và chọn thư mục</button>
         {!readiness.canChooseDirectory&&<button type="button" onClick={()=>void run(()=>controller!.accept())}>Chấp nhận tải về</button>}
         <button type="button" className="secondary" onClick={()=>controller?.reject()}>Từ chối</button></div>}

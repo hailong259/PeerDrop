@@ -37,11 +37,11 @@ export class MemoryBlobStorage {
         bufferedBytes += chunk.length;
       },
       getBlob() {
-        return new Blob(chunks, {type: mimeType});
+        return new Blob(chunks as unknown as BlobPart[], {type: mimeType});
       },
       async saveAndDownload(): Promise<string> {
         if (typeof document === 'undefined') return safeName;
-        const blob = new Blob(chunks, {type: mimeType});
+        const blob = new Blob(chunks as unknown as BlobPart[], {type: mimeType});
         chunks = [];
         bufferedBytes = 0;
 
