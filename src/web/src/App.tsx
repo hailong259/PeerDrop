@@ -24,6 +24,7 @@ import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
 import {getStoredTheme, resolveTheme, setStoredTheme, type ThemePreference} from './features/theme/theme';
+import {inspectConnectionRoute, type ConnectionRouteType} from './features/connection/route-inspection';
 import {WakeLockManager} from './features/device/wake-lock';
 import {InAppBrowserBanner} from './features/device/InAppBrowserBanner';
 import {TextTransferController} from './features/transfer/text-controller';
@@ -49,6 +50,19 @@ export default function App(){
   const [lastReceivedText,setLastReceivedText]=useState<string|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
+  const [routeType,setRouteType]=useState<ConnectionRouteType>('P2P');
+  useEffect(()=>{
+    if(connection.state!=='connected'||!controller.current?.peerConnection)return;
+    let active=true;
+    const check=async()=>{
+      if(!controller.current?.peerConnection)return;
+      const type=await inspectConnectionRoute(controller.current.peerConnection);
+      if(active)setRouteType(type);
+    };
+    void check();
+    const interval=setInterval(check,3000);
+    return()=>{active=false;clearInterval(interval);};
+  },[connection.state]);
   const [deviceLabel,setDeviceLabel]=useState(savedLabel);
   const handleEditDeviceLabel=()=>{
     if(typeof window==='undefined')return;
@@ -164,6 +178,7 @@ export default function App(){
           canChooseDirectory:canChooseReceiveDirectory,chooseDirectory:chooseReceiveDirectory,
           onBatchState:snapshot=>{if(active)setBatchSnapshot(snapshot);},
           onResumeOffer:record=>{if(active)setResumeRequest(record);},onProgress:value=>ui.publish(value),
+          getRoute:()=>routeType,
           onTextMessage:msg=>textCtrl.handleMessage(msg),
           onProtocolUnavailable:()=>{if(active)setStorageError('PROTOCOL_UNSUPPORTED');},
           onResumeSaveError:code=>{if(active)setStorageError(code);},
@@ -236,6 +251,7 @@ export default function App(){
           isTransferring={batchRunning || fileActive}
           isOwner={pair.actorId === pair.session.ownerId}
           canOffer={canOffer}
+          routeType={routeType}
           onDisconnect={closeConnection}
           onRetry={() => { void controller.current?.connect().catch(() => {}); }}
         >

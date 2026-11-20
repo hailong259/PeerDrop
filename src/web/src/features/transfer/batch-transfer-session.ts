@@ -23,6 +23,7 @@ interface SessionDependencies {
   onProgress?:(progress:TransferProgress)=>void;
   onResumeOffer?:(record:TransferRecord)=>void;
   onTextMessage?:(message:TextMessage)=>void;
+  getRoute?:()=>'LAN'|'P2P'|'TURN';
   onProtocolUnavailable?:(code:string)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
@@ -37,6 +38,7 @@ export function createBatchTransferSession(deps:SessionDependencies){
     authorizeBatchOffer:deps.authorizeBatch,
     chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,onState:deps.onBatchState,
     onResumeSaveError:deps.onResumeSaveError,onResumeSaved:deps.onResumeSaved,
+    getRoute:deps.getRoute,
     file:{
       start:(file,id)=>engine.offer(file,id),
       cancel:(id,keep)=>engine.progress?.transferId===id?engine.cancel(keep):Promise.resolve(),
@@ -53,7 +55,7 @@ export function createBatchTransferSession(deps:SessionDependencies){
   engine=createTransferController({
     channel:deps.channel,epoch:deps.epoch,storage:deps.storage,maxMessageBytes:deps.maxMessageBytes,
     authorization:deps.identity,canAuthorize:deps.canAuthorize,authorizeOffer:deps.authorizeFile,
-    onBatchMessage:message=>batch.onControl(message),onTextMessage:deps.onTextMessage,onProtocolUnavailable:deps.onProtocolUnavailable,
+    onBatchMessage:message=>batch.onControl(message),onTextMessage:deps.onTextMessage,getRoute:deps.getRoute,onProtocolUnavailable:deps.onProtocolUnavailable,
     allowIncomingOffer:manifest=>batch.allowsFile(manifest),
     onOffer:manifest=>{
       void (async()=>{

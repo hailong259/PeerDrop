@@ -14,6 +14,7 @@ import {hashSource} from './hashing';
 import type {TransferPermit} from '../pairing/session-types';
 import type {BatchMessage} from './batch-types';
 import type {TextMessage} from './text-protocol';
+export const RELAY_MAX_BYTES = 314_572_800;
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
   channel:RTCDataChannel;epoch:string;storage:StoragePort;
@@ -23,6 +24,7 @@ export interface TransferDependencies {
   onResumeOffer?:(record:TransferRecord)=>void;
   onBatchMessage?:(message:BatchMessage)=>void;
   onTextMessage?:(message:TextMessage)=>void;
+  getRoute?:()=>'LAN'|'P2P'|'TURN';
   onProtocolUnavailable?:(code:string)=>void;
   allowIncomingOffer?:(manifest:FileManifest)=>boolean;
   canAuthorize?:()=>boolean;
@@ -164,6 +166,7 @@ class Controller implements TransferController {
   async offer(file:File,transferId=crypto.randomUUID()){
     if(this.disposed||this.lifetime.signal.aborted||this.deps.channel.readyState!=='open')throw new Error('CHANNEL_CLOSED');
     if(this.busy())throw new Error('TRANSFER_BUSY');
+    if(this.deps.getRoute?.()==='TURN'&&file.size>RELAY_MAX_BYTES)throw new Error('RELAY_LIMIT_EXCEEDED');
     this.ensureAuthority();
     if(!isUuid(transferId))throw new Error('TRANSFER_ID_INVALID');
     const a=this.newActive(transferId,'send');a.file=file;this.publish();

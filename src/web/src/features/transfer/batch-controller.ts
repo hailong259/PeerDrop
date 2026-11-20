@@ -25,6 +25,8 @@ interface BatchFilePort {
   requestResume:(record:TransferRecord)=>Promise<void>;
 }
 
+import {RELAY_MAX_BYTES} from './transfer-controller';
+
 export interface BatchDependencies {
   epoch:string;
   identity:PermitIdentity & {role:'owner'|'guest'};
@@ -38,6 +40,7 @@ export interface BatchDependencies {
   onState?:(snapshot:BatchSnapshot)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
+  getRoute?:()=>'LAN'|'P2P'|'TURN';
   file?:BatchFilePort;
   now?:()=>number;
   id?:()=>string;
@@ -69,6 +72,8 @@ export class BatchController {
     this.requireAuthority();
     if(this.closed||this.busy()||this.resume)throw new Error('BATCH_BUSY');
     if(files.length<1||files.length>BATCH_MAX_FILES)throw new Error('BATCH_FILE_LIMIT');
+    const totalBytes=files.reduce((acc,f)=>acc+f.size,0);
+    if(this.deps.getRoute?.()==='TURN'&&totalBytes>RELAY_MAX_BYTES)throw new Error('RELAY_LIMIT_EXCEEDED');
     const batchId=this.id();
     const entries=files.map(file=>({transferId:this.id(),name:file.name,size:file.size,stage:'queued' as const}));
     const batch:Batch={view:{batchId,direction:'send',stage:'authorizing',currentIndex:0,entries},

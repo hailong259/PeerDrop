@@ -9,6 +9,7 @@ interface Props {
   isTransferring?: boolean;
   isOwner?: boolean;
   canOffer?: boolean;
+  routeType?: 'LAN' | 'P2P' | 'TURN';
   onDisconnect?: () => void;
   onRetry?: () => void;
   children?: ReactNode;
@@ -31,6 +32,7 @@ export function ConnectedPeerCard({
   isTransferring,
   isOwner,
   canOffer,
+  routeType,
   onDisconnect,
   onRetry,
   children
@@ -67,6 +69,22 @@ export function ConnectedPeerCard({
             >
               {statusLabel}
             </p>
+            {isConnected && routeType && (
+              <span
+                data-testid="route-badge"
+                style={{
+                  fontSize: '0.75rem',
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: '0.5rem',
+                  fontWeight: 600,
+                  marginLeft: '0.4rem',
+                  background: routeType === 'LAN' ? '#dcfce7' : routeType === 'P2P' ? '#e0f2fe' : '#fef3c7',
+                  color: routeType === 'LAN' ? '#166534' : routeType === 'P2P' ? '#0369a1' : '#92400e'
+                }}
+              >
+                {routeType === 'LAN' ? 'Wi-Fi/LAN' : routeType === 'P2P' ? 'Internet P2P' : 'Máy chủ TURN (Tối đa 300MB)'}
+              </span>
+            )}
           </div>
         </div>
         {onDisconnect && (
