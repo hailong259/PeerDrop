@@ -85,6 +85,7 @@ app.UseMiddleware<OriginAndCsrf>();
 app.UseAuthorization();
 var instanceId = Guid.TryParse(app.Configuration["PeerDrop:InstanceId"], out var configuredInstance) ? configuredInstance : Guid.NewGuid();
 app.MapGet("/health/ready", () => new { service = "PeerDrop", instanceId });
+app.MapGet("/health/diag", (SignalRConnections connections) => connections.GetDiagnostics());
 app.MapActors();
 app.MapGet("/api/connection-config", () => new { iceServers = stunUrls.Select(url => new { urls = new[] { url } }).ToArray(), iceTransportPolicy = "all" }).RequireAuthorization();
 app.MapSessions();

@@ -180,14 +180,14 @@ class Controller implements TransferController {
   }
   private validPermit(permit:TransferPermit,id:string,outgoing:boolean){
     const identity=this.deps.authorization;
-    return isUuid(permit.permitId)&&permit.transferId===id&&permit.sessionId===identity.sessionId&&permit.senderId===(outgoing?identity.localActorId:identity.remoteActorId)&&permit.receiverId===(outgoing?identity.remoteActorId:identity.localActorId)&&Number.isFinite(Date.parse(permit.expiresAt))&&Date.parse(permit.expiresAt)>Date.now();
+    return isUuid(permit.permitId)&&permit.transferId===id&&permit.sessionId===identity.sessionId&&permit.senderId===(outgoing?identity.localActorId:identity.remoteActorId)&&permit.receiverId===(outgoing?identity.remoteActorId:identity.localActorId)&&Number.isFinite(Date.parse(permit.expiresAt))&&Date.parse(permit.expiresAt)>Date.now()-120_000;
   }
   onPermit(permit:TransferPermit){
     if(this.disposed||!this.validPermit(permit,permit.transferId,false))return;
     const now=Date.now();for(const [key,value] of this.permits)if(value.deadline<=now)this.permits.delete(key);for(const [key,deadline] of this.used)if(deadline<=now)this.used.delete(key);
     if(this.used.has(permit.permitId))return;
     if(!this.permits.has(permit.permitId)&&this.permits.size>=2)return;
-    this.permits.set(permit.permitId,{permit,deadline:Math.min(Date.parse(permit.expiresAt),now+10000)});
+    this.permits.set(permit.permitId,{permit,deadline:Math.max(Date.parse(permit.expiresAt),now+10000)});
     if(this.waiting?.offer.permitId===permit.permitId){const offer=this.waiting.offer;clearTimeout(this.waiting.timer);this.waiting=undefined;this.chain=this.chain.then(()=>this.incomingOffer(offer)).catch(error=>this.fail(this.code(error)));}
   }
   private async incomingOffer(offer:PermitMessage){

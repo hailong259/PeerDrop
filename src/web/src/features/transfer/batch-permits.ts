@@ -3,12 +3,14 @@ import {isUuid} from './protocol-validation';
 
 export interface PermitIdentity {sessionId:string;localActorId:string;remoteActorId:string}
 
+export const PERMIT_CLOCK_SKEW_TOLERANCE_MS = 120_000;
+
 export function validBatchPermit(permit:BatchOfferPermit, identity:PermitIdentity, batchId:string, outgoing:boolean, now:number) {
   return !!permit && isUuid(permit.permitId) && isUuid(permit.batchId) && permit.batchId===batchId
     && permit.sessionId===identity.sessionId
     && permit.senderId===(outgoing?identity.localActorId:identity.remoteActorId)
     && permit.receiverId===(outgoing?identity.remoteActorId:identity.localActorId)
-    && Number.isFinite(Date.parse(permit.expiresAt)) && Date.parse(permit.expiresAt)>now;
+    && Number.isFinite(Date.parse(permit.expiresAt)) && Date.parse(permit.expiresAt) > now - PERMIT_CLOCK_SKEW_TOLERANCE_MS;
 }
 
 export class BatchPermitCache {
@@ -23,7 +25,7 @@ export class BatchPermitCache {
     const cached=this.waiting.get(permit.permitId);
     if (cached) return cached.batchId===permit.batchId;
     if (this.waiting.size>=2) return false;
-    this.waiting.set(permit.permitId,{batchId:permit.batchId,expiresAt:Math.min(Date.parse(permit.expiresAt),now+10_000)});
+    this.waiting.set(permit.permitId,{batchId:permit.batchId,expiresAt:Math.max(Date.parse(permit.expiresAt),now+10_000)});
     return true;
   }
 

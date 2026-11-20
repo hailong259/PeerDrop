@@ -40,9 +40,11 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
             bindings.TryGetValue(actorId, out previous);
             if (bindings.Count >= 100 && previous is null) throw new HubException("CONNECTION_CAPACITY");
             bindings[actorId] = new(actorId, credentialId, context);
+            logger.LogInformation("SignalR RegisterAsync: ActorId={ActorId}, CredentialId={CredId}, ConnectionId={ConnId}. Total bindings={Count}", actorId, credentialId, context.ConnectionId, bindings.Count);
         }
         if (previous is not null)
         {
+            logger.LogWarning("SignalR RegisterAsync: ActorId={ActorId} replaced previous connection {PrevConnId}", actorId, previous.Context.ConnectionId);
             try { await TryNotify(token => hub.Clients.Client(previous.Context.ConnectionId).CredentialInvalidated("CONNECTION_REPLACED", token)); }
             finally { previous.Context.Abort(); }
         }
@@ -50,7 +52,14 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
 
     public void Unbind(Guid actorId, string connectionId)
     {
-        lock (gate) if (bindings.TryGetValue(actorId, out var binding) && binding.Context.ConnectionId == connectionId) bindings.Remove(actorId);
+        lock (gate)
+        {
+            if (bindings.TryGetValue(actorId, out var binding) && binding.Context.ConnectionId == connectionId)
+            {
+                bindings.Remove(actorId);
+                logger.LogInformation("SignalR Unbind: Removed ActorId={ActorId}, ConnectionId={ConnId}. Remaining={Count}", actorId, connectionId, bindings.Count);
+            }
+        }
     }
 
     private Binding Guard(HubCallerContext context)
@@ -66,8 +75,21 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
 
     private Binding Online(Guid actorId)
     {
-        if (!bindings.TryGetValue(actorId, out var binding) || binding.Context.ConnectionAborted.IsCancellationRequested
-            || !actors.IsCurrent(actorId, binding.CredentialId)) throw new DomainException("PEER_OFFLINE", 409);
+        if (!bindings.TryGetValue(actorId, out var binding))
+        {
+            logger.LogWarning("SignalR Online failed: ActorId {ActorId} not found in bindings. Current bindings: [{CurrentBindings}]", actorId, string.Join(", ", bindings.Keys));
+            throw new DomainException("PEER_OFFLINE", 409);
+        }
+        if (binding.Context.ConnectionAborted.IsCancellationRequested)
+        {
+            logger.LogWarning("SignalR Online failed: ActorId {ActorId} ConnectionAborted.IsCancellationRequested=true", actorId);
+            throw new DomainException("PEER_OFFLINE", 409);
+        }
+        if (!actors.IsCurrent(actorId, binding.CredentialId))
+        {
+            logger.LogWarning("SignalR Online failed: ActorId {ActorId} not current in ActorRegistry (credential {CredId})", actorId, binding.CredentialId);
+            throw new DomainException("PEER_OFFLINE", 409);
+        }
         return binding;
     }
 
@@ -109,6 +131,8 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
         {
             var binding = Guard(context); var session = sessions.RequirePaired(binding.ActorId, sessionId);
             if (session.OwnerId != binding.ActorId) throw new DomainException("OWNER_REQUIRED", 403);
+            logger.LogInformation("SignalR BeginAttemptAsync: Caller={CallerId}, SessionId={SessionId}, Owner={OwnerId}, Guest={GuestId}",
+                binding.ActorId, sessionId, session.OwnerId, session.GuestId);
             other = Online(session.GuestId!.Value).Context.ConnectionId;
             if (!negotiations.TryGetValue(sessionId, out var slot))
             {
@@ -176,7 +200,7 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
             if (transferId == Guid.Empty) throw new DomainException("TRANSFER_ID_INVALID", 400);
             var recipientId = binding.ActorId == session.OwnerId ? session.GuestId!.Value : session.OwnerId;
             sender = binding.Context.ConnectionId; receiver = Online(recipientId).Context.ConnectionId;
-            permit = new(Guid.NewGuid(), sessionId, binding.ActorId, recipientId, transferId, clock.GetUtcNow().AddSeconds(10));
+            permit = new(Guid.NewGuid(), sessionId, binding.ActorId, recipientId, transferId, clock.GetUtcNow() + options.PermitTtl);
         }
         await Send(token => hub.Clients.Client(receiver).FileOfferAuthorized(permit, token));
         await Send(token => hub.Clients.Client(sender).FileOfferAuthorized(permit, token));
@@ -193,8 +217,10 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
             var session = sessions.RequirePaired(binding.ActorId, sessionId);
             if (batchId == Guid.Empty) throw new DomainException("BATCH_ID_INVALID", 400);
             var recipientId = binding.ActorId == session.OwnerId ? session.GuestId!.Value : session.OwnerId;
+            logger.LogInformation("SignalR AuthorizeBatchOfferAsync: Caller={CallerId}, SessionId={SessionId}, BatchId={BatchId}, Owner={OwnerId}, Guest={GuestId}, Recipient={RecipientId}",
+                binding.ActorId, sessionId, batchId, session.OwnerId, session.GuestId, recipientId);
             receiver = Online(recipientId).Context.ConnectionId;
-            permit = new(Guid.NewGuid(), sessionId, binding.ActorId, recipientId, batchId, clock.GetUtcNow().AddSeconds(10));
+            permit = new(Guid.NewGuid(), sessionId, binding.ActorId, recipientId, batchId, clock.GetUtcNow() + options.PermitTtl);
         }
         await Send(token => hub.Clients.Client(receiver).BatchOfferAuthorized(permit, token));
         return permit;
@@ -290,5 +316,24 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
     {
         try { await Send(operation); }
         catch (OperationCanceledException) { logger.LogWarning("Control notification cancelled after its write deadline"); }
+    }
+
+    public object GetDiagnostics()
+    {
+        lock (gate)
+        {
+            return new
+            {
+                Bindings = bindings.Select(b => new
+                {
+                    ActorId = b.Key,
+                    CredentialId = b.Value.CredentialId,
+                    ConnectionId = b.Value.Context.ConnectionId,
+                    IsAborted = b.Value.Context.ConnectionAborted.IsCancellationRequested,
+                    IsCurrent = actors.IsCurrent(b.Key, b.Value.CredentialId),
+                    Observed = b.Value.Observed.ToArray()
+                }).ToArray()
+            };
+        }
     }
 }

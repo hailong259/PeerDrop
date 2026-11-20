@@ -51,7 +51,10 @@ export interface BatchDependencies {
 function failureCode(error:unknown,fallback:string){
   if((error as Error)?.name==='NotAllowedError')return 'DIRECTORY_PERMISSION_DENIED';
   const code=(error as Error)?.message??'';
-  return /^[A-Z][A-Z0-9_]{0,63}$/.test(code)?code:fallback;
+  if(/^[A-Z][A-Z0-9_]{0,63}$/.test(code))return code;
+  const match=code.match(/\b([A-Z][A-Z0-9_]{2,63})\b/);
+  if(match&&match[1]&&match[1]!=='ERROR'&&match[1]!=='HUBEXCEPTION')return match[1];
+  return fallback;
 }
 
 export class BatchController {

@@ -49,7 +49,7 @@ public sealed class HubSecurityTests
         Assert.Equal(pair.Owner.ActorId, result.SenderId);
         Assert.Equal(pair.Guest.ActorId, result.ReceiverId);
         Assert.Equal(pair.Request.SessionId, result.SessionId);
-        Assert.Equal(app.Clock.GetUtcNow().AddSeconds(10), result.ExpiresAt);
+        Assert.Equal(app.Clock.GetUtcNow() + app.Services.GetRequiredService<SignalingOptions>().PermitTtl, result.ExpiresAt);
         Assert.Equal(result, await recipient.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
         Assert.Empty(unexpected);
     }
@@ -163,7 +163,7 @@ public sealed class HubSecurityTests
         var transferId = Guid.NewGuid();
         var permit = await owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, transferId, Token);
         Assert.Equal(pair.Owner.ActorId, permit.SenderId); Assert.Equal(pair.Guest.ActorId, permit.ReceiverId);
-        Assert.Equal(transferId, permit.TransferId); Assert.Equal(app.Clock.GetUtcNow().AddSeconds(10), permit.ExpiresAt);
+        Assert.Equal(transferId, permit.TransferId); Assert.Equal(app.Clock.GetUtcNow() + app.Services.GetRequiredService<SignalingOptions>().PermitTtl, permit.ExpiresAt);
         await guest.PermitArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
         Assert.Contains(guest.Permits, item => item.PermitId == permit.PermitId);
         app.Clock.Advance(TimeSpan.FromMinutes(10));

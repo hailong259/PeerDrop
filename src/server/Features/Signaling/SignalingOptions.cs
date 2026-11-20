@@ -6,4 +6,5 @@ public sealed class SignalingOptions
     public int MaxCandidates { get; init; } = 256;
     public int MaxCallsPerMinute { get; init; } = 400;
     public TimeSpan SendTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    public TimeSpan PermitTtl { get; init; } = TimeSpan.FromMinutes(2);
 }

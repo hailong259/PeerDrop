@@ -39,7 +39,13 @@ const errors:Record<string,string>={
   FILE_START_FAILED:'Không thể bắt đầu gửi file. Hãy kiểm tra lại kết nối.',
   EXPORT_FAILED:'Không thể xuất file vào thư mục lưu trữ.',
   RELAY_LIMIT_EXCEEDED:'File vượt quá giới hạn 300MB khi truyền qua máy chủ trung gian (TURN).',
-  RELAY_NOT_ALLOWED:'Không cho phép kết nối trung gian (TURN).'
+  RELAY_NOT_ALLOWED:'Không cho phép kết nối trung gian (TURN).',
+  PERMIT_INVALID:'Giấy phép chuyển file không hợp lệ hoặc lệch đồng hồ thiết bị. Hãy kiểm tra ngày giờ hệ thống.',
+  PERMIT_MISSING:'Thiếu giấy phép ủy quyền từ máy chủ. Hãy thử lại.',
+  BATCH_OFFER_FAILED:'Không thể khởi tạo lượt gửi file. Hãy kiểm tra lại kết nối.',
+  BATCH_FAILED:'Lượt gửi file gặp sự cố. Hãy thử lại.',
+  PEER_UNAVAILABLE:'Thiết bị đối phương không phản hồi hoặc kết nối bị gián đoạn.',
+  PROTOCOL_UNSUPPORTED:'Giao thức truyền file không tương thích.'
 };
 
 export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,showPicker,fileActive,direction,children}:Props){
