@@ -287,8 +287,14 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
         <div className="camera-preview" hidden={!scanning}><video ref={camera} muted playsInline aria-label="Camera quét QR"/></div>
       </section>
     </div>}
-    {qr&&<dialog ref={enlargedQr} className="qr-dialog" aria-label="QR ghép đôi">
-      <img width={220} height={220} src={qr} alt="QR ghép đôi phóng to"/>
+    {qr&&<dialog ref={enlargedQr} className="qr-dialog" aria-label="QR ghép đôi" onClick={e => { if (e.target === enlargedQr.current) enlargedQr.current?.close(); }}>
+      <div className="qr-dialog-content">
+        <div className="qr-image-wrapper">
+          <img width={320} height={320} src={qr} alt="QR ghép đôi phóng to"/>
+        </div>
+        <p className="qr-dialog-code">Mã ghép đôi: <strong>{invitation?.code}</strong></p>
+        <p className="qr-dialog-hint">Quét mã bằng camera điện thoại hoặc trình quét QR</p>
+      </div>
       <form method="dialog"><button type="submit">Đóng</button></form>
     </dialog>}
     {pending&&<div className="card pending-card"><h2>Chờ phê duyệt</h2><p>Đối chiếu mã yêu cầu <strong data-testid="request-reference">{pending.reference}</strong> trên thiết bị chủ phiên.</p></div>}

@@ -7,9 +7,13 @@ header h1{letter-spacing:-.045em}
 .pairing .pair-code{display:block;overflow-wrap:anywhere}
 .qr-button{display:block;background:white;padding:.4rem;border:1px solid var(--pd-border,#e2e8f0);border-radius:.6rem;cursor:pointer}
 .qr-button img{display:block;max-width:100%;height:auto}
-.qr-dialog{max-width:90vw;border:1px solid var(--pd-border,#e2e8f0);background:var(--pd-bg-card,#ffffff);color:var(--pd-text-main,#0f172a);border-radius:1rem;padding:1.25rem;text-align:center}
-.qr-dialog::backdrop{background:rgba(15,23,42,0.6)}
-.qr-dialog img{max-width:100%;height:auto}
+.qr-dialog{max-width:90vw;border:1px solid var(--pd-border,#e2e8f0);background:#ffffff;color:#0f172a;border-radius:1.25rem;padding:1.5rem;text-align:center;box-shadow:0 25px 50px -12px rgba(0,0,0,0.25)}
+.qr-dialog::backdrop{background:rgba(15,23,42,0.75);backdrop-filter:blur(4px)}
+.qr-dialog-content{display:flex;flex-direction:column;align-items:center;gap:0.75rem}
+.qr-image-wrapper{background:#ffffff;padding:1rem;border-radius:1rem;box-shadow:0 4px 6px -1px rgba(0,0,0,0.1)}
+.qr-dialog img{max-width:min(320px,80vw);height:auto;display:block}
+.qr-dialog-code{font-size:1.5rem;letter-spacing:0.15em;font-family:ui-monospace,monospace;margin:0.25rem 0;color:#0284c7}
+.qr-dialog-hint{font-size:0.85rem;color:#64748b;margin:0}
 .camera-preview video{display:block;margin-top:.75rem;width:100%;max-height:260px;background:#0f172a;border-radius:.75rem}
 @media(max-width:640px){.pairing .pair-options{grid-template-columns:minmax(0,1fr)}}
 .batch-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
