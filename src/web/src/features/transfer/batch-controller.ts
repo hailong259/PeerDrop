@@ -341,6 +341,11 @@ export class BatchController {
   get currentDirectory():FileSystemDirectoryHandle|undefined {
     return this.batch?.directory;
   }
+  getFile(transferId:string):File|undefined {
+    if(!this.batch)return undefined;
+    const index=this.batch.view.entries.findIndex(entry=>entry.transferId===transferId);
+    return index>=0?this.batch.files[index]:undefined;
+  }
 
   onFileProgress(progress:TransferProgress):void{
     const resume=this.resume;

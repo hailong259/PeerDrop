@@ -208,3 +208,15 @@ it('sender_resumes_at_next_incomplete_file_upon_BATCH_RESUME',async()=>{
   f.controller.dispose();
 });
 
+it('getFile_returns_file_by_transfer_id_for_sender',async()=>{
+  const f=fixture(true);
+  const file1=new File([new Uint8Array([1,2,3])],'doc1.txt');
+  const file2=new File([new Uint8Array([4,5,6])],'photo2.png');
+  await f.controller.offer([file1,file2]);
+  const entries=f.controller.snapshot!.entries;
+  expect(f.controller.getFile(entries[0].transferId)).toBe(file1);
+  expect(f.controller.getFile(entries[1].transferId)).toBe(file2);
+  expect(f.controller.getFile('unknown')).toBeUndefined();
+  f.controller.dispose();
+});
+
