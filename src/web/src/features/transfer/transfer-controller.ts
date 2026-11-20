@@ -13,6 +13,7 @@ import {resumeRecord,sameManifest,validateResumeSource} from './resume';
 import {hashSource} from './hashing';
 import type {TransferPermit} from '../pairing/session-types';
 import type {BatchMessage} from './batch-types';
+import type {TextMessage} from './text-protocol';
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
   channel:RTCDataChannel;epoch:string;storage:StoragePort;
@@ -21,6 +22,7 @@ export interface TransferDependencies {
   onOffer:(manifest:FileManifest)=>void;onProgress:(progress:TransferProgress)=>void;
   onResumeOffer?:(record:TransferRecord)=>void;
   onBatchMessage?:(message:BatchMessage)=>void;
+  onTextMessage?:(message:TextMessage)=>void;
   onProtocolUnavailable?:(code:string)=>void;
   allowIncomingOffer?:(manifest:FileManifest)=>boolean;
   canAuthorize?:()=>boolean;
@@ -33,6 +35,7 @@ export interface TransferController {
   readonly protocolMessageLimit:number;
   waitForProtocol(signal?:AbortSignal):Promise<void>;
   sendBatch(message:BatchMessage):void;
+  sendText(message:TextMessage):void;
   offer(file:File,transferId?:string):Promise<void>;onPermit(permit:TransferPermit):void;accept(id:string):Promise<void>;reject(id:string,code?:string):void;
   requestResume(record:TransferRecord):Promise<void>;resume(file:File,record:TransferRecord):Promise<void>;handleControlEvent(event:ControlEvent):void;
   pause():void;continueCurrent():void;cancel(keepPartial:boolean):Promise<void>;dispose():void;
@@ -121,6 +124,10 @@ class Controller implements TransferController {
     if(this.protocolUnavailable)throw new Error('PROTOCOL_UNSUPPORTED');
   }
   sendBatch(message:BatchMessage){
+    if((!this.protocolReady&&!this.peerHelloAccepted)||message.epoch!==this.deps.epoch)throw new Error('PROTOCOL_REQUIRED');
+    this.control(message);
+  }
+  sendText(message:TextMessage){
     if((!this.protocolReady&&!this.peerHelloAccepted)||message.epoch!==this.deps.epoch)throw new Error('PROTOCOL_REQUIRED');
     this.control(message);
   }
@@ -266,6 +273,7 @@ class Controller implements TransferController {
     }
     if(!this.protocolReady&&!this.peerHelloAccepted)throw new Error('PROTOCOL_REQUIRED');
     if('batchId' in message){this.deps.onBatchMessage?.(message);return;}
+    if('textId' in message){this.deps.onTextMessage?.(message as TextMessage);return;}
     if(message.type==='FILE_OFFER'||message.type==='RESUME_OFFER'||message.type==='RESUME_ACCEPT'){await this.incomingOffer(message);return;}
     const a=this.active;
     if(!a||!('transferId' in message)||message.transferId!==a.id||terminal(a.stage))return;
