@@ -4,6 +4,8 @@ import type {TransferProgress,TransferStage} from '../transfer/protocol-types';
 import {exportVerifiedFile,confirmSaved,discardBrowserCopy,type NativeExportPort} from './export';
 import {isTransferActive} from '../transfer/transfer-state';
 import {formatBytes} from '../transfer/progress';
+import {canPreviewMedia} from './media-preview';
+import {MediaPreviewModal} from './MediaPreviewModal';
 interface Props {
   storage:StoragePort;
   progress:TransferProgress|null;
@@ -26,6 +28,7 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
   const [records,setRecords]=useState<TransferRecord[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[deleting,setDeleting]=useState<string|null>(null);
   const [exporting,setExporting]=useState<string|null>(null),[notice,setNotice]=useState('');const exportAbort=useRef<AbortController|null>(null);
   const [resumeOpen,setResumeOpen]=useState(false);
+  const [preview,setPreview]=useState<{file:File;name:string;mimeType:string}|null>(null);
   const resumeListId=useId();
   useEffect(()=>()=>{exportAbort.current?.abort();},[storage]);
   const refresh=useCallback(async()=>setRecords(await storage.list()),[storage]);
@@ -51,6 +54,14 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
     finally{exportAbort.current=null;setExporting(null);setBusy(false);}
   }
   async function confirm(record:TransferRecord,remove:boolean){await confirmSaved(record.manifest.transferId,remove,storage);onStageChange(record.manifest.transferId,'saved');}
+  async function openPreview(record:TransferRecord){
+    setBusy(true);
+    try{
+      const file=await storage.getFile(record.manifest.transferId);
+      setPreview({file,name:record.savedFileName??record.manifest.name,mimeType:file.type||record.manifest.mimeType||''});
+    }catch{setError('PREVIEW_LOAD_FAILED');}
+    finally{setBusy(false);}
+  }
   const active=isTransferActive(progress);
   const unavailable=active||working||busy;
   const unfinished=records.filter(record=>!exportable(record.stage)&&(!active||record.manifest.transferId!==progress?.transferId));
@@ -81,7 +92,7 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
       {record.stage==='export-pending'&&<p className="notice">Đang tải xuống • Tự động dọn dẹp bộ nhớ tạm sau 60s.</p>}
       {record.stage==='saved'&&<p className="notice">Đã lưu • Đã tự động dọn dẹp bộ nhớ tạm.</p>}
       <div className="actions">
-        {exportable(record.stage)&&<><button type="button" disabled={unavailable} onClick={()=>void exportFile(record,false)}>Lưu file</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void exportFile(record,true)}>Tải xuống</button></>}
+        {exportable(record.stage)&&<><button type="button" disabled={unavailable} onClick={()=>void exportFile(record,false)}>Lưu file</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void exportFile(record,true)}>Tải xuống</button>{canPreviewMedia(record.manifest.mimeType,record.manifest.name)&&<button type="button" className="secondary" data-testid="preview-button" disabled={unavailable} onClick={()=>void openPreview(record)}>👁️ Xem trước</button>}</>}
         {exporting===record.manifest.transferId&&<button type="button" className="secondary" onClick={()=>exportAbort.current?.abort()}>Hủy xuất file</button>}
         {['saved','export-pending'].includes(record.stage)&&<><button type="button" disabled={unavailable} onClick={()=>void run(()=>confirm(record,false))}>Xác nhận đã lưu</button><button type="button" className="secondary" disabled={unavailable} onClick={()=>void run(()=>confirm(record,true))}>Xác nhận và xóa bản trong trình duyệt</button></>}
         <button className="secondary" type="button" disabled={unavailable} onClick={()=>void run(async()=>{const id=record.manifest.transferId;try{const recovered=await storage.recover(id);if(recovered.checkpoint.durableOffset===recovered.manifest.size&&!await storage.verify(id))throw new Error('FILE_HASH_MISMATCH');const checked=await storage.get(id);if(checked)onStageChange(id,checked.stage);}finally{await storage.close(id);}})}>Kiểm tra dữ liệu</button>
@@ -92,5 +103,6 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
     </details>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể xử lý dữ liệu cục bộ. Hãy kiểm tra dung lượng và thử lại.'}</p>}
+    {preview&&<MediaPreviewModal file={preview.file} fileName={preview.name} mimeType={preview.mimeType} onClose={()=>setPreview(null)}/>}
   </div>;
 }
