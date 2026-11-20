@@ -7,7 +7,7 @@ test('received_100_percent_is_not_durable_or_saved_and_both_peers_see_live_progr
   const fixture=await createFileFixture(app.artifactRoot,1048576);const peers=await pairUi(app);await chooseAndOffer(peers.owner,fixture.path);await acceptBatch(peers.guest);
   await expect(peers.guest.getByTestId('transfer-counters')).toHaveAttribute('data-received',String(fixture.size));await expect(peers.guest.getByTestId('transfer-counters')).toHaveAttribute('data-durable','0');
   await expect(peers.owner.getByTestId('transfer-counters')).toHaveAttribute('data-received',String(fixture.size));await expect(peers.owner.getByTestId('transfer-counters')).toHaveAttribute('data-durable','0');
-  await expect(peers.guest.getByRole('progressbar',{name:'Đã nhận',exact:true})).toHaveAttribute('value','100');await expect(peers.guest.getByRole('progressbar',{name:'Đã lưu an toàn',exact:true})).toHaveAttribute('value','0');
+  await expect(peers.guest.getByRole('progressbar',{name:'Đã nhận',exact:true})).toHaveAttribute('value','100');
   await expect(peers.guest.getByTestId('transfer-stage')).not.toHaveAttribute('data-stage','saved');
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());await Promise.all([peers.owner,peers.guest].map(expectVerified));
   expect(await storedFile(peers.guestContext,app.origin,'fixture.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});

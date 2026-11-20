@@ -60,7 +60,7 @@ test('live_progress_and_controls_are_inside_the_transfer_workspace',async({app})
   await acceptBatch(peers.guest);
   await expect(workspace.getByTestId('incoming-name')).toHaveText('focused.bin');
   await expect(workspace.getByRole('progressbar',{name:'Đã nhận',exact:true})).toHaveAttribute('value','100');
-  await expect(workspace.getByRole('progressbar',{name:'Đã lưu an toàn',exact:true})).toHaveAttribute('value','0');
+  await expect(workspace.getByTestId('transfer-counters')).toHaveAttribute('data-durable','0');
   await expect(workspace.getByRole('button',{name:'Tạm dừng',exact:true})).toBeVisible();
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());
   await expectVerified(peers.guest);

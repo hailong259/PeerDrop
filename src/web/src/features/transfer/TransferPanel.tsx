@@ -30,7 +30,6 @@ export function TransferPanel({controller,resumeRequest,progress,fileName,canOff
     </p>}
     {progress&&view&&<div data-testid="transfer-counters" data-queued={progress.bytesQueued} data-received={progress.bytesReceived} data-durable={progress.durableOffset} data-total={progress.totalBytes}>
       <label>Đã nhận: {formatBytes(progress.bytesReceived)} / {formatBytes(progress.totalBytes)}<progress aria-label="Đã nhận" max={100} value={view.receivedPercent}/></label>
-      <label>Đã lưu an toàn: {formatBytes(progress.durableOffset)} / {formatBytes(progress.totalBytes)}<progress aria-label="Đã lưu an toàn" max={100} value={view.durablePercent}/></label>
       {active&&<p className="storage-note">Tốc độ nhận: <span data-testid="speed">{view.speedText}</span> · Còn lại: <span data-testid="eta">{view.etaText}</span></p>}
       {view.stale&&<p className="storage-note">Tiến trình đang tạm dừng hoặc chưa có cập nhật mới.</p>}
       {progress.stage==='verified'&&<p className="notice">Toàn bộ file đã được xác minh. Việc lưu/xuất file được thực hiện trên thiết bị nhận.</p>}
