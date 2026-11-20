@@ -1,6 +1,8 @@
 import {validateManifest} from './manifest';
 import {parseBatchValue} from './batch-protocol';
 import type {BatchMessage} from './batch-types';
+import {parseTextValue} from './text-protocol';
+import type {TextMessage} from './text-protocol';
 import {BLOCK_BYTES,CONTROL_BYTES,CREDIT_BYTES,byteString,exactKeys,isObject,isSha256,isUint,isUuid,requireProtocol} from './protocol-validation';
 export interface FileManifest {protocolVersion:1;transferId:string;size:number;fullFileSha256:string;integrityBlockSize:1048576;name:string;mimeType:string;lastModified:number}
 export interface DataFrame {transferId:string;epoch:string;blockIndex:number;offset:number;payload:Uint8Array}
@@ -11,6 +13,7 @@ export interface TransferProgress {transferId:string;stage:TransferStage;bytesQu
 type FileIdentity={epoch:string;transferId:string};
 export type ControlMessage=
   |BatchMessage
+  |TextMessage
   |{type:'HELLO'|'ACCEPT_PROTOCOL';epoch:string;protocolVersion:1|2;maxMessageBytes:number;integrityBlockSize:1048576}
   |{type:'FILE_OFFER';epoch:string;manifest:FileManifest;permitId:string}
   |{type:'RESUME_OFFER';epoch:string;manifest:FileManifest;permitId:string;durableOffset:number}
@@ -31,6 +34,7 @@ export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlM
   let value:unknown;try{value=JSON.parse(json);}catch{throw new Error('PROTOCOL_INVALID');}
   requireProtocol(isObject(value)&&isUuid(value.epoch)&&typeof value.type==='string');
   if(value.type.startsWith('BATCH_'))return parseBatchValue(value);
+  if(value.type.startsWith('TEXT_'))return parseTextValue(value);
   const keys=['type','epoch'];
   if(value.type==='HELLO'||value.type==='ACCEPT_PROTOCOL'){
     requireProtocol((value.protocolVersion===1||value.protocolVersion===2)&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=16384,'PROTOCOL_UNSUPPORTED');
