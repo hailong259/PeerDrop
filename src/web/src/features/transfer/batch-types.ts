@@ -8,6 +8,7 @@ export interface BatchItem extends BatchEntry {
   stage:BatchItemStage;
   progress?:TransferProgress;
   savedFileName?:string;
+  remoteSaved?:boolean;
 }
 export interface BatchSnapshot {
   batchId:string;

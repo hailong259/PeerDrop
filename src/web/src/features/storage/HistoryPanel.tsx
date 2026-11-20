@@ -54,7 +54,7 @@ export function HistoryPanel({storage,progress,working,canResume,refreshKey,onRe
   return <div className="local-files">
     {unfinished.length>0&&<div className="local-resume">
       <button type="button" className="secondary" aria-expanded={resumeOpen} aria-controls={resumeListId}
-        onClick={()=>setResumeOpen(open=>!open)}>Tiếp tục file chưa hoàn tất ({unfinished.length})</button>
+        onClick={()=>setResumeOpen(open=>!open)}>Tiếp tục file chưa hoàn tất</button>
       <div id={resumeListId} hidden={!resumeOpen}>
         {!canResume&&<p className="storage-note">Hãy ghép đôi và kết nối với thiết bị gửi để tiếp tục.</p>}
         <ul className="resume-list" aria-label="File chưa hoàn tất">

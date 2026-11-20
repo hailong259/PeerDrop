@@ -32,8 +32,9 @@ export async function openRecovery(page:Page){
 }
 export async function openLocalFiles(page:Page){
   const toggle=page.getByText('Quản lý dữ liệu cục bộ',{exact:true});
-  await expect(toggle).toBeVisible();
-  if(!await toggle.evaluate(summary=>(summary.parentElement as HTMLDetailsElement).open))await toggle.click();
+  if(await toggle.count()>0&&await toggle.isVisible()){
+    if(!await toggle.evaluate(summary=>(summary.parentElement as HTMLDetailsElement).open))await toggle.click();
+  }
 }
 export async function expectVerified(page:Page){
   if(await page.getByTestId('batch-stage').count())

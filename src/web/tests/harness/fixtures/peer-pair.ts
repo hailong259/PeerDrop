@@ -13,7 +13,7 @@ export class PeerPair {
         const profile=path.resolve(profileRoot,name);
         if(!profile.startsWith(path.resolve(profileRoot)+path.sep))throw new Error('Profile escaped owned root');
         await fs.mkdir(profile,{recursive:true});
-        contexts.push(await engine.launchPersistentContext(profile,{...options,headless:true,ignoreHTTPSErrors:false,acceptDownloads:true}));
+        contexts.push(await engine.launchPersistentContext(profile,{...options,headless:true,ignoreHTTPSErrors:process.env.PEERDROP_IGNORE_HTTP_ERRORS==='true'||options.ignoreHTTPSErrors===true,acceptDownloads:true}));
       }
       const [ownerContext,guestContext]=contexts;const owner=ownerContext.pages()[0];const guest=guestContext.pages()[0];
       const ownerSockets:string[]=[];const guestSockets:string[]=[];

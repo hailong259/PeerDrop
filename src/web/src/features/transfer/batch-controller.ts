@@ -182,9 +182,13 @@ export class BatchController {
     }
     if(message.type==='BATCH_FILE_SAVED'&&batch.view.direction==='send'){
       const entry=batch.view.entries[batch.view.currentIndex];
-      if(message.index===batch.view.currentIndex&&entry?.transferId===message.transferId&&entry.progress?.stage==='verified'){
+      if(message.index===batch.view.currentIndex&&entry?.transferId===message.transferId){
         if(message.holdQueue)batch.holdQueue=true;
-        this.advance(batch);
+        if(entry.progress?.stage==='verified'||entry.progress?.stage==='saved'){
+          this.advance(batch);
+        }else{
+          entry.remoteSaved=true;
+        }
       }
     }
     if(message.type==='BATCH_STOP'&&(message.index===undefined||message.index===batch.view.currentIndex))
@@ -334,6 +338,9 @@ export class BatchController {
   receiveDirectoryFor(entry:BatchEntry):FileSystemDirectoryHandle|undefined {
     return this.allowsFile(entry)?this.batch?.directory:undefined;
   }
+  get currentDirectory():FileSystemDirectoryHandle|undefined {
+    return this.batch?.directory;
+  }
 
   onFileProgress(progress:TransferProgress):void{
     const resume=this.resume;
@@ -355,6 +362,9 @@ export class BatchController {
       if(entry.stage!=='saving')entry.stage='verified';
       this.publish(batch);
       if(batch.view.direction==='receive'&&!batch.saving)void this.saveCurrent(batch);
+      if(batch.view.direction==='send'&&entry.remoteSaved){
+        this.advance(batch);
+      }
       return;
     }
     if(progress.stage!=='idle')entry.stage='transferring';

@@ -1,9 +1,11 @@
 import {type ReactNode,useEffect,useState} from 'react';
 import confetti from 'canvas-confetti';
 import type {BatchController} from './batch-controller';
-import {BATCH_MAX_FILES,type BatchSnapshot,type BatchStage} from './batch-types';
+import {BATCH_MAX_FILES,type BatchItem,type BatchSnapshot,type BatchStage} from './batch-types';
 import {formatBytes} from './progress';
 import {DropZone} from '../dashboard/DropZone';
+import {canPreviewMedia} from '../storage/media-preview';
+import {MediaPreviewModal} from '../storage/MediaPreviewModal';
 
 interface Props {
   controller:BatchController|null;
@@ -40,6 +42,19 @@ const items={queued:'Đang chờ',transferring:'Đang truyền',verified:'Đã x
 export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,showPicker,fileActive,direction,children}:Props){
   const [files,setFiles]=useState<File[]>([]);
   const [error,setError]=useState('');
+  const [preview,setPreview]=useState<{file:Blob|File;name:string;mimeType:string}|null>(null);
+
+  async function openPreview(entry:BatchItem){
+    try{
+      const dir=controller?.currentDirectory;
+      if(dir){
+        const handle=await dir.getFileHandle(entry.savedFileName??entry.name);
+        const file=await handle.getFile();
+        setPreview({file,name:entry.savedFileName??entry.name,mimeType:file.type||''});
+      }
+    }catch{}
+  }
+
   const busy=!!snapshot&&!['done','cancelled','rejected'].includes(snapshot.stage);
   const canOffer=readiness.canOffer&&!!controller&&!busy;
   const current=snapshot?.entries[snapshot.currentIndex];
@@ -105,6 +120,7 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
         <div className="batch-entry-right">
           <span className={`batch-item-state item-stage-${entry.stage}`}>{items[entry.stage]??entry.stage}</span>
           {entry.stage==='saved'&&<span className="auto-cleaned-badge" title="Đã tự động dọn dẹp bộ nhớ tạm">✓ Đã dọn dẹp</span>}
+          {entry.stage==='saved'&&canPreviewMedia('',entry.name)&&<button type="button" className="secondary preview-btn" data-testid="preview-button" onClick={()=>void openPreview(entry)}>👁️ Xem trước</button>}
         </div>
       </li>)}</ol>
       {snapshot.stage==='done'&&snapshot.folderName&&<div className="actions" style={{marginTop:'.5rem'}}>
@@ -124,5 +140,6 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     {code&&<p className="error" role="alert" data-error-code={code}>{errors[code]??'Không thể tiếp tục lượt gửi. Hãy kiểm tra kết nối hoặc nơi lưu file.'}</p>}
     </>}
     {children}
+    {preview&&<MediaPreviewModal file={preview.file} fileName={preview.name} mimeType={preview.mimeType} onClose={()=>setPreview(null)}/>}
   </section>;
 }

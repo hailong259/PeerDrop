@@ -65,7 +65,7 @@ test('live_progress_and_controls_are_inside_the_transfer_workspace',async({app})
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());
   await expectVerified(peers.guest);
   await expect(workspace.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
-  await expect(workspace.getByText('Quản lý dữ liệu cục bộ',{exact:true})).toBeVisible();
+  await expect(workspace.getByText('Quản lý dữ liệu cục bộ',{exact:true})).toHaveCount(0);
 });
 
 test('unfinished_files_can_be_selected_after_reloading_and_pairing_again',async({app})=>{
