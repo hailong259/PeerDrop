@@ -587,7 +587,7 @@ export class BatchController {
     if(stage!=='done')batch.saving?.abort();
     batch.view.stage=stage;
     batch.view.reason=reason;
-    batch.directory=undefined;
+    if(stage!=='done')batch.directory=undefined;
     batch.files=[];
     this.publish(batch);
   }

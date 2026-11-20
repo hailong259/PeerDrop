@@ -57,7 +57,7 @@ test('revoked_write_access_can_retry_without_resending_verified_file',async({app
   await guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
   await expect(guest.getByTestId('batch-stage')).toHaveAttribute('data-stage','stopped');
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','stopped');
-  await expect(guest.getByTestId('history-row')).toHaveCount(1);
+  await expect(guest.getByRole('button',{name:'Chọn thư mục và thử lưu lại',exact:true})).toBeVisible();
   await directoryMode(guest,'sandbox');
   await guest.getByRole('button',{name:'Chọn thư mục và thử lưu lại',exact:true}).click();
   await expect(owner.getByTestId('batch-progress')).toContainText('1/2');

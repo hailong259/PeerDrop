@@ -99,8 +99,6 @@ test('media_preview_modal_end_to_end', async ({ app }) => {
 
   await Promise.all([peers.owner, peers.guest].map(expectVerified));
 
-  await openLocalFiles(peers.guest);
-
   const previewBtn = peers.guest.getByTestId('preview-button');
   await expect(previewBtn).toBeVisible();
   await previewBtn.click();

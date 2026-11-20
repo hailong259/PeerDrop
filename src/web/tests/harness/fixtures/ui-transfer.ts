@@ -53,8 +53,20 @@ export async function downloadDirectoryFile(page:Page,name:string){
 export async function storedFile(context:BrowserContext,origin:string,name:string){
   const tab=await context.newPage();try{
     await tab.goto(origin+'/tests/harness/host.html');return await tab.evaluate(async name=>{
-      const h=Reflect.get(window,'peerDropHarness');await h.initStorage();const records=await h.storage.list();const record=records.find((value:{manifest:{name:string}})=>value.manifest.name===name);
-      if(!record)return null;return {stage:record.stage,...await h.storageSnapshot(record.manifest.transferId)};
+      const h=Reflect.get(window,'peerDropHarness');
+      for(let attempt=0;attempt<25;attempt++){
+        try{
+          await h.initStorage();const records=await h.storage.list();const record=records.find((value:{manifest:{name:string}})=>value.manifest.name===name);
+          if(!record)return null;return {stage:record.stage,...await h.storageSnapshot(record.manifest.transferId)};
+        }catch(error:any){
+          if(attempt<24&&(error?.message==='STORAGE_LOCKED'||error?.name==='StorageError')){
+            await new Promise(r=>setTimeout(r,150));
+            continue;
+          }
+          throw error;
+        }
+      }
+      return null;
     },name);
   }finally{await tab.close();}
 }

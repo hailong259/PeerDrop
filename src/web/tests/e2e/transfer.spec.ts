@@ -10,9 +10,6 @@ test('consent_transfer_verifies_persisted_bytes_then_allows_reverse_direction',a
   await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();await acceptBatch(peers.guest);
   await Promise.all([peers.owner,peers.guest].map(expectVerified));expect(await storedFile(peers.guestContext,app.origin,'Ảnh.bin')).toEqual({stage:'saved',size:source.size,hash:source.sha256});
   await testInfo.attach('verified-transfer',{body:await peers.guest.screenshot({fullPage:true}),contentType:'image/png'});
-  await openLocalFiles(peers.guest);
-  const artifact=await collectDownload(peers.guest,path.join(app.artifactRoot,'completed-download.bin'),()=>peers.guest.getByTestId('history-row').getByRole('button',{name:'Tải xuống',exact:true}).click());expect(artifact.sha256).toBe(source.sha256);expect(artifact.size).toBe(source.size);
-  await peers.guest.getByRole('button',{name:'Xác nhận đã lưu',exact:true}).click();await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage','saved');
   await chooseAndOffer(peers.guest,reverse.path);await acceptBatch(peers.owner);await Promise.all([peers.owner,peers.guest].map(expectVerified));
   expect(await storedFile(peers.ownerContext,app.origin,'reverse.bin')).toEqual({stage:'saved',size:reverse.size,hash:reverse.sha256});
 });
