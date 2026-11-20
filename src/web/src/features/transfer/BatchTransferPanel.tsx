@@ -32,7 +32,14 @@ const errors:Record<string,string>={
   SIMULTANEOUS_OFFER:'Đang xử lý lượt gửi của chủ phiên.',
   CURRENT_FILE_RESUME_REQUIRED:'Hãy tiếp tục file chưa hoàn tất trên thiết bị nhận.',
   BATCH_FILE_LIMIT:'Mỗi lượt nhận tối đa 32 file.',
-  CONTROL_TOO_LARGE:'Danh sách file vượt giới hạn của kết nối. Hãy tách thành nhiều lượt.'
+  CONTROL_TOO_LARGE:'Danh sách file vượt giới hạn của kết nối. Hãy tách thành nhiều lượt.',
+  CHANNEL_CLOSED:'Kênh truyền dữ liệu P2P đã bị đóng. Hãy kiểm tra kết nối giữa 2 thiết bị.',
+  PEER_OFFLINE:'Thiết bị đối phương đã ngắt kết nối hoặc ngoại tuyến.',
+  FILE_INTERRUPTED:'Quá trình truyền file bị gián đoạn. Bạn có thể tiếp tục lại file sau.',
+  FILE_START_FAILED:'Không thể bắt đầu gửi file. Hãy kiểm tra lại kết nối.',
+  EXPORT_FAILED:'Không thể xuất file vào thư mục lưu trữ.',
+  RELAY_LIMIT_EXCEEDED:'File vượt quá giới hạn 300MB khi truyền qua máy chủ trung gian (TURN).',
+  RELAY_NOT_ALLOWED:'Không cho phép kết nối trung gian (TURN).'
 };
 
 export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,showPicker,fileActive,direction,children}:Props){

@@ -54,7 +54,7 @@ export class PeerConnectionController {
     pc.addEventListener('icecandidate',event=>{
       if(this.pc!==pc||!this.current||this.state==='closed')return;
       const candidate=(event as RTCPeerConnectionIceEvent).candidate;
-      if(candidate&&containsRelay(candidate.candidate)){this.fail('RELAY_NOT_ALLOWED');return;}
+      if(!this.options.allowTurn&&candidate&&containsRelay(candidate.candidate)){this.fail('RELAY_NOT_ALLOWED');return;}
       const fragment=pc.localDescription?.sdp.match(/^a=ice-ufrag:(.+)$/m)?.[1].trim();
       if(candidate?.usernameFragment&&fragment&&candidate.usernameFragment!==fragment)return;
       const envelope:IceEnvelope={sessionId:this.options.session.sessionId,attemptId:this.current.attemptId,
@@ -97,7 +97,7 @@ export class PeerConnectionController {
     return this.serialize(async()=>{
       if(!this.matches(envelope))return;
       if(envelope.sdp.length>65536||new TextEncoder().encode(envelope.sdp).byteLength>65536)throw new ApiError('SDP_TOO_LARGE',0);
-      if(containsRelay(envelope.sdp))throw new ApiError('RELAY_NOT_ALLOWED',0);
+      if(!this.options.allowTurn&&containsRelay(envelope.sdp))throw new ApiError('RELAY_NOT_ALLOWED',0);
       if((this.owner&&envelope.type!=='answer')||(!this.owner&&envelope.type!=='offer'))throw new ApiError('SDP_ROLE_INVALID',0);
       const pc=this.ensurePc();await pc.setRemoteDescription({type:envelope.type,sdp:envelope.sdp});
       if(!this.matches(envelope)||this.pc!==pc)return;
@@ -113,7 +113,7 @@ export class PeerConnectionController {
     return this.serialize(async()=>{
       if(!this.matches(envelope))return;
       if(envelope.candidate&&(envelope.candidate.length>4096||new TextEncoder().encode(envelope.candidate).byteLength>4096))throw new ApiError('CANDIDATE_TOO_LARGE',0);
-      if(envelope.candidate&&containsRelay(envelope.candidate))throw new ApiError('RELAY_NOT_ALLOWED',0);
+      if(!this.options.allowTurn&&envelope.candidate&&containsRelay(envelope.candidate))throw new ApiError('RELAY_NOT_ALLOWED',0);
       const candidate:RTCIceCandidateInit|null=envelope.candidate?{candidate:envelope.candidate,sdpMid:envelope.sdpMid,sdpMLineIndex:envelope.sdpMLineIndex}:null;
       if(!this.remoteReady){
         if(candidate===null&&this.candidates.includes(null))return;

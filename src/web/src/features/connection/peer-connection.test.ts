@@ -110,4 +110,18 @@ describe('direct connection policy',()=>{
     await expect(f.controller.acceptIce({...attempt,candidate:'x'.repeat(4097),sdpMid:'0',sdpMLineIndex:0})).rejects.toMatchObject({code:'CANDIDATE_TOO_LARGE'});
     expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
   });
+  it('rejects_relay_candidate_and_sdp_when_allowTurn_false',async()=>{
+    const f=fixture();await f.controller.connect();
+    await expect(f.controller.acceptIce({...attempt,candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',sdpMid:'0',sdpMLineIndex:0})).rejects.toMatchObject({code:'RELAY_NOT_ALLOWED'});
+    await expect(f.controller.acceptSdp({...attempt,type:'answer',sdp:'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'})).rejects.toMatchObject({code:'RELAY_NOT_ALLOWED'});
+  });
+  it('permits_relay_candidate_and_sdp_when_allowTurn_true',async()=>{
+    const signaling=new SignalBoundary();const rtc=new RtcBoundary();
+    const options:PeerConnectionOptions={signaling,session:{...session,actorId:'owner'},iceServers:[{urls:'turn:example.invalid:3478',username:'u',credential:'p'}],allowTurn:true,createPeerConnection:()=>rtc as unknown as RTCPeerConnection,onState:()=>{},onChannel:()=>{}};
+    const controller=new PeerConnectionController(options);
+    await controller.connect();
+    await expect(controller.acceptSdp({...attempt,type:'answer',sdp:'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'})).resolves.not.toThrow();
+    await expect(controller.acceptIce({...attempt,candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',sdpMid:'0',sdpMLineIndex:0})).resolves.not.toThrow();
+    expect(rtc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'}));
+  });
 });
