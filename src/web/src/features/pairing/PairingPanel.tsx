@@ -1,3 +1,4 @@
+import type React from 'react';
 import {useEffect,useRef,useState} from 'react';
 import QRCode from 'qrcode';
 import {ApiError,SessionClient} from './session-client';
@@ -5,11 +6,14 @@ import {SignalingClient} from './signalr-client';
 import type {Invitation,JoinRequestView,SessionView} from './session-types';
 import {normalizePairingCode,parseInvitationUrl} from './invitation-link';
 
+export type SignalingApi = SessionClient;
+
 interface Props {
   api:SessionClient;signaling:SignalingClient;
   onSessionChange?:(session:SessionView|null,actorId:string,isReconnect?:boolean)=>void;
   onUserClose?:()=>void;
   onControlReset?:()=>void;canResetControl?:boolean;
+  onRequestCloseRef?:React.MutableRefObject<(() => Promise<void>) | null> | React.RefObject<(() => Promise<void>) | null>;
 }
 const codeOf=(error:unknown)=>error instanceof ApiError?error.code:'REQUEST_FAILED';
 export const labelKey = 'peerdrop-device-label';
@@ -42,7 +46,7 @@ const messages:Record<string,string>={
   HOST_REJECTED:'Địa chỉ truy cập không khớp cấu hình máy chủ. Hãy truy cập đúng địa chỉ (ví dụ: http://localhost:8080).',
   ORIGIN_REJECTED:'Địa chỉ nguồn không hợp lệ. Hãy kiểm tra URL trên thanh địa chỉ.'
 };
-export function PairingPanel({api,signaling,onSessionChange,onUserClose,onControlReset,canResetControl=true}:Props){
+export function PairingPanel({api,signaling,onSessionChange,onUserClose,onControlReset,canResetControl=true,onRequestCloseRef}:Props){
   const [actorId,setActorId]=useState('');const actorRef=useRef('');
   const [ready,setReady]=useState(false);const [busy,setBusy]=useState(false);const [retry,setRetry]=useState(0);
   const [phase,setPhase]=useState<'idle'|'inviting'|'pending'|'paired'|'closed'>('idle');
@@ -223,6 +227,12 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     onUserClose?.();updateSession(null);updatePending(null);setInvitation(null);setRequests([]);setPhase('closed');
     await run(()=>api.close(current.sessionId));
   }
+  useEffect(() => {
+    if (onRequestCloseRef) {
+      onRequestCloseRef.current = close;
+      return () => { onRequestCloseRef.current = null; };
+    }
+  }, [onRequestCloseRef, session]);
   async function resetControl(){await run(async()=>{
     try{sessionStorage.removeItem(sessionStoreKey);}catch{}
     await signaling.resetControl();sessionRef.current=null;setSession(null);updatePending(null);setRequests([]);setInvitation(null);setPhase('idle');onControlReset?.();
@@ -230,7 +240,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   });}
   const errorMessage=error&&<p role="alert" className="error" data-error-code={error}>{messages[error]??'Không thể hoàn tất yêu cầu. Hãy thử lại.'}</p>;
   return <section className="pairing" aria-label="Ghép đôi thiết bị">
-    <div className="status-line">
+    <div className={`status-line${phase === 'paired' ? ' status-line-hidden' : ''}`}>
       <div className="status-badge-wrapper">
         <span className="pair-status-dot" data-state={phase} />
         <span data-testid="pair-status" data-state={phase}>{({idle:'Sẵn sàng ghép đôi',inviting:'Đang chờ thiết bị',pending:'Đang chờ chủ phiên duyệt',paired:'Đã ghép đôi',closed:'Phiên đã đóng'})[phase]}</span>
@@ -303,7 +313,5 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       <button type="button" data-testid="approve-peer" disabled={!ready||busy} onClick={()=>void approve(request)}>Chấp nhận</button>
       <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void reject(request)}>Từ chối</button>
     </div></article>)}
-    {phase==='paired'&&<p className="notice">Hai thiết bị đã ghép đôi.</p>}
-    {session&&isOwner&&<button type="button" className="secondary close-session-btn" disabled={busy} onClick={()=>void close()}>Đóng phiên</button>}
   </section>;
 }
