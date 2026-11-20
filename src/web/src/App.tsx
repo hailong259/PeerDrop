@@ -203,6 +203,7 @@ export default function App(){
   const fileActive=isTransferActive(progress);
   const isTransferring=batchRunning||fileActive;
   useEffect(()=>{
+    if(typeof document!=='undefined'){document.body.classList.toggle('transferring',isTransferring);}
     if(isTransferring){void wakeLock.current.acquire();}
     else{wakeLock.current.release();}
   },[isTransferring]);

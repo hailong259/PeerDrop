@@ -49,6 +49,15 @@ body {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+body.transferring * {
+  animation: none !important;
+  transition: none !important;
+}
+body.transferring .backdrop-blur-md,
+body.transferring .backdrop-blur-xl {
+  backdrop-filter: none !important;
+}
+
 header {
   display: flex;
   justify-content: space-between;
