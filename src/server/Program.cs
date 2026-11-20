@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.SignalR;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Features.Signaling;
+using PeerDrop.Server.Features.Turn;
 using PeerDrop.Server.Infrastructure;
 using PeerDrop.Server.Security;
 
@@ -87,6 +88,7 @@ app.MapGet("/health/ready", () => new { service = "PeerDrop", instanceId });
 app.MapActors();
 app.MapGet("/api/connection-config", () => new { iceServers = stunUrls.Select(url => new { urls = new[] { url } }).ToArray(), iceTransportPolicy = "all" }).RequireAuthorization();
 app.MapSessions();
+app.MapTurnCredentials();
 app.MapHub<PeerHub>("/hubs/peer", options =>
 {
     options.ApplicationMaxBufferSize = 96 * 1024;

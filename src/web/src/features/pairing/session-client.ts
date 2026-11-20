@@ -30,13 +30,30 @@ export class SessionClient {
     const data=await response.json();
     return data.session as SessionView;
   }
-  async connectionConfig():Promise<{iceServers:RTCIceServer[];iceTransportPolicy:'all'}>{
+  async getTurnCredentials():Promise<{username:string;credential:string;ttlSeconds:number;urls:string[]}|null>{
+    if(!this.token)throw new ApiError('AUTH_NOT_READY',401);
+    let response:Response;
+    try{response=await fetch('/api/turn-credentials',{credentials:'same-origin'});}catch{return null;}
+    if(!response.ok)return null;
+    return await response.json();
+  }
+  async connectionConfig(allowTurn = false):Promise<{iceServers:RTCIceServer[];iceTransportPolicy:'all'}>{
     if(!this.token)throw new ApiError('AUTH_NOT_READY',401);
     let response:Response;
     try{response=await fetch('/api/connection-config',{credentials:'same-origin'});}catch{throw new ApiError('NETWORK_ERROR',0);}
     if(!response.ok)throw new ApiError('CONNECTION_CONFIGURATION_UNAVAILABLE',response.status);
     const configuration=await response.json();
     if(configuration.iceTransportPolicy!=='all'||!Array.isArray(configuration.iceServers))throw new ApiError('STUN_ONLY',0);
+    if(allowTurn){
+      const turn=await this.getTurnCredentials();
+      if(turn){
+        configuration.iceServers.push({
+          urls: turn.urls,
+          username: turn.username,
+          credential: turn.credential
+        });
+      }
+    }
     return configuration;
   }
   async renew(){

@@ -107,10 +107,10 @@ export default function App(){
     isConnecting.current=true;
     void (async()=>{
       try{
-        const configuration=await services.api.connectionConfig();if(ticket!==generation.current)return;
+        const configuration=await services.api.connectionConfig(true);if(ticket!==generation.current)return;
         const faults=import.meta.env.MODE==='test'?Reflect.get(window,'__PEERDROP_TEST_FAULTS__') as {dropCandidates?:boolean}|undefined:undefined;
         const signaling=faults?.dropCandidates?candidateFaultBoundary(services.signaling):services.signaling;
-        controller.current=new PeerConnectionController({signaling,session:{...session,actorId},iceServers:configuration.iceServers,
+        controller.current=new PeerConnectionController({signaling,session:{...session,actorId},iceServers:configuration.iceServers,allowTurn:true,
           onState:(state,reason)=>{if(ticket===generation.current)setConnection({state,reason});},
           onChannel:(channel,epoch)=>{if(ticket===generation.current){activeChannel.current={channel,epoch};setTransport({channel,epoch,session,actorId});}}
         });

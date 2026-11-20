@@ -26,7 +26,7 @@ export class PeerConnectionController {
   get connectionState(){return this.state;}
   get associationEpoch(){return this.epoch;}
   constructor(private options:PeerConnectionOptions){
-    this.configuration={iceServers:directIceServers(options.iceServers),iceTransportPolicy:'all'};
+    this.configuration={iceServers:directIceServers(options.iceServers, options.allowTurn ?? false),iceTransportPolicy:'all'};
     this.clock=options.clock??defaultClock;
     this.unsubscribers=[
       options.signaling.on('AttemptStarted',attempt=>this.remoteAttempt(attempt)),
