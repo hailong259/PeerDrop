@@ -60,12 +60,12 @@ Nâng cấp trải nghiệm người dùng trên giao diện PeerDrop khi gửi 
   - **File gặp lỗi (`failed`):**
     - Thanh chuyển sang màu đỏ cảnh báo.
 
-#### C. Khu vực thông số chi tiết (`TransferPanel`)
-* Tiếp tục duy trì để cung cấp thông tin:
-  - Tốc độ truyền (Speed Text, ví dụ `18.5 MiB/s`).
-  - Thời gian ước tính còn lại (ETA Text, ví dụ `Khoảng 12 giây`).
-  - Các nút hành động: Tạm dừng / Tiếp tục, Dừng và giữ file, Dừng và xóa file.
-* Đổi nhãn linh hoạt dựa vào `direction`: `"Đã gửi"` / `"Đã nhận"`, `"Tốc độ gửi"` / `"Tốc độ nhận"`.
+#### C. Lược bỏ khối đáy TransferPanel khi truyền batch
+* **Quyết định thiết kế:** Khối `TransferPanel` ở đáy card sẽ được **ẩn hoàn toàn** trong quá trình truyền batch:
+  - Thanh tiến trình tổng thể ở trên và thanh tiến trình mini trên từng dòng file đã cung cấp đầy đủ thông tin trực quan cho người dùng.
+  - Thông số Tốc độ (Speed) và thời gian còn lại (ETA) được tích hợp gọn gàng ngay cạnh thanh tiến trình tổng thể ở trên (ví dụ: `18.4 MiB/s · Còn 5s`).
+  - Nút "✕ Hủy lượt gửi" được đưa lên tiêu đề của danh sách file, giúp thao tác trực quan và tiện dụng.
+  - Khi hoàn tất toàn bộ lượt gửi (`done`), khối đáy hoàn toàn biến mất, giao diện chỉ hiển thị danh sách file đã gửi kèm nút "👁️ Xem trước" sạch sẽ, giải quyết triệt để vấn đề thanh tiến trình bị kẹt ở file sau cùng.
 
 ---
 
