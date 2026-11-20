@@ -7,7 +7,7 @@ namespace PeerDrop.Server.Features.Sessions;
 public static class SessionEndpoints
 {
     public sealed record JoinBody(string Code, string? Label = null);
-    public sealed record CreateBody(string? Label = null);
+    public sealed record CreateBody(string? Label = null, bool DirectJoin = false);
     public static void MapSessions(this WebApplication app)
     {
         var group = app.MapGroup("/api").RequireAuthorization();
@@ -20,13 +20,19 @@ public static class SessionEndpoints
         });
         group.MapPost("/sessions", (CreateBody? body, HttpContext context, SessionRegistry registry, PublicOrigin origin) =>
         {
-            var created = registry.Create(ActorAuthentication.ActorId(context.User), body?.Label ?? "");
+            var created = registry.Create(ActorAuthentication.ActorId(context.User), body?.Label ?? "", body?.DirectJoin ?? false);
             return new { created.Session, Invitation = ForClient(created.Invitation, origin) };
         });
         group.MapPost("/join-requests", async (JoinBody body, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
-            var request = registry.RequestJoin(ActorAuthentication.ActorId(context.User), body.Code ?? "", context.Connection.RemoteIpAddress?.ToString() ?? "local", body.Label ?? "");
-            await connections.NotifyJoinAsync(request); return request;
+            var outcome = registry.RequestJoinOutcome(ActorAuthentication.ActorId(context.User), body.Code ?? "", context.Connection.RemoteIpAddress?.ToString() ?? "local", body.Label ?? "");
+            if (outcome.PairedSession is not null)
+            {
+                await connections.NotifySessionAsync(outcome.PairedSession);
+                return Results.Ok(new { session = outcome.PairedSession });
+            }
+            await connections.NotifyJoinAsync(outcome.Request!);
+            return Results.Ok(outcome.Request);
         });
         group.MapPost("/sessions/{sessionId:guid}/requests/{requestId:guid}/approve", async (Guid sessionId, Guid requestId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {

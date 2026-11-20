@@ -18,7 +18,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
     private readonly Dictionary<string, Queue<DateTimeOffset>> budgets = new(StringComparer.Ordinal);
     internal int TrackedRateKeys { get { lock (gate) return budgets.Count; } }
 
-    public CreateSessionReply Create(Guid ownerId, string label = "")
+    public CreateSessionReply Create(Guid ownerId, string label = "", bool directJoin = false)
     {
         lock (gate)
         {
@@ -26,7 +26,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
             if (sessions.Count >= options.MaxSessions) throw new DomainException("SESSION_CAPACITY", 429);
             Charge($"create:{ownerId}", 10);
             if (label.Length > 64) throw new DomainException("DEVICE_LABEL_TOO_LONG", 400);
-            var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting", label.Trim());
+            var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting", label.Trim(), "", directJoin);
             var invitation = NewInvitation();
             sessions.Add(view.SessionId, new(view, invitation, clock.GetUtcNow()));
             invitations.Add(invitation.Code, view.SessionId);
@@ -34,7 +34,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         }
     }
 
-    public JoinRequestView RequestJoin(Guid guestId, string code, string sourceIp = "local", string label = "")
+    public JoinOutcome RequestJoinOutcome(Guid guestId, string code, string sourceIp = "local", string label = "")
     {
         lock (gate)
         {
@@ -51,14 +51,31 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
             if (entry.View.OwnerId == guestId) throw new DomainException("SELF_JOIN", 400);
             if (entry.View.State != "inviting") throw new DomainException("SESSION_FULL", 409);
             if (label.Length > 64) throw new DomainException("DEVICE_LABEL_TOO_LONG", 400);
+
+            if (entry.View.DirectJoin)
+            {
+                entry.View = entry.View with { GuestId = guestId, GuestLabel = label.Trim(), State = "paired" };
+                entry.LastActivity = clock.GetUtcNow();
+                RetireInvitation(entry);
+                entry.Pending.Clear();
+                return new JoinOutcome(null, entry.View);
+            }
+
             var existing = entry.Pending.Values.FirstOrDefault(p => p.GuestId == guestId);
-            if (existing is not null) return existing;
+            if (existing is not null) return new JoinOutcome(existing, null);
             if (entry.Pending.Count >= 3) throw new DomainException("PENDING_CAPACITY", 429);
             var request = new JoinRequestView(Guid.NewGuid(), sessionId, guestId,
                 Convert.ToHexString(RandomNumberGenerator.GetBytes(3)), clock.GetUtcNow() + options.PendingTtl, label.Trim());
             entry.Pending.Add(request.RequestId, request);
-            return request;
+            return new JoinOutcome(request, null);
         }
+    }
+
+    public JoinRequestView RequestJoin(Guid guestId, string code, string sourceIp = "local", string label = "")
+    {
+        var outcome = RequestJoinOutcome(guestId, code, sourceIp, label);
+        if (outcome.Request is not null) return outcome.Request;
+        throw new DomainException("SESSION_PAIRED", 409);
     }
 
     public SessionView Approve(Guid ownerId, Guid sessionId, Guid requestId)

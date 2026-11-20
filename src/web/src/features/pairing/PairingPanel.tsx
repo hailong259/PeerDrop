@@ -51,6 +51,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   const [pending,setPending]=useState<JoinRequestView|null>(null);const pendingRef=useRef<JoinRequestView|null>(null);
   const [requests,setRequests]=useState<JoinRequestView[]>([]);const resolutions=useRef(new Map<string,string>());
   const [label,setLabel]=useState(savedLabel);
+  const [directJoin,setDirectJoin]=useState(false);
   const [manualCode,setManualCode]=useState('');
   const [startupInvite,setStartupInvite]=useState<{code:string|null}|null>(null);
   const [retryInvite,setRetryInvite]=useState<string|null>(null);
@@ -159,7 +160,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     else setError('INVITATION_INVALID');
   },[ready,actorId,startupInvite]);
   async function run(action:()=>Promise<void>){setBusy(true);setError('');try{await action();}catch(failure){setError(codeOf(failure));}finally{setBusy(false);}}
-  async function create(){await run(async()=>{const created=await api.create(label.trim()||'Thiết bị của tôi');updateSession(created.session);setInvitation(created.invitation);setPhase('inviting');await signaling.observe(created.session.sessionId);});}
+  async function create(){await run(async()=>{const created=await api.create(label.trim()||'Thiết bị của tôi',directJoin);updateSession(created.session);setInvitation(created.invitation);setPhase('inviting');await signaling.observe(created.session.sessionId);});}
   async function join(code:string){
     if(joining.current||sessionRef.current||pendingRef.current)return;
     joining.current=true;
@@ -167,7 +168,14 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     setError('');
     setRetryInvite(null);
     try {
-      const request=await api.join(code,label.trim()||'Thiết bị của tôi');
+      const result=await api.join(code,label.trim()||'Thiết bị của tôi');
+      if('session' in result&&result.session){
+        updateSession(result.session);
+        setPhase('paired');
+        await signaling.observe(result.session.sessionId);
+        return;
+      }
+      const request=result as JoinRequestView;
       const resolved=resolutions.current.get(request.requestId);
       if(resolved){setError(resolved);return;}
       if(isPaired())return;
@@ -248,7 +256,12 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
             <a data-testid="invitation-link" href={invitationUrl}>Liên kết mời</a>
             <p className="expiry-text">Hết hạn lúc {new Date(invitation.expiresAt).toLocaleTimeString()}</p></div>
         </div><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void refresh()}>Đổi mã</button></>
-          :<><p className="card-subtitle">Tạo mã hoặc QR để mời thiết bị còn lại.</p><button type="button" className="create-session-btn" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
+          :<><p className="card-subtitle">Tạo mã hoặc QR để mời thiết bị còn lại.</p>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0.5rem 0', fontSize: '0.85rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={directJoin} onChange={e => setDirectJoin(e.target.checked)} style={{ width: 'auto' }} />
+            <span>⚡ Ghép đôi nhanh (Tự động duyệt)</span>
+          </label>
+          <button type="button" className="create-session-btn" disabled={!ready||busy||scanning} onClick={()=>void create()}>Tạo phiên</button></>}
       </section>
       <section className="card join-card" aria-label="Tham gia">
         <div className="card-header-icon">🔗</div>

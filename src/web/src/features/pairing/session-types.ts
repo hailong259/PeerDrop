@@ -1,5 +1,5 @@
 export interface ActorReply { actorId:string; expiresAt:string; csrfToken:string }
-export interface SessionView { sessionId:string; ownerId:string; guestId:string|null; state:'inviting'|'paired'; ownerLabel?:string; guestLabel?:string }
+export interface SessionView { sessionId:string; ownerId:string; guestId:string|null; state:'inviting'|'paired'; ownerLabel?:string; guestLabel?:string; directJoin?:boolean }
 export interface Invitation { code:string; expiresAt:string; url:string }
 export interface CreateSessionReply { session:SessionView; invitation:Invitation }
 export interface JoinRequestView { requestId:string; sessionId:string; guestId:string; reference:string; expiresAt:string; label?:string }
