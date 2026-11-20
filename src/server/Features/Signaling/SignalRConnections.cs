@@ -24,7 +24,6 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
         public int Candidates;
         public bool OfferSent;
         public bool AnswerSent;
-        public Queue<DateTimeOffset> Begins = [];
     }
     private readonly object gate = new();
     private readonly Dictionary<Guid, Binding> bindings = [];
@@ -116,9 +115,7 @@ public sealed class SignalRConnections(IHubContext<PeerHub, IPeerClient> hub, Ac
                 if (negotiations.Count >= 100) throw new DomainException("ATTEMPT_CAPACITY", 429);
                 negotiations.Add(sessionId, slot = new());
             }
-            Trim(slot.Begins);
-            if (slot.Begins.Count >= 3 || slot.Generation == int.MaxValue) throw new DomainException("ATTEMPT_RATE_LIMITED", 429);
-            slot.Begins.Enqueue(clock.GetUtcNow());
+            if (slot.Generation == int.MaxValue) throw new DomainException("ATTEMPT_EXHAUSTED", 429);
             attempt = new(sessionId, Guid.NewGuid(), ++slot.Generation);
             slot.Current = attempt; slot.Candidates = 0; slot.OfferSent = false; slot.AnswerSent = false;
             sessions.Heartbeat(binding.ActorId, sessionId);

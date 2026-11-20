@@ -89,7 +89,7 @@ export class PeerConnectionController {
     if(this.owner||this.state==='closed'||attempt.sessionId!==this.options.session.sessionId)return;
     if(this.current&&attempt.generation<=this.current.generation)return;
     if(this.pc?.connectionState==='closed'||(this.state==='failed'&&this.channel?.readyState!=='open'))this.resetAssociation();
-    this.ensurePc();this.current=attempt;this.epoch??=attempt.attemptId;
+    this.ensurePc();this.current=attempt;this.epoch=attempt.attemptId;
     this.remoteReady=false;this.candidates=[];
     this.setState(this.opened?'recovering':'negotiating');this.setDeadline(this.opened?RESTART_TIMEOUT:INITIAL_ICE_TIMEOUT);
   }
@@ -133,12 +133,16 @@ export class PeerConnectionController {
   }
   private bindChannel(channel:RTCDataChannel){
     if(channel.label!=='peerdrop.v1'||!channel.ordered||channel.maxRetransmits!==null||channel.maxPacketLifeTime!==null){channel.close();throw new ApiError('UNSUPPORTED_CHANNEL',0);}
-    if(this.channel&&this.channel!==channel){channel.close();return;}
+    if(this.channel&&this.channel!==channel){
+      const old=this.channel;
+      this.channel=undefined;
+      try{old.close();}catch{}
+    }
     this.channel=channel;channel.binaryType='arraybuffer';
     const opened=()=>{
       if(this.channel!==channel||this.state==='closed'||!this.epoch)return;
-      const first=!this.opened;this.opened=true;this.restartUsed=false;this.clearTimers();this.setState('connected');
-      if(first)this.options.onChannel(channel,this.epoch);
+      this.opened=true;this.restartUsed=false;this.clearTimers();this.setState('connected');
+      this.options.onChannel(channel,this.epoch);
     };
     channel.addEventListener('open',opened);
     channel.addEventListener('close',()=>{if(this.channel===channel&&this.state!=='closed')this.fail('CHANNEL_CLOSED');});

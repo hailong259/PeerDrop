@@ -124,6 +124,19 @@ public sealed class HubSecurityTests
     }
 
     [Fact]
+    public async Task Multiple_consecutive_attempts_are_permitted()
+    {
+        await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);
+        await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
+        await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
+        for (var i = 1; i <= 6; i++)
+        {
+            var attempt = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
+            Assert.Equal(i, attempt.Generation);
+        }
+    }
+
+    [Fact]
     public async Task Payload_and_candidate_budgets_are_enforced()
     {
         await using var app = new ServerFixture(); var pair = await Pending(app); await Approve(pair.Owner, pair.Request);

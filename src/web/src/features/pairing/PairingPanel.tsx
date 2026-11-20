@@ -124,12 +124,13 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
         if(savedSessionId&&active){
           const activeSession=await api.getCurrentSession(savedSessionId).catch(()=>null);
           if(activeSession&&activeSession.state==='paired'&&active){
+            await signaling.observe(activeSession.sessionId).catch(()=>{});
+            if(!active)return;
             updateSession(activeSession,true);
             setPhase('paired');
             updatePending(null);
             setRequests([]);
             setInvitation(null);
-            await signaling.observe(activeSession.sessionId).catch(()=>{});
           }else{
             try{sessionStorage.removeItem(sessionStoreKey);}catch{}
           }
