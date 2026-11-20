@@ -28,6 +28,28 @@ it('ConnectedPeerCard renders reconnecting countdown when recovering', () => {
   expect(html).toContain('Đang chờ kết nối lại... (45s)');
 });
 
+it('ConnectedPeerCard renders "Đóng phiên" button when isOwner is true', () => {
+  const html = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'connected',
+    isOwner: true,
+    onDisconnect: () => {},
+  }));
+  expect(html).toContain('Đóng phiên');
+  expect(html).toContain('aria-label="Đóng phiên"');
+  expect(html).not.toContain('Ngắt kết nối');
+});
+
+it('ConnectedPeerCard renders "Ngắt kết nối" button when isOwner is false', () => {
+  const html = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'connected',
+    isOwner: false,
+    onDisconnect: () => {},
+  }));
+  expect(html).toContain('Ngắt kết nối');
+  expect(html).toContain('aria-label="Ngắt kết nối với thiết bị"');
+  expect(html).not.toContain('Đóng phiên');
+});
+
 it('DropZone renders drop target and file selection input', () => {
   const html = renderToString(React.createElement(DropZone, {
     canOffer: true,

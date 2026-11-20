@@ -92,9 +92,9 @@ export function ConnectedPeerCard({
             type="button"
             className="secondary disconnect-btn"
             onClick={onDisconnect}
-            aria-label="Ngắt kết nối với thiết bị"
+            aria-label={isOwner ? 'Đóng phiên' : 'Ngắt kết nối với thiết bị'}
           >
-            Ngắt kết nối
+            {isOwner ? 'Đóng phiên' : 'Ngắt kết nối'}
           </button>
         )}
       </div>
