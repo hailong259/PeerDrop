@@ -41,6 +41,7 @@ export interface BatchDependencies {
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
   getRoute?:()=>'LAN'|'P2P'|'TURN';
+  allowMobileFallback?:boolean;
   file?:BatchFilePort;
   now?:()=>number;
   id?:()=>string;
@@ -184,8 +185,16 @@ export class BatchController {
   async accept():Promise<void>{
     const batch=this.batch;
     if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='awaiting-consent')return;
-    if(!this.deps.canChooseDirectory())throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
     this.requireAuthority();
+    if(!this.deps.canChooseDirectory()){
+      if(!this.deps.allowMobileFallback)throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+      this.clearTimer(batch);
+      this.deps.send({type:'BATCH_ACCEPT',epoch:this.deps.epoch,batchId:batch.view.batchId});
+      batch.view.folderName='Bộ nhớ thiết bị (OPFS)';
+      batch.view.stage='transferring';
+      this.publish(batch);
+      return;
+    }
     batch.view.stage='choosing-directory';
     delete batch.view.reason;
     this.publish(batch);
@@ -233,7 +242,7 @@ export class BatchController {
 
   allowsFile(entry:BatchEntry):boolean{
     const batch=this.batch;
-    if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='transferring'||!batch.directory||!this.deps.canAuthorize())return false;
+    if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='transferring'||(!batch.directory&&(!this.deps.allowMobileFallback||this.deps.canChooseDirectory()))||!this.deps.canAuthorize())return false;
     const expected=batch.view.entries[batch.view.currentIndex];
     return !!expected&&entry.transferId===expected.transferId&&entry.name===expected.name&&entry.size===expected.size;
   }
@@ -260,7 +269,7 @@ export class BatchController {
     if(progress.stage==='verified'){
       if(entry.stage!=='saving')entry.stage='verified';
       this.publish(batch);
-      if(batch.view.direction==='receive'&&batch.directory&&!batch.saving)void this.saveCurrent(batch);
+      if(batch.view.direction==='receive'&&!batch.saving)void this.saveCurrent(batch);
       return;
     }
     if(progress.stage!=='idle')entry.stage='transferring';
@@ -282,9 +291,16 @@ export class BatchController {
   }
 
   private async saveCurrent(batch:Batch){
-    if(!this.deps.file||!batch.directory||batch.saving)return;
+    if(!this.deps.file||batch.saving)return;
     const index=batch.view.currentIndex,entry=batch.view.entries[index];
     if(!entry||entry.progress?.stage!=='verified')return;
+    if(!batch.directory){
+      entry.savedFileName=entry.name;
+      const sent=this.bestEffort({type:'BATCH_FILE_SAVED',epoch:this.deps.epoch,batchId:batch.view.batchId,index,transferId:entry.transferId,
+        ...(batch.holdQueue||!this.deps.canAuthorize()?{holdQueue:true as const}:{})});
+      this.advance(batch,sent?undefined:'CHANNEL_CLOSED');
+      return;
+    }
     const abort=new AbortController();
     batch.saving=abort;
     entry.stage='saving';

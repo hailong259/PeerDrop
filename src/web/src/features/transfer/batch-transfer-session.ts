@@ -39,6 +39,7 @@ export function createBatchTransferSession(deps:SessionDependencies){
     chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,onState:deps.onBatchState,
     onResumeSaveError:deps.onResumeSaveError,onResumeSaved:deps.onResumeSaved,
     getRoute:deps.getRoute,
+    allowMobileFallback:true,
     file:{
       start:(file,id)=>engine.offer(file,id),
       cancel:(id,keep)=>engine.progress?.transferId===id?engine.cancel(keep):Promise.resolve(),
@@ -60,7 +61,14 @@ export function createBatchTransferSession(deps:SessionDependencies){
     onOffer:manifest=>{
       void (async()=>{
         const directory=batch.receiveDirectoryFor(manifest);
-        if(!directory){engine.reject(manifest.transferId,'BATCH_CONSENT_REQUIRED');return;}
+        if(!directory){
+          if(deps.canChooseDirectory()){
+            engine.reject(manifest.transferId,'BATCH_CONSENT_REQUIRED');
+            return;
+          }
+          await engine.accept(manifest.transferId);
+          return;
+        }
         const query=Reflect.get(directory,'queryPermission') as ((opts:{mode:'readwrite'})=>Promise<PermissionState>)|undefined;
         if(query&&await query.call(directory,{mode:'readwrite'})!=='granted'){
           engine.reject(manifest.transferId,'DIRECTORY_PERMISSION_DENIED');
