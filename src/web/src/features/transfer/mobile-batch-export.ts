@@ -9,7 +9,7 @@ export async function exportBatchSequentially(
   for (const record of records) {
     if (record.stage !== 'verified' && record.stage !== 'saved') continue;
     try {
-      const file = await storage.getFile(record.transferId);
+      const file = await storage.getFile(record.manifest.transferId);
       if (!file) continue;
       const url = URL.createObjectURL(file);
       const a = document.createElement('a');
