@@ -75,6 +75,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
         <button
           type="button"
           data-testid="send-text-btn"
+          aria-label="Gửi văn bản"
           className="btn btn-primary text-share-btn"
           onClick={handleSend}
           disabled={!ready || !text.trim() || sending}
