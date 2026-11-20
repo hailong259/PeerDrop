@@ -217,6 +217,17 @@ it('getFile_returns_file_by_transfer_id_for_sender',async()=>{
   expect(f.controller.getFile(entries[0].transferId)).toBe(file1);
   expect(f.controller.getFile(entries[1].transferId)).toBe(file2);
   expect(f.controller.getFile('unknown')).toBeUndefined();
+
+  // Complete batch to stage 'done'
+  f.controller.onControl({type:'BATCH_ACCEPT',epoch,batchId:f.controller.snapshot!.batchId});
+  f.controller.onControl({type:'BATCH_FILE_SAVED',epoch,batchId:f.controller.snapshot!.batchId,index:0,transferId:entries[0].transferId});
+  f.controller.onFileProgress({transferId:entries[0].transferId,bytesQueued:3,bytesReceived:3,durableOffset:3,totalBytes:3,stage:'verified',bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()});
+  f.controller.onControl({type:'BATCH_FILE_SAVED',epoch,batchId:f.controller.snapshot!.batchId,index:1,transferId:entries[1].transferId});
+  f.controller.onFileProgress({transferId:entries[1].transferId,bytesQueued:3,bytesReceived:3,durableOffset:3,totalBytes:3,stage:'verified',bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()});
+  expect(f.controller.snapshot?.stage).toBe('done');
+  expect(f.controller.getFile(entries[0].transferId)).toBe(file1);
+  expect(f.controller.getFile(entries[1].transferId)).toBe(file2);
+
   f.controller.dispose();
 });
 

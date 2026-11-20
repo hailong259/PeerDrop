@@ -593,7 +593,7 @@ export class BatchController {
     batch.view.stage=stage;
     batch.view.reason=reason;
     if(stage!=='done')batch.directory=undefined;
-    batch.files=[];
+    if(stage!=='done')batch.files=[];
     this.publish(batch);
   }
   private bestEffort(message:BatchMessage){
