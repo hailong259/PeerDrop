@@ -2,6 +2,7 @@ import {type ReactNode} from 'react';
 import type {BatchSnapshot, BatchStage} from '../transfer/batch-types';
 import type {TransferProgress} from '../transfer/protocol-types';
 import {formatBytes} from '../transfer/progress';
+import {formatFolderName} from '../transfer/batch-ui-helpers';
 
 interface Props {
   snapshot: BatchSnapshot | null;
@@ -87,7 +88,7 @@ export function TransferFeed({
           </p>
 
           {snapshot.folderName && (
-            <p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>
+            <p className="folder-note">Thư mục lưu · {formatFolderName(snapshot.folderName)}</p>
           )}
 
           <ol className="batch-entries">

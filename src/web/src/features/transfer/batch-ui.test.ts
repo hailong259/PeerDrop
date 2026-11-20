@@ -1,8 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { calculateBatchProgress, getBatchStageLabel, getBatchItemLabel } from './batch-ui-helpers';
+import { calculateBatchProgress, getBatchStageLabel, getBatchItemLabel, formatFolderName } from './batch-ui-helpers';
 import type { BatchSnapshot } from './batch-types';
 
 describe('batch-ui-helpers', () => {
+  it('formatFolderName formats root drives or empty names gracefully', () => {
+    expect(formatFolderName('\\')).toBe('Thư mục gốc ổ đĩa (\\)');
+    expect(formatFolderName('/')).toBe('Thư mục gốc ổ đĩa (\\)');
+    expect(formatFolderName('')).toBe('');
+    expect(formatFolderName(undefined)).toBe('');
+    expect(formatFolderName('Downloads')).toBe('Downloads');
+    expect(formatFolderName('Bộ nhớ thiết bị (OPFS)')).toBe('Bộ nhớ thiết bị (OPFS)');
+  });
   it('getBatchStageLabel returns sender-specific and receiver-specific labels', () => {
     expect(getBatchStageLabel('done', true)).toBe('Đã gửi toàn bộ file');
     expect(getBatchStageLabel('done', false)).toBe('Đã lưu toàn bộ file');

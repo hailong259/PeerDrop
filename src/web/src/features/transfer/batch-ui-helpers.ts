@@ -73,3 +73,12 @@ export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
 
   return { completedBytes, totalBytes, percent };
 }
+
+export function formatFolderName(name?: string): string {
+  if (!name) return '';
+  const trimmed = name.trim();
+  if (trimmed === '\\' || trimmed === '/' || trimmed === '\\\\' || trimmed === '') {
+    return 'Thư mục gốc ổ đĩa (\\)';
+  }
+  return trimmed;
+}

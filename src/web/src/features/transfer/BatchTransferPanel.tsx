@@ -7,7 +7,7 @@ import {DropZone} from '../dashboard/DropZone';
 import {canPreviewMedia} from '../storage/media-preview';
 import {MediaPreviewModal} from '../storage/MediaPreviewModal';
 
-import {calculateBatchProgress,getBatchStageLabel,getBatchItemLabel} from './batch-ui-helpers';
+import {calculateBatchProgress,getBatchStageLabel,getBatchItemLabel,formatFolderName} from './batch-ui-helpers';
 
 interface Props {
   controller:BatchController|null;
@@ -123,7 +123,7 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
           <progress className="batch-overall-progress" data-testid="batch-overall-progress" aria-label={incoming?'Tiến trình nhận file':'Tiến trình gửi file'} value={calc.percent} max={100}/>
         </div>;
       })()}
-      {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {snapshot.folderName}</p>}
+      {snapshot.folderName&&<p className="folder-note">Thư mục lưu · {formatFolderName(snapshot.folderName)}</p>}
       <ol className="batch-entries">{snapshot.entries.map((entry,index)=><li key={entry.transferId}
         aria-current={fileActive&&index===snapshot.currentIndex?'true':undefined}>
         <div className="batch-entry-left">
