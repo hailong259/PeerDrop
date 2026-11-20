@@ -37,3 +37,14 @@ header h1{letter-spacing:-.045em}
 .resume-list li{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap;border:1px solid #dde8f0;border-radius:.65rem;padding:.65rem .8rem;margin-top:.4rem}
 .resume-list p{margin:0}
 .history-row+.history-row{border-top:1px solid #dde8f0;padding-top:.8rem;margin-top:.8rem}
+.text-share-card{margin:1.25rem 0}
+.text-share-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem}
+.text-share-title{font-size:1.15rem;font-weight:600}
+.text-share-count{font-size:.85rem;color:var(--pd-text-muted,#64748b)}
+.text-share-input{width:100%;border:1px solid var(--pd-border,#e2e8f0);border-radius:.75rem;padding:.75rem;background:var(--pd-bg-card,#ffffff);color:var(--pd-text-main,#0f172a);resize:vertical;font-family:inherit}
+.text-share-actions{display:flex;justify-content:flex-end;align-items:center;gap:1rem;margin-top:.8rem}
+.text-share-error{color:var(--pd-danger,#ef4444);font-size:.9rem}
+.text-share-received{background:#0f172a;color:#34d399;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;border:1px solid rgba(16,185,129,0.3);border-radius:.85rem;padding:1rem;margin-top:1rem}
+.text-share-received-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:.5rem}
+.text-share-received-label{color:#a7f3d0;font-size:.85rem;font-weight:600}
+.text-share-content{margin:0;white-space:pre-wrap;word-break:break-word;font-size:.92rem;max-height:240px;overflow-y:auto}

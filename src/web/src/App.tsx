@@ -24,6 +24,8 @@ import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
 import {getStoredTheme, resolveTheme, setStoredTheme, type ThemePreference} from './features/theme/theme';
+import {TextTransferController} from './features/transfer/text-controller';
+import {TextShareCard} from './features/transfer/TextShareCard';
 import './styles/theme.css';
 import './app.css';
 export default function App(){
@@ -39,6 +41,8 @@ export default function App(){
   const [resumeRequest,setResumeRequest]=useState<TransferRecord|null>(null),[historyStorage,setHistoryStorage]=useState<OpfsClient|null>(null);
   const [storageError,setStorageError]=useState(''),[storageLoading,setStorageLoading]=useState(false),[canOffer,setCanOffer]=useState(false);
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
+  const textController=useRef<TextTransferController|null>(null);
+  const [lastReceivedText,setLastReceivedText]=useState<string|null>(null);
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
   const [deviceLabel,setDeviceLabel]=useState(savedLabel);
@@ -79,6 +83,7 @@ export default function App(){
   const isConnecting=useRef(false);
   const closeConnection=useCallback(()=>{
     isConnecting.current=false;
+    textController.current=null;
     void transferRef.current?.cancel(true).catch(()=>{});setTransport(null);
     generation.current++;cohort.current='';controller.current?.close('USER_CLOSE');controller.current=null;activeChannel.current=null;
   },[]);
@@ -140,6 +145,12 @@ export default function App(){
         const owner=transport.actorId===transport.session.ownerId,sessionId=transport.session.sessionId;
         const canAuthorize=()=>services.signaling.canSignal&&currentPair.current?.session.sessionId===sessionId
           &&currentPair.current?.actorId===transport.actorId;
+        const textCtrl=new TextTransferController({
+          epoch:transport.epoch,
+          send:msg=>engine!.sendText(msg),
+          onTextReceived:text=>{if(active)setLastReceivedText(text);}
+        });
+        textController.current=textCtrl;
         adapter=createBatchTransferSession({
           channel:transport.channel,epoch:transport.epoch,storage:client,maxMessageBytes:controller.current?.peerConnection?.sctp?.maxMessageSize??0,
           identity:{sessionId,localActorId:transport.actorId,remoteActorId:owner?transport.session.guestId!:transport.session.ownerId,role:owner?'owner':'guest'},
@@ -149,6 +160,7 @@ export default function App(){
           canChooseDirectory:canChooseReceiveDirectory,chooseDirectory:chooseReceiveDirectory,
           onBatchState:snapshot=>{if(active)setBatchSnapshot(snapshot);},
           onResumeOffer:record=>{if(active)setResumeRequest(record);},onProgress:value=>ui.publish(value),
+          onTextMessage:msg=>textCtrl.handleMessage(msg),
           onProtocolUnavailable:()=>{if(active)setStorageError('PROTOCOL_UNSUPPORTED');},
           onResumeSaveError:code=>{if(active)setStorageError(code);},
           onResumeSaved:id=>{if(active)setLastSaved(id);}
@@ -207,18 +219,28 @@ export default function App(){
     </div>
   </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen}/>
     {pair?.session.state==='paired' ? (
-      <ConnectedPeerCard
-        peerName={peerLabel}
-        connectionState={connection.state}
-        stateReason={connection.reason}
-        isTransferring={batchRunning || fileActive}
-        isOwner={pair.actorId === pair.session.ownerId}
-        canOffer={canOffer}
-        onDisconnect={closeConnection}
-        onRetry={() => { void controller.current?.connect().catch(() => {}); }}
-      >
-        <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
-      </ConnectedPeerCard>
+      <>
+        <ConnectedPeerCard
+          peerName={peerLabel}
+          connectionState={connection.state}
+          stateReason={connection.reason}
+          isTransferring={batchRunning || fileActive}
+          isOwner={pair.actorId === pair.session.ownerId}
+          canOffer={canOffer}
+          onDisconnect={closeConnection}
+          onRetry={() => { void controller.current?.connect().catch(() => {}); }}
+        >
+          <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
+        </ConnectedPeerCard>
+        <TextShareCard
+          onSend={async text => {
+            if (!textController.current) throw new Error('NOT_READY');
+            await textController.current.sendText(text);
+          }}
+          lastReceivedText={lastReceivedText}
+          ready={!!authorizedTransport && !!dataOpen}
+        />
+      </>
     ) : (
       <div className="standby-zone card">
         <div className="standby-icon">📂</div>

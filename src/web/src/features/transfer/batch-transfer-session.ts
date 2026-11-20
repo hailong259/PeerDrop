@@ -5,6 +5,7 @@ import type {StoragePort,TransferRecord} from '../storage/storage-types';
 import {createBatchController,type BatchDependencies} from './batch-controller';
 import type {BatchSnapshot} from './batch-types';
 import type {TransferProgress} from './protocol-types';
+import type {TextMessage} from './text-protocol';
 import {createTransferController,type TransferController} from './transfer-controller';
 
 interface SessionDependencies {
@@ -21,6 +22,7 @@ interface SessionDependencies {
   onBatchState?:(snapshot:BatchSnapshot)=>void;
   onProgress?:(progress:TransferProgress)=>void;
   onResumeOffer?:(record:TransferRecord)=>void;
+  onTextMessage?:(message:TextMessage)=>void;
   onProtocolUnavailable?:(code:string)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
@@ -51,7 +53,7 @@ export function createBatchTransferSession(deps:SessionDependencies){
   engine=createTransferController({
     channel:deps.channel,epoch:deps.epoch,storage:deps.storage,maxMessageBytes:deps.maxMessageBytes,
     authorization:deps.identity,canAuthorize:deps.canAuthorize,authorizeOffer:deps.authorizeFile,
-    onBatchMessage:message=>batch.onControl(message),onProtocolUnavailable:deps.onProtocolUnavailable,
+    onBatchMessage:message=>batch.onControl(message),onTextMessage:deps.onTextMessage,onProtocolUnavailable:deps.onProtocolUnavailable,
     allowIncomingOffer:manifest=>batch.allowsFile(manifest),
     onOffer:manifest=>{
       void (async()=>{
