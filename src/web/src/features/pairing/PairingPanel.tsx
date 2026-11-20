@@ -225,7 +225,9 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     const current=session;if(!current)return;
     try{sessionStorage.removeItem(sessionStoreKey);}catch{}
     onUserClose?.();updateSession(null);updatePending(null);setInvitation(null);setRequests([]);setPhase('closed');
-    await run(()=>api.close(current.sessionId));
+    if (current.ownerId === actorRef.current) {
+      await run(()=>api.close(current.sessionId));
+    }
   }
   useEffect(() => {
     if (onRequestCloseRef) {

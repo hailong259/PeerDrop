@@ -38,4 +38,22 @@ describe('PairingPanel UI', () => {
     expect(css).toContain('.status-line.status-line-hidden');
     expect(css).toContain('clip:rect(0,0,0,0)');
   });
+
+  it('PairingPanel accepts onRequestCloseRef prop without error', () => {
+    const closeRef = { current: null };
+    const html = renderToString(React.createElement(PairingPanel, {
+      api: mockApi,
+      signaling: mockSignaling,
+      onRequestCloseRef: closeRef,
+    }));
+    expect(html).toContain('pairing');
+  });
+
+  it('onRequestCloseRef contract binds close and guards api.close by ownerId', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, './PairingPanel.tsx'), 'utf-8');
+    expect(source).toContain('onRequestCloseRef.current = close');
+    expect(source).toContain('onRequestCloseRef.current = null');
+    expect(source).toContain('if (current.ownerId === actorRef.current)');
+    expect(source).toContain('await run(()=>api.close(current.sessionId))');
+  });
 });
