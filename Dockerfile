@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm-slim AS web-build
+FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm-slim AS web-build
 WORKDIR /source
 COPY package.json package-lock.json ./
 COPY src/web/package.json src/web/package.json
@@ -6,13 +6,13 @@ RUN npm ci --no-audit --no-fund
 COPY src/web src/web
 RUN npm run build --workspace @peerdrop/web
 
-FROM node:26.13.1-bookworm-slim AS sdk-download
-ARG TARGETARCH
+FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm-slim AS sdk-download
+ARG BUILDARCH
 RUN set -eu; \
-    case "$TARGETARCH" in \
+    case "$BUILDARCH" in \
       amd64) rid=x64; sha512=01bf048cf0495a7ce76be07b9623d385c9d9f172237d0267ded25c31f4b19604d74f1d328d0ee5fe6bcfb23cb20c41fb072c9b84fce6582c20edb1e3d93ea012 ;; \
       arm64) rid=arm64; sha512=3d2fc61a3913e3ba65f1c6188f0a193c58eb219c31fdd19a0d07ab2f4ec663fc3c5338ed3382941bac45f666c6c9b58d9082a7464223244e3ca4b18295d164a0 ;; \
-      *) echo "Unsupported .NET SDK architecture: $TARGETARCH" >&2; exit 1 ;; \
+      *) echo "Unsupported .NET SDK architecture: $BUILDARCH" >&2; exit 1 ;; \
     esac; \
     node --input-type=module -e ' \
       import { createWriteStream } from "node:fs"; \
@@ -25,7 +25,7 @@ RUN set -eu; \
     echo "$sha512  /tmp/dotnet.tar.gz" | sha512sum -c -; \
     mkdir /opt/dotnet; tar -xzf /tmp/dotnet.tar.gz -C /opt/dotnet; rm /tmp/dotnet.tar.gz
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS server-build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS server-build
 COPY --from=sdk-download /opt/dotnet /opt/dotnet
 ENV DOTNET_ROOT=/opt/dotnet PATH="/opt/dotnet:$PATH"
 WORKDIR /source
