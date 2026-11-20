@@ -109,7 +109,7 @@ export default function App(){
   },[]);
   const handleDisconnect = useCallback(() => {
     if (closeSessionRef.current) {
-      void closeSessionRef.current();
+      void closeSessionRef.current().catch(() => {});
     } else {
       closeConnection();
     }
