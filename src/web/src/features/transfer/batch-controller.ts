@@ -63,7 +63,13 @@ export class BatchController {
   private pendingPermit?:{offer:Offer;timer:Timer};
   private resume?:{id:string;directory?:FileSystemDirectoryHandle;saving?:AbortController};
   private pendingMultipart?:{batchId:string;permitId:string;totalFiles:number;totalBytes:number;partsCount:number;parts:Map<number,BatchEntry[]>};
+  private isPausedState = false;
+  private pendingExports = 0;
   snapshot:BatchSnapshot|null=null;
+
+  get isPaused(): boolean {
+    return this.isPausedState;
+  }
 
   constructor(private readonly deps:BatchDependencies){
     this.now=deps.now??Date.now;
@@ -146,6 +152,12 @@ export class BatchController {
       return;
     }
     if(message.type==='BATCH_OFFER'){this.receiveOffer(message);return;}
+    if(message.type==='BATCH_STOP'&&(message.code==='DISK_BUSY'||message.reason==='DISK_BUSY')){
+      this.isPausedState=true;
+    }
+    if(message.type==='BATCH_CONTINUE'){
+      this.isPausedState=false;
+    }
     const pending=this.pendingPermit;
     if(message.type==='BATCH_CANCEL'&&pending?.offer.batchId===message.batchId){
       this.permits.revoke(pending.offer.permitId);
@@ -175,17 +187,36 @@ export class BatchController {
         this.advance(batch);
       }
     }
-    if(message.type==='BATCH_STOP'&&message.index===batch.view.currentIndex)
-      this.stop(batch,message.code,false);
-    if(message.type==='BATCH_CONTINUE'&&batch.view.direction==='receive'&&batch.view.stage==='stopped'
-      &&message.index===batch.view.currentIndex&&batch.directory&&this.deps.canAuthorize()){
-      batch.holdQueue=false;
-      batch.view.stage='transferring';
-      delete batch.view.reason;
-      this.publish(batch);
+    if(message.type==='BATCH_STOP'&&(message.index===undefined||message.index===batch.view.currentIndex))
+      this.stop(batch,message.code??message.reason??'DISK_BUSY',false);
+    if(message.type==='BATCH_CONTINUE'){
+      if(batch.view.direction==='send'&&batch.view.stage==='transferring'){
+        this.startNext(batch);
+      }
+      if(batch.view.direction==='receive'&&batch.view.stage==='stopped'
+        &&(message.index===undefined||message.index===batch.view.currentIndex)&&batch.directory&&this.deps.canAuthorize()){
+        batch.holdQueue=false;
+        batch.view.stage='transferring';
+        delete batch.view.reason;
+        this.publish(batch);
+      }
     }
     if(message.type==='BATCH_DONE'&&batch.view.direction==='receive'
       &&batch.view.currentIndex===batch.view.entries.length)this.finish(batch,'done');
+  }
+
+  onMessage(message:BatchMessage):void{
+    this.onControl(message);
+  }
+
+  notifyPendingExports(count:number):void{
+    this.pendingExports=count;
+    if(!this.batch)return;
+    if(this.pendingExports>3){
+      this.bestEffort({type:'BATCH_STOP',epoch:this.deps.epoch,batchId:this.batch.view.batchId,code:'DISK_BUSY'});
+    }else{
+      this.bestEffort({type:'BATCH_CONTINUE',epoch:this.deps.epoch,batchId:this.batch.view.batchId});
+    }
   }
 
   private receiveOffer(offer:Offer):void{
@@ -311,6 +342,7 @@ export class BatchController {
   }
 
   private startNext(batch:Batch){
+    if(this.isPausedState)return;
     if(!this.current(batch,'transferring')||batch.view.direction!=='send'||!this.deps.file)return;
     const index=batch.view.currentIndex;
     const entry=batch.view.entries[index],file=batch.files[index];
