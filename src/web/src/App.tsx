@@ -283,7 +283,7 @@ export default function App(){
       showPicker={!!transport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
       readiness={{canOffer:!!authorizedTransport&&!!dataOpen&&!fileActive,canChooseDirectory:canChooseReceiveDirectory()}}>
       {showTransfer&&<TransferPanel key={resumeRequest?.manifest.transferId} controller={transfer} resumeRequest={resumeRequest}
-        progress={currentProgress} fileName={partOfBatch?undefined:displayedFile?.name} canOffer={!!authorizedTransport} dataOpen={!!dataOpen}
+        progress={currentProgress} fileName={partOfBatch?undefined:displayedFile?.name} direction={visibleBatch?.direction??displayedFile?.direction} canOffer={!!authorizedTransport} dataOpen={!!dataOpen}
         storageError={storageError} loading={storageLoading} onCancel={async keep=>{
           const current=batchSnapshot?.entries[batchSnapshot.currentIndex];
           if(batch&&current?.transferId===progress?.transferId)await batch.cancel(keep);

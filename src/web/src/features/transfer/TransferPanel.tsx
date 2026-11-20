@@ -4,11 +4,12 @@ import type {TransferController} from './transfer-controller';
 import type {TransferRecord} from '../storage/storage-types';
 import {formatBytes,formatProgress} from './progress';
 import {isTransferActive} from './transfer-state';
-interface Props {controller:TransferController|null;resumeRequest:TransferRecord|null;progress:TransferProgress|null;fileName?:string;canOffer:boolean;dataOpen:boolean;storageError:string;loading:boolean;onCancel:(keep:boolean)=>Promise<void>}
-export function TransferPanel({controller,resumeRequest,progress,fileName,canOffer,dataOpen,storageError,loading,onCancel}:Props){
+interface Props {controller:TransferController|null;resumeRequest:TransferRecord|null;progress:TransferProgress|null;fileName?:string;direction?:'send'|'receive';canOffer:boolean;dataOpen:boolean;storageError:string;loading:boolean;onCancel:(keep:boolean)=>Promise<void>}
+export function TransferPanel({controller,resumeRequest,progress,fileName,direction,canOffer,dataOpen,storageError,loading,onCancel}:Props){
   const [file,setFile]=useState<File|null>(null),[error,setError]=useState(''),[now,setNow]=useState(Date.now());
   useEffect(()=>{if(!progress||!isTransferActive(progress))return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[progress?.transferId,progress?.stage]);
   const active=isTransferActive(progress),view=progress?formatProgress(progress,Math.max(now,progress.updatedAt)):null;
+  const isSend=direction==='send';
   const resumeSource=!!resumeRequest&&progress?.transferId===resumeRequest.manifest.transferId;
   const chooseResume=resumeSource&&progress?.stage==='awaiting-consent';
   if(!progress&&!storageError&&!loading)return null;
@@ -26,11 +27,11 @@ export function TransferPanel({controller,resumeRequest,progress,fileName,canOff
     </>}
     {!canOffer&&controller&&active&&<p className="notice">File hiện tại có thể tiếp tục qua kết nối trực tiếp. Cần kết nối điều phối để gửi file mới.</p>}
     {progress&&<p className="transfer-stage" data-testid="transfer-stage" data-stage={progress.stage}>
-      {fileName&&!resumeSource&&<span className="filename">{fileName} · </span>}{view?.stageLabel}
+      {fileName&&!resumeSource&&<span className="filename">{fileName} · </span>}{isSend&&(progress.stage==='saved'||progress.stage==='verified')?'Đã gửi':view?.stageLabel}
     </p>}
     {progress&&view&&<div data-testid="transfer-counters" data-queued={progress.bytesQueued} data-received={progress.bytesReceived} data-durable={progress.durableOffset} data-total={progress.totalBytes}>
-      <label>Đã nhận: {formatBytes(progress.bytesReceived)} / {formatBytes(progress.totalBytes)}<progress aria-label="Đã nhận" max={100} value={view.receivedPercent}/></label>
-      {active&&<p className="storage-note">Tốc độ nhận: <span data-testid="speed">{view.speedText}</span> · Còn lại: <span data-testid="eta">{view.etaText}</span></p>}
+      <label>{isSend?'Đã gửi: ':'Đã nhận: '}{formatBytes(progress.bytesReceived)} / {formatBytes(progress.totalBytes)}<progress aria-label={isSend?'Đã gửi':'Đã nhận'} max={100} value={view.receivedPercent}/></label>
+      {active&&<p className="storage-note">{isSend?'Tốc độ gửi: ':'Tốc độ nhận: '}<span data-testid="speed">{view.speedText}</span> · Còn lại: <span data-testid="eta">{view.etaText}</span></p>}
       {view.stale&&<p className="storage-note">Tiến trình đang tạm dừng hoặc chưa có cập nhật mới.</p>}
       {progress.stage==='verified'&&<p className="notice">Toàn bộ file đã được xác minh. Việc lưu/xuất file được thực hiện trên thiết bị nhận.</p>}
       {progress.stage==='export-pending'&&<p className="notice">Đã bắt đầu tải xuống; đang chờ xác nhận đã lưu trên thiết bị này.</p>}
@@ -38,7 +39,7 @@ export function TransferPanel({controller,resumeRequest,progress,fileName,canOff
       {['transferring','paused'].includes(progress.stage)&&<div className="actions">
         {progress.stage==='paused'?<button type="button" disabled={!dataOpen} onClick={()=>controller?.continueCurrent()}>Tiếp tục</button>:<button type="button" onClick={()=>controller?.pause()}>Tạm dừng</button>}
       </div>}
-      {active&&progress.stage!=='exporting'&&<div className="actions cancel-actions"><button className="secondary" type="button" onClick={()=>void run(()=>onCancel(true))}>Dừng và giữ phần đã nhận</button><button className="secondary" type="button" onClick={()=>void run(()=>onCancel(false))}>Dừng và xóa phần đã nhận</button></div>}
+      {active&&progress.stage!=='exporting'&&<div className="actions cancel-actions"><button className="secondary" type="button" onClick={()=>void run(()=>onCancel(true))}>{isSend?'Dừng lượt gửi':'Dừng và giữ phần đã nhận'}</button>{!isSend&&<button className="secondary" type="button" onClick={()=>void run(()=>onCancel(false))}>Dừng và xóa phần đã nhận</button>}</div>}
     </div>}
     {error&&<p role="alert" className="error" data-error-code={error}>{error==='SOURCE_MISMATCH'?'File nguồn không khớp với bản gốc. Hãy chọn lại đúng file; tên và dung lượng giống nhau chưa đủ.':'Không thể thực hiện thao tác với file. Hãy kiểm tra kết nối và dung lượng lưu trữ rồi thử lại.'}</p>}
   </div>;
