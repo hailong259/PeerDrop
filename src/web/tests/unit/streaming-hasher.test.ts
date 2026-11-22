@@ -22,10 +22,52 @@ describe('Streaming Hasher', () => {
     expect(result).toBe(nodeCrypto.digest('hex'));
   });
 
-  it('allows safe reuse prevention after digest', () => {
+  it('produces standard SHA-256 empty digest on empty stream (zero updates)', () => {
+    const hasher = createStreamingHasher();
+    const result = hasher.digest();
+    expect(result).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  });
+
+  it('throws STREAMING_HASHER_FINALIZED when calling digest() twice', () => {
+    const hasher = createStreamingHasher();
+    hasher.update(new Uint8Array([1, 2, 3]));
+    expect(hasher.digest()).toHaveLength(64);
+    expect(() => hasher.digest()).toThrow('STREAMING_HASHER_FINALIZED');
+  });
+
+  it('throws STREAMING_HASHER_FINALIZED when calling update() after digest()', () => {
     const hasher = createStreamingHasher();
     hasher.update(new Uint8Array([1, 2]));
     expect(hasher.digest()).toHaveLength(64);
     expect(() => hasher.update(new Uint8Array([3]))).toThrow('STREAMING_HASHER_FINALIZED');
+  });
+
+  it('throws STREAMING_HASHER_FINALIZED when calling update() after destroy()', () => {
+    const hasher = createStreamingHasher();
+    hasher.destroy();
+    expect(() => hasher.update(new Uint8Array([1]))).toThrow('STREAMING_HASHER_FINALIZED');
+  });
+
+  it('throws STREAMING_HASHER_FINALIZED when calling digest() after destroy()', () => {
+    const hasher = createStreamingHasher();
+    hasher.destroy();
+    expect(() => hasher.digest()).toThrow('STREAMING_HASHER_FINALIZED');
+  });
+
+  it('is idempotent when calling destroy() multiple times (does not throw)', () => {
+    const hasher = createStreamingHasher();
+    expect(() => {
+      hasher.destroy();
+      hasher.destroy();
+      hasher.destroy();
+    }).not.toThrow();
+  });
+
+  it('is idempotent when calling destroy() after digest() (does not throw)', () => {
+    const hasher = createStreamingHasher();
+    hasher.digest();
+    expect(() => {
+      hasher.destroy();
+    }).not.toThrow();
   });
 });

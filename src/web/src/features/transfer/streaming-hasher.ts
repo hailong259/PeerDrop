@@ -22,6 +22,7 @@ export function createStreamingHasher(): StreamingHasher {
       return bytesToHex(hash.digest());
     },
     destroy() {
+      if (finalized) return;
       finalized = true;
       hash.destroy();
     }
