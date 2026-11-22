@@ -1,5 +1,5 @@
 import {afterEach,it,expect,vi} from 'vitest';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {fixture,file,epoch,actorA,actorB,cleanupTransfers} from '../../../tests/unit/transfer-fixture';
 afterEach(()=>{cleanupTransfers();vi.clearAllTimers();vi.useRealTimers();});
 it('slow_receiver_stops_sender_at_four_mib_outstanding',async()=>{
@@ -99,4 +99,56 @@ it('v2_accepts_an_offer_from_the_first_ready_peer_without_waiting_for_a_hello_re
   await vi.advanceTimersByTimeAsync(0);
   expect(f.receivedBatch).toEqual([message]);
   expect(f.a.readyState).toBe('open');
+});
+
+it('sender_emits_file_end_with_exact_full_file_sha256',async()=>{
+  const f=fixture({streamingOnly:true});
+  const testFile=file(2*1048576);
+  const expectedSha256=createHash('sha256').update(new Uint8Array(await testFile.arrayBuffer())).digest('hex');
+  await f.sender.offer(testFile);
+  await vi.waitFor(()=>expect(f.offers).toHaveLength(1));
+  expect(f.offers[0].fullFileSha256).toBeUndefined();
+  expect(f.offers[0].fastFingerprint).toBeDefined();
+  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  const fileEnd=f.a.controls.map(c=>JSON.parse(c)).find(c=>c.type==='FILE_END');
+  expect(fileEnd).toBeDefined();
+  expect(fileEnd.fullFileSha256).toBe(expectedSha256);
+});
+
+it('receiver_updates_hasher_and_verifies_with_computed_sha',async()=>{
+  const f=fixture({streamingOnly:true});
+  const testFile=file(2*1048576);
+  const expectedSha256=createHash('sha256').update(new Uint8Array(await testFile.arrayBuffer())).digest('hex');
+  const verifySpy=vi.spyOn(f.target.api,'verify');
+  await f.sender.offer(testFile);
+  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('verified'));
+  expect(verifySpy).toHaveBeenCalledWith(
+    f.permit.transferId,
+    expectedSha256,
+    expectedSha256
+  );
+  const verified=f.b.controls.map(c=>JSON.parse(c)).find(c=>c.type==='FILE_VERIFIED');
+  expect(verified).toBeDefined();
+});
+
+it('receiver_fails_with_file_hash_mismatch_on_tampered_file_end',async()=>{
+  const f=fixture();
+  const testFile=file(1048576);
+  const originalSend=f.a.send.bind(f.a);
+  f.a.send=(data:string|ArrayBuffer)=>{
+    if(typeof data==='string'){
+      const parsed=JSON.parse(data);
+      if(parsed.type==='FILE_END'){
+        parsed.fullFileSha256='0'.repeat(64);
+        originalSend(JSON.stringify(parsed));
+        return;
+      }
+    }
+    originalSend(data);
+  };
+  await f.sender.offer(testFile);
+  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('failed'));
+  expect(f.receiver.progress?.stage).not.toBe('verified');
+  const errorMessage=f.b.controls.map(c=>JSON.parse(c)).find(c=>c.type==='ERROR');
+  expect(errorMessage?.code).toBe('FILE_HASH_MISMATCH');
 });

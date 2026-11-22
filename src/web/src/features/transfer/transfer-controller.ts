@@ -14,6 +14,7 @@ import {hashSource} from './hashing';
 import type {TransferPermit} from '../pairing/session-types';
 import type {BatchMessage} from './batch-types';
 import type {TextMessage} from './text-protocol';
+import {createStreamingHasher,type StreamingHasher} from './streaming-hasher';
 export const RELAY_MAX_BYTES = 314_572_800;
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
@@ -48,6 +49,7 @@ interface Active {
   accepted:boolean;accepting:boolean;stored:boolean;paused:boolean;block?:ReceiveBlock;
   resuming?:boolean;record?:TransferRecord;
   storagePending?:boolean;cancelKeep?:boolean;cleanup?:Promise<void>;interrupting?:Promise<void>;
+  senderHasher?:StreamingHasher;receiverHasher?:StreamingHasher;
 }
 type PermitMessage=Extract<ControlMessage,{type:'FILE_OFFER'|'RESUME_OFFER'|'RESUME_ACCEPT'}>;
 const terminal=(stage:TransferStage)=>['verified','saved','export-pending','cancelled','failed'].includes(stage);
@@ -57,7 +59,7 @@ class Controller implements TransferController {
   async requestResume(record:TransferRecord){
     if(this.disposed||this.lifetime.signal.aborted||this.deps.channel.readyState!=='open')throw new Error('CHANNEL_CLOSED');
     if(this.busy())throw new Error('TRANSFER_BUSY');this.ensureAuthority();
-    const a=this.newActive(record.manifest.transferId,'receive',record.manifest);a.resuming=true;a.stage='recovering';this.publish();
+    const a=this.newActive(record.manifest.transferId,'receive',record.manifest);a.resuming=true;a.stage='recovering';a.receiverHasher?.destroy();a.receiverHasher=undefined;this.publish();
     try{
       a.storagePending=true;const recovered=await this.deps.storage.recover(a.id);a.stored=true;a.storagePending=false;this.current(a);
       if(!sameManifest(record.manifest,recovered.manifest))throw new Error('MANIFEST_MISMATCH');
@@ -72,7 +74,7 @@ class Controller implements TransferController {
     if(!a||a.mode!=='send'||!a.resuming||a.accepted||a.stage!=='awaiting-consent'||!a.record||!sameManifest(a.manifest!,record.manifest)||a.durable!==record.checkpoint.durableOffset)throw new Error('RESUME_NOT_REQUESTED');
     this.ensureAuthority();a.file=file;a.stage='preparing';this.publish();
     try{
-      await validateResumeSource(file,a.record,a.abort.signal,()=>{},this.deps.prepare?async(blob,signal,onProgress)=>(await this.deps.prepare!(blob as File,signal,onProgress)).fullFileSha256:(blob,signal,onProgress)=>hashSource(blob,signal,onProgress,bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);}));
+      await validateResumeSource(file,a.record,a.abort.signal,()=>{},this.deps.prepare?async(blob,signal,onProgress)=>(await this.deps.prepare!(blob as File,signal,onProgress)).fullFileSha256??await hashSource(blob,signal,onProgress):(blob,signal,onProgress)=>hashSource(blob,signal,onProgress,bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);}));
       this.current(a);this.ensureAuthority();const permit=await this.deps.authorizeOffer(a.id);this.current(a);if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
       a.stage='awaiting-consent';this.publish();this.control({type:'RESUME_ACCEPT',...this.identity(a),permitId:permit.permitId,durableOffset:a.durable,creditBytes:CREDIT_BYTES});
     }catch(error){
@@ -161,7 +163,17 @@ class Controller implements TransferController {
   private current(a:Active){a.abort.signal.throwIfAborted();if(this.active!==a||this.disposed)throw new Error('TRANSFER_REPLACED');}
   private busy(){return !!this.waiting||!!this.active&&!terminal(this.active.stage);}
   private newActive(id:string,mode:'send'|'receive',manifest?:FileManifest):Active{
-    this.active?.abort.abort();const active:Active={id,mode,manifest,abort:new AbortController(),stage:mode==='send'?'preparing':'awaiting-consent',queued:0,received:0,durable:0,credit:CREDIT_BYTES,accepted:false,accepting:false,stored:false,paused:false};this.active=active;this.publish();return active;
+    this.active?.abort.abort();
+    this.active?.senderHasher?.destroy();
+    this.active?.receiverHasher?.destroy();
+    const active:Active={
+      id,mode,manifest,abort:new AbortController(),
+      stage:mode==='send'?'preparing':'awaiting-consent',
+      queued:0,received:0,durable:0,credit:CREDIT_BYTES,
+      accepted:false,accepting:false,stored:false,paused:false,
+      receiverHasher:mode==='receive'?createStreamingHasher():undefined
+    };
+    this.active=active;this.publish();return active;
   }
   async offer(file:File,transferId=crypto.randomUUID()){
     if(this.disposed||this.lifetime.signal.aborted||this.deps.channel.readyState!=='open')throw new Error('CHANNEL_CLOSED');
@@ -235,7 +247,7 @@ class Controller implements TransferController {
     }
     catch(error){if(a.abort.signal.aborted)await this.afterAbortedStorage(a);else this.fail(this.code(error));throw error;}finally{a.storagePending=false;}
   }
-  reject(id:string,code='USER_REJECTED'){const a=this.active;if(!a||a.id!==id||(a.mode!=='receive'&&!a.resuming)||a.accepted)return;this.control({type:'FILE_REJECT',...this.identity(a),code});a.stage='cancelled';a.abort.abort();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});}
+  reject(id:string,code='USER_REJECTED'){const a=this.active;if(!a||a.id!==id||(a.mode!=='receive'&&!a.resuming)||a.accepted)return;this.control({type:'FILE_REJECT',...this.identity(a),code});a.stage='cancelled';a.abort.abort();a.senderHasher?.destroy();a.receiverHasher?.destroy();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});}
   private message=(event:MessageEvent)=>{
     if(this.disposed)return;const value:unknown=event.data;
     const length=typeof value==='string'?value.length>CONTROL_BYTES?Infinity:new TextEncoder().encode(value).length:value instanceof ArrayBuffer?value.byteLength:Infinity;
@@ -292,7 +304,9 @@ class Controller implements TransferController {
         a.block=new ReceiveBlock(message.index,message.offset,message.length,message.sha256,a.manifest!,a.durable);this.setMemory('receive-block',message.length);return;
       case 'BLOCK_END':{
         if(a.mode!=='receive'||!a.block)throw new Error('BLOCK_SEQUENCE_INVALID');
-        const block=a.block,bytes=block.finish(message.index);const checkpoint=await this.deps.storage.commitBlock(a.id,block.index,bytes,block.hash);this.current(a);
+        const block=a.block,bytes=block.finish(message.index);
+        a.receiverHasher?.update(bytes);
+        const checkpoint=await this.deps.storage.commitBlock(a.id,block.index,bytes,block.hash);this.current(a);
         if(checkpoint.durableOffset!==block.offset+block.length||checkpoint.nextBlockIndex!==block.index+1)throw new Error('CHECKPOINT_INVALID');
         a.block=undefined;this.setMemory('receive-block',0);a.durable=checkpoint.durableOffset;this.publish();
         this.control({type:'CHECKPOINT_ACK',...this.identity(a),durableOffset:a.durable,creditBytes:CREDIT_BYTES});return;
@@ -304,8 +318,19 @@ class Controller implements TransferController {
         if(a.mode==='send'&&message.totalBytes===a.manifest!.size){a.received=Math.max(a.received,Math.min(message.bytesReceived,a.queued));this.publish();}return;
       case 'FILE_END':
         if(a.mode!=='receive'||!a.accepted||a.block||a.received!==a.manifest!.size||a.durable!==a.manifest!.size)throw new Error('FILE_INCOMPLETE');
-        a.stage='verifying';this.publish();if(!await this.deps.storage.verify(a.id))throw new Error('FILE_HASH_MISMATCH');this.current(a);
-        await this.deps.storage.setStage(a.id,'verified');await this.deps.storage.close(a.id);a.stage='verified';this.publish();this.control({type:'FILE_VERIFIED',...this.identity(a)});return;
+        a.stage='verifying';
+        this.publish();
+        const computedSha=a.receiverHasher?a.receiverHasher.digest():undefined;
+        a.receiverHasher=undefined;
+        if(!await this.deps.storage.verify(a.id,message.fullFileSha256,computedSha))throw new Error('FILE_HASH_MISMATCH');
+        this.current(a);
+        a.manifest={...a.manifest!,fullFileSha256:message.fullFileSha256};
+        await this.deps.storage.setStage(a.id,'verified');
+        await this.deps.storage.close(a.id);
+        a.stage='verified';
+        this.publish();
+        this.control({type:'FILE_VERIFIED',...this.identity(a)});
+        return;
       case 'FILE_VERIFIED':
         if(a.mode!=='send'||a.durable!==a.manifest!.size||a.queued!==a.manifest!.size)throw new Error('FILE_INCOMPLETE');a.stage='verified';this.publish();return;
       case 'PAUSE':if(!a.accepted)throw new Error('CONSENT_INVALID');this.applyPause(a,message.paused);return;
@@ -321,25 +346,37 @@ class Controller implements TransferController {
   }
   private async send(a:Active){
     const manifest=a.manifest!,file=a.file!;const ceiling=payloadCeiling(this.maxMessage);
-    for(let offset=a.durable,index=Math.floor(a.durable/BLOCK_BYTES);offset<manifest.size;offset+=BLOCK_BYTES,index++){
-      const length=Math.min(BLOCK_BYTES,manifest.size-offset);
-      await waitForChange(()=>!a.paused&&offset+length-a.durable<=a.credit,this.changes,a.abort.signal);this.current(a);
-      const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());this.current(a);if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');
-      this.setMemory('send-block',bytes.length);
-      try{
-        const sha256=await digestBlock(bytes);this.current(a);this.control({type:'BLOCK_BEGIN',...this.identity(a),index,offset,length,sha256});
-        for(let position=0;position<length;position+=ceiling){
-          await waitForChange(()=>!a.paused,this.changes,a.abort.signal);this.current(a);
-          const size=Math.min(ceiling,length-position);
-          if(this.deps.channel.bufferedAmount+size+64>HIGH_WATER){this.metrics.bufferWaits++;await waitForLowWater(this.deps.channel,a.abort.signal);this.current(a);}
-          const encoded=encodeFrame({transferId:a.id,epoch:this.deps.epoch,blockIndex:index,offset:offset+position,payload:bytes.subarray(position,position+size)},this.maxMessage);
-          this.setMemory('encoded-frame',encoded.byteLength);try{this.deps.channel.send(encoded);}finally{this.setMemory('encoded-frame',0);}
-          this.metrics.binaryFramesSent++;a.queued+=size;this.publish();
-        }
-        this.control({type:'BLOCK_END',...this.identity(a),index});
-      }finally{this.setMemory('send-block',0);}
+    a.senderHasher=createStreamingHasher();
+    try{
+      for(let offset=a.durable,index=Math.floor(a.durable/BLOCK_BYTES);offset<manifest.size;offset+=BLOCK_BYTES,index++){
+        const length=Math.min(BLOCK_BYTES,manifest.size-offset);
+        await waitForChange(()=>!a.paused&&offset+length-a.durable<=a.credit,this.changes,a.abort.signal);this.current(a);
+        const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());this.current(a);if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');
+        a.senderHasher.update(bytes);
+        this.setMemory('send-block',bytes.length);
+        try{
+          const sha256=await digestBlock(bytes);this.current(a);this.control({type:'BLOCK_BEGIN',...this.identity(a),index,offset,length,sha256});
+          for(let position=0;position<length;position+=ceiling){
+            await waitForChange(()=>!a.paused,this.changes,a.abort.signal);this.current(a);
+            const size=Math.min(ceiling,length-position);
+            if(this.deps.channel.bufferedAmount+size+64>HIGH_WATER){this.metrics.bufferWaits++;await waitForLowWater(this.deps.channel,a.abort.signal);this.current(a);}
+            const encoded=encodeFrame({transferId:a.id,epoch:this.deps.epoch,blockIndex:index,offset:offset+position,payload:bytes.subarray(position,position+size)},this.maxMessage);
+            this.setMemory('encoded-frame',encoded.byteLength);try{this.deps.channel.send(encoded);}finally{this.setMemory('encoded-frame',0);}
+            this.metrics.binaryFramesSent++;a.queued+=size;this.publish();
+          }
+          this.control({type:'BLOCK_END',...this.identity(a),index});
+        }finally{this.setMemory('send-block',0);}
+      }
+      const fullFileSha256=(a.durable>0&&a.manifest?.fullFileSha256)
+        ?a.manifest.fullFileSha256
+        :a.senderHasher.digest();
+      a.manifest={...manifest,fullFileSha256};
+      if(!a.paused)a.stage=a.durable===manifest.size?'verifying':'transferring';
+      this.publish();
+      this.control({type:'FILE_END',...this.identity(a),fullFileSha256});
+    }finally{
+      a.senderHasher?.destroy();
     }
-    if(!a.paused)a.stage=a.durable===manifest.size?'verifying':'transferring';this.publish();this.control({type:'FILE_END',...this.identity(a)});
   }
   private applyPause(a:Active,paused:boolean){a.paused=paused;a.stage=paused?'paused':a.mode==='send'&&a.queued===a.manifest!.size&&a.durable===a.manifest!.size?'verifying':'transferring';this.publish();this.changed();}
   pause(){const a=this.active;if(!a||!a.accepted||terminal(a.stage))return;this.applyPause(a,true);this.control({type:'PAUSE',...this.identity(a),paused:true});}
@@ -349,6 +386,7 @@ class Controller implements TransferController {
     const a=this.active;if(!a)return;
     if(terminal(a.stage)){this.deps.channel.close();return;}
     if(notify)try{this.control({type:'CANCEL',...this.identity(a),keepPartial});}catch{}
+    a.senderHasher?.destroy();a.receiverHasher?.destroy();
     a.cancelKeep=keepPartial;a.stage='cancelled';a.abort.abort();this.publish();this.changed();this.deps.channel.close();
     if(a.mode==='receive'&&(a.stored||a.storagePending)&&this.deps.storage.interrupt){
       a.interrupting=this.deps.storage.interrupt(a.id);await a.interrupting;a.block=undefined;this.setMemory('receive-block',0);
@@ -367,7 +405,12 @@ class Controller implements TransferController {
   private code(error:unknown){const value=error instanceof Error?error.message:'';return /^[A-Z][A-Z0-9_]{0,63}$/.test(value)?value:'TRANSFER_FAILED';}
   private fail(code:string,notify=true){
     const a=this.active;if(this.disposed||a&&terminal(a.stage))return;
-    if(a){a.stage='failed';a.abort.abort();if(notify)try{this.control({type:'ERROR',...this.identity(a),code});}catch{}this.publish();if(a.stored)void this.deps.storage.setStage(a.id,'failed').then(()=>this.deps.storage.close(a.id)).catch(()=>{});}
+    if(a){
+      a.senderHasher?.destroy();a.receiverHasher?.destroy();
+      a.stage='failed';a.abort.abort();
+      if(notify)try{this.control({type:'ERROR',...this.identity(a),code});}catch{}
+      this.publish();if(a.stored)void this.deps.storage.setStage(a.id,'failed').then(()=>this.deps.storage.close(a.id)).catch(()=>{});
+    }
     this.lifetime.abort(new Error(code));this.changed();
     this.progressPublisher.stop();
     this.deps.channel.close();
@@ -381,10 +424,13 @@ class Controller implements TransferController {
     }
     this.lifetime.abort(new Error('CHANNEL_CLOSED'));
     this.changed();
-    const a=this.active;if(!a||terminal(a.stage))return;a.paused=true;a.stage='paused';a.abort.abort(new Error('CHANNEL_CLOSED'));this.publish();this.changed();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});
+    const a=this.active;if(!a||terminal(a.stage))return;
+    a.senderHasher?.destroy();a.receiverHasher?.destroy();
+    a.paused=true;a.stage='paused';a.abort.abort(new Error('CHANNEL_CLOSED'));this.publish();this.changed();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});
   };
   dispose(){
     if(this.disposed)return;this.disposed=true;this.clearProtocolTimers();if(this.waiting)clearTimeout(this.waiting.timer);this.waiting=undefined;
+    this.active?.senderHasher?.destroy();this.active?.receiverHasher?.destroy();
     this.active?.abort.abort(new Error('TRANSFER_DISPOSED'));this.lifetime.abort();this.changed();
     this.progressPublisher.stop();
     this.deps.channel.removeEventListener('message',this.message);this.deps.channel.removeEventListener('close',this.closed);this.deps.channel.removeEventListener('error',this.closed);
