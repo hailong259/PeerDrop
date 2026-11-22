@@ -50,6 +50,7 @@ interface Active {
   resuming?:boolean;record?:TransferRecord;
   storagePending?:boolean;cancelKeep?:boolean;cleanup?:Promise<void>;interrupting?:Promise<void>;
   senderHasher?:StreamingHasher;receiverHasher?:StreamingHasher;
+  resumeHashPromise?:Promise<string>;
 }
 type PermitMessage=Extract<ControlMessage,{type:'FILE_OFFER'|'RESUME_OFFER'|'RESUME_ACCEPT'}>;
 const terminal=(stage:TransferStage)=>['verified','saved','export-pending','cancelled','failed'].includes(stage);
@@ -75,10 +76,17 @@ class Controller implements TransferController {
     this.ensureAuthority();a.file=file;a.stage='preparing';this.publish();
     try{
       await validateResumeSource(file,a.record,a.abort.signal,()=>{},this.deps.prepare?async(blob,signal,onProgress)=>(await this.deps.prepare!(blob as File,signal,onProgress)).fullFileSha256??await hashSource(blob,signal,onProgress):(blob,signal,onProgress)=>hashSource(blob,signal,onProgress,bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);}));
+      if(!a.manifest?.fullFileSha256){
+        const promise=this.deps.prepare
+          ?this.deps.prepare(file,a.abort.signal,()=>{}).then(m=>m.fullFileSha256??hashSource(file,a.abort.signal,()=>{}))
+          :hashSource(file,a.abort.signal,()=>{},bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);});
+        promise.catch(()=>{});
+        a.resumeHashPromise=promise;
+      }
       this.current(a);this.ensureAuthority();const permit=await this.deps.authorizeOffer(a.id);this.current(a);if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
       a.stage='awaiting-consent';this.publish();this.control({type:'RESUME_ACCEPT',...this.identity(a),permitId:permit.permitId,durableOffset:a.durable,creditBytes:CREDIT_BYTES});
     }catch(error){
-      if(!a.abort.signal.aborted){if(this.code(error)==='SOURCE_MISMATCH'){a.stage='awaiting-consent';a.file=undefined;this.publish();}else this.fail(this.code(error));}throw error;
+      if(!a.abort.signal.aborted){if(this.code(error)==='SOURCE_MISMATCH'){a.stage='awaiting-consent';a.file=undefined;a.resumeHashPromise=undefined;this.publish();}else this.fail(this.code(error));}throw error;
     }
   }
   handleControlEvent(event:ControlEvent){
@@ -370,7 +378,8 @@ class Controller implements TransferController {
           this.control({type:'BLOCK_END',...this.identity(a),index});
         }finally{this.setMemory('send-block',0);}
       }
-      const fullFileSha256=a.manifest?.fullFileSha256??a.senderHasher?.digest();
+      const fullFileSha256=a.manifest?.fullFileSha256??(a.resumeHashPromise?await a.resumeHashPromise:a.senderHasher?.digest());
+      this.current(a);
       if(!fullFileSha256)throw new Error('FULL_FILE_SHA_MISSING');
       a.manifest={...manifest,fullFileSha256};
       if(!a.paused)a.stage=a.durable===manifest.size?'verifying':'transferring';

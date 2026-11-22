@@ -1,6 +1,7 @@
 import {afterEach,it,expect,vi} from 'vitest';
 import {createHash} from 'node:crypto';
-import {validateResumeSource,validateResumeCheckpoint} from './resume';
+import {validateResumeSource,validateResumeCheckpoint,sameManifest} from './resume';
+import {computeFastFingerprint} from './fingerprint';
 import {hashBlobInChunks} from './hash-core';
 import type {TransferRecord} from '../storage/storage-types';
 import {fixture,file,cleanupTransfers,sessionId,epoch} from '../../../tests/unit/transfer-fixture';
@@ -18,6 +19,75 @@ it('matching_full_source_hash_accepts_changed_display_metadata',async()=>{
 it('size_mismatch_is_rejected_before_reading_source',async()=>{
   const hash=vi.fn();await expect(validateResumeSource(new File(['x'],'original.bin'),record,new AbortController().signal,()=>{},hash)).rejects.toMatchObject({code:'SOURCE_MISMATCH'});expect(hash).not.toHaveBeenCalled();
 });
+it('validates_resume_source_in_milliseconds_using_fast_fingerprint',async()=>{
+  const testFile=new File([bytes],'fast.bin',{lastModified:1});
+  const fp=await computeFastFingerprint(testFile,testFile.name,testFile.size,testFile.lastModified);
+  const slowHash=vi.fn(async()=>{
+    await new Promise(resolve=>setTimeout(resolve,100));
+    return 'slow-hash';
+  });
+  const fastRecord:TransferRecord={
+    ...record,
+    manifest:{
+      protocolVersion:2,
+      transferId:id,
+      name:testFile.name,
+      size:testFile.size,
+      fastFingerprint:fp,
+      integrityBlockSize:1048576,
+      mimeType:'',
+      lastModified:1,
+    },
+  };
+  const start=performance.now();
+  await expect(validateResumeSource(testFile,fastRecord,new AbortController().signal,()=>{},slowHash)).resolves.toBeUndefined();
+  const elapsed=performance.now()-start;
+  expect(elapsed).toBeLessThan(50);
+  expect(slowHash).not.toHaveBeenCalled();
+});
+it('rejects_resume_source_with_mismatched_fast_fingerprint_immediately',async()=>{
+  const testFile=new File([bytes],'fast.bin',{lastModified:1});
+  const fp=await computeFastFingerprint(testFile,testFile.name,testFile.size,testFile.lastModified);
+  const fastRecord:TransferRecord={
+    ...record,
+    manifest:{
+      protocolVersion:2,
+      transferId:id,
+      name:testFile.name,
+      size:testFile.size,
+      fastFingerprint:fp,
+      integrityBlockSize:1048576,
+      mimeType:'',
+      lastModified:1,
+    },
+  };
+  const changedBytes=new Uint8Array(bytes);
+  changedBytes[0]^=1;
+  const changedFile=new File([changedBytes],testFile.name,{lastModified:1});
+  await expect(validateResumeSource(changedFile,fastRecord,new AbortController().signal,()=>{})).rejects.toMatchObject({code:'SOURCE_MISMATCH'});
+});
+it('same_manifest_compares_fast_fingerprint_instead_of_full_file_sha_for_protocol_v2',()=>{
+  const m1:FileManifest={
+    protocolVersion:2,
+    transferId:id,
+    size:bytes.length,
+    fastFingerprint:'f'.repeat(64),
+    integrityBlockSize:1048576,
+    name:'file.bin',
+    mimeType:'',
+    lastModified:1,
+  };
+  const m2:FileManifest={
+    ...m1,
+    fullFileSha256:'a'.repeat(64),
+  };
+  expect(sameManifest(m1,m2)).toBe(true);
+  const m3:FileManifest={
+    ...m1,
+    fastFingerprint:'e'.repeat(64),
+  };
+  expect(sameManifest(m1,m3)).toBe(false);
+});
 it('resume_rejects_unaligned_unsafe_or_inconsistent_checkpoint',()=>{
   expect(()=>validateResumeCheckpoint(record)).not.toThrow();
   for(const checkpoint of [{durableOffset:3,nextBlockIndex:1},{durableOffset:Number.MAX_SAFE_INTEGER+1,nextBlockIndex:1},{durableOffset:1048576,nextBlockIndex:2}])expect(()=>validateResumeCheckpoint({...record,checkpoint})).toThrow('CHECKPOINT_INVALID');
@@ -27,6 +97,31 @@ it('resumes_only_reverified_contiguous_prefix',async()=>{
   await vi.waitFor(()=>expect(f.resumeOffers).toHaveLength(1));await f.sender.resume(new File([bytes],'renamed.bin',{lastModified:99}),f.resumeOffers[0]);
   await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
   expect(f.target.record!.checkpoint.durableOffset).toBe(bytes.length);expect(f.sender.metrics.binaryFramesSent).toBe(1);
+});
+it('resumes_v2_transfer_with_fast_fingerprint_and_background_hash',async()=>{
+  const f=fixture();
+  const testFile=new File([bytes],'v2-resume.bin',{lastModified:1});
+  const fp=await computeFastFingerprint(testFile,testFile.name,testFile.size,testFile.lastModified);
+  const v2Record:TransferRecord={
+    ...record,
+    manifest:{
+      protocolVersion:2,
+      transferId:id,
+      size:bytes.length,
+      fastFingerprint:fp,
+      integrityBlockSize:1048576,
+      name:testFile.name,
+      mimeType:'',
+      lastModified:1,
+    },
+  };
+  f.target.seed(v2Record,bytes.slice(0,1048576));
+  await f.receiver.requestResume(v2Record);
+  await vi.waitFor(()=>expect(f.resumeOffers).toHaveLength(1));
+  await f.sender.resume(testFile,f.resumeOffers[0]);
+  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  expect(f.target.record!.checkpoint.durableOffset).toBe(bytes.length);
+  expect(f.target.record!.manifest.fullFileSha256).toBe(createHash('sha256').update(bytes).digest('hex'));
 });
 it('recovery_resets_uncommitted_progress',async()=>{
   const f=fixture();f.target.seed(record,bytes.slice(0,1048576));

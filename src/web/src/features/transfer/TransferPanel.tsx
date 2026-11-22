@@ -19,7 +19,7 @@ export function TransferPanel({controller,resumeRequest,progress,fileName,direct
     {storageError&&<p role="alert" className="error" data-error-code={storageError}>{storageError==='PROTOCOL_UNSUPPORTED'
       ?'Hai thiết bị đang dùng phiên bản không tương thích. Hãy tải lại PeerDrop trên cả hai thiết bị.'
       :'Trình duyệt chưa thể lưu file để tiếp tục an toàn. Hãy kiểm tra quyền lưu trữ.'}</p>}
-    {resumeSource&&<div className="consent" data-testid="resume-source-request"><h3>Thiết bị còn lại muốn tiếp tục nhận file</h3><p className="filename">{resumeRequest.manifest.name}</p><p>Chọn lại file nguồn. Toàn bộ SHA-256 sẽ được kiểm tra trước khi truyền tiếp từ {formatBytes(resumeRequest.checkpoint.durableOffset)}.</p></div>}
+    {resumeSource&&<div className="consent" data-testid="resume-source-request"><h3>Thiết bị còn lại muốn tiếp tục nhận file</h3><p className="filename">{resumeRequest.manifest.name}</p><p>Chọn lại file nguồn. Vân tay file sẽ được kiểm tra trước khi truyền tiếp từ {formatBytes(resumeRequest.checkpoint.durableOffset)}.</p></div>}
     {resumeSource&&<>
       <label>Chọn file<input type="file" aria-label="Chọn file" disabled={!controller||!dataOpen||!chooseResume||!canOffer} onChange={event=>{setFile(event.target.files?.[0]??null);setError('');}}/></label>
       {file&&<p className="filename">{file.name} · {formatBytes(file.size)}</p>}
