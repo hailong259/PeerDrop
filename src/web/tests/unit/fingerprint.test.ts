@@ -22,6 +22,20 @@ describe('Fast Fingerprint', () => {
 
     const fpChangedTime = await computeFastFingerprint(blob, 'small.bin', bytes.length, 99999);
     expect(fp).not.toBe(fpChangedTime);
+
+    const fpChangedSize = await computeFastFingerprint(blob, 'small.bin', bytes.length + 1, 12345);
+    expect(fp).not.toBe(fpChangedSize);
+  });
+
+  it('handles boundary sizes around 2MB correctly', async () => {
+    const twoMb = 2 * 1048576;
+    const boundaryBlob = new Blob([new Uint8Array(10)]);
+    const fp2Mb = await computeFastFingerprint(boundaryBlob, 'boundary.bin', twoMb, 1000);
+    expect(fp2Mb).toHaveLength(64);
+
+    const fp2MbPlusOne = await computeFastFingerprint(boundaryBlob, 'boundary.bin', twoMb + 1, 1000);
+    expect(fp2MbPlusOne).toHaveLength(64);
+    expect(fp2Mb).not.toBe(fp2MbPlusOne);
   });
 
   it('computes fingerprint for file > 2MB using head and tail slices', async () => {

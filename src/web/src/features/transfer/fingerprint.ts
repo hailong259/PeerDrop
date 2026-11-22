@@ -9,18 +9,21 @@ export async function computeFastFingerprint(
   size: number,
   lastModified: number
 ): Promise<string> {
+  const actualSize = Number.isSafeInteger(size) && size >= 0 ? size : file.size;
   const hasher = sha256.create();
-  const meta = new TextEncoder().encode(`${name}\0${size}\0${lastModified}\0`);
+  const meta = new TextEncoder().encode(`${name}\0${actualSize}\0${lastModified}\0`);
   hasher.update(meta);
 
-  if (size <= 2 * SLICE_SIZE) {
+  if (actualSize <= 2 * SLICE_SIZE) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     hasher.update(bytes);
   } else {
-    const head = new Uint8Array(await file.slice(0, SLICE_SIZE).arrayBuffer());
-    const tail = new Uint8Array(await file.slice(size - SLICE_SIZE, size).arrayBuffer());
-    hasher.update(head);
-    hasher.update(tail);
+    const [headBuf, tailBuf] = await Promise.all([
+      file.slice(0, SLICE_SIZE).arrayBuffer(),
+      file.slice(actualSize - SLICE_SIZE, actualSize).arrayBuffer()
+    ]);
+    hasher.update(new Uint8Array(headBuf));
+    hasher.update(new Uint8Array(tailBuf));
   }
 
   return bytesToHex(hasher.digest());
