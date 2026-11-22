@@ -41,7 +41,7 @@ export class OpfsClient implements StoragePort {
     return this.call<Checkpoint>('commitBlock',[id,index,owned,hash],[owned.buffer as ArrayBuffer]);
   }
   recover(id:string){return this.call<TransferRecord>('recover',[id]);}
-  verify(id:string){return this.call<boolean>('verify',[id]);}
+  verify(id:string,expectedSha256?:string,computedSha256?:string){return this.call<boolean>('verify',[id,expectedSha256,computedSha256]);}
   getFile(id:string){return this.call<File>('getFile',[id]);}
   get(id:string){return this.call<TransferRecord|null>('get',[id]);}
   setStage(id:string,stage:TransferStage){return this.call<TransferRecord>('setStage',[id,stage]);}

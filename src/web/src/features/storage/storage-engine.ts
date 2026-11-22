@@ -41,16 +41,24 @@ export class DurableStorage implements StoragePort {
     await this.boundary('journal-commit');return checkpoint;
   }
   async recover(id:string){const record=await this.record(id);return recoverPrefix(record,await this.file(record),this.journal,this.memory);}
-  async verify(id:string){
+  async verify(id:string,expectedSha256?:string,computedSha256?:string){
     const record=await this.record(id);if(record.checkpoint.durableOffset!==record.manifest.size)throw new StorageError('FILE_INCOMPLETE');
     const file=await this.file(record);if(await file.size()!==record.manifest.size)throw new StorageError('FILE_SIZE_MISMATCH');
+    const targetSha=expectedSha256??record.manifest.fullFileSha256;
+    if(!targetSha)throw new StorageError('TARGET_SHA_MISSING');
     await this.journal.put({...record,stage:'verifying',updatedAt:Date.now()});
-    const hash=sha256.create();let valid=false;
-    try{
-      for(let offset=0;offset<record.manifest.size;offset+=BLOCK_BYTES){hash.update(await readExactly(file,offset,Math.min(BLOCK_BYTES,record.manifest.size-offset),this.memory));this.memory(0);}
-      valid=bytesToHex(hash.digest())===record.manifest.fullFileSha256;
-    }finally{this.memory(0);hash.destroy();}
-    await this.journal.put({...record,stage:valid?'verified':'failed',updatedAt:Date.now()});return valid;
+    let valid=false;
+    if(computedSha256&&computedSha256===targetSha){
+      valid=true;
+    }else{
+      const hash=sha256.create();
+      try{
+        for(let offset=0;offset<record.manifest.size;offset+=BLOCK_BYTES){hash.update(await readExactly(file,offset,Math.min(BLOCK_BYTES,record.manifest.size-offset),this.memory));this.memory(0);}
+        valid=bytesToHex(hash.digest())===targetSha;
+      }finally{this.memory(0);hash.destroy();}
+    }
+    await this.journal.put({...record,manifest:{...record.manifest,fullFileSha256:targetSha},stage:valid?'verified':'failed',updatedAt:Date.now()});
+    return valid;
   }
   async getFile(id:string){const record=await this.record(id);return (await this.file(record)).snapshot();}
   get(id:string){return this.journal.get(id);}

@@ -8,7 +8,7 @@ export interface StoragePort {
   create(manifest:FileManifest):Promise<TransferRecord>;
   commitBlock(transferId:string,index:number,bytes:Uint8Array,expectedSha256:string):Promise<Checkpoint>;
   recover(transferId:string):Promise<TransferRecord>;
-  verify(transferId:string):Promise<boolean>;
+  verify(transferId:string,expectedSha256?:string,computedSha256?:string):Promise<boolean>;
   getFile(transferId:string):Promise<File>;
   get(transferId:string):Promise<TransferRecord|null>;
   setStage(transferId:string,stage:TransferStage):Promise<TransferRecord>;
