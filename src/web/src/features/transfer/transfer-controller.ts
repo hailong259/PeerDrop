@@ -76,7 +76,7 @@ class Controller implements TransferController {
     this.ensureAuthority();a.file=file;a.stage='preparing';this.publish();
     try{
       await validateResumeSource(file,a.record,a.abort.signal,()=>{},this.deps.prepare?async(blob,signal,onProgress)=>(await this.deps.prepare!(blob as File,signal,onProgress)).fullFileSha256??await hashSource(blob,signal,onProgress):(blob,signal,onProgress)=>hashSource(blob,signal,onProgress,bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);}));
-      if(!a.manifest?.fullFileSha256){
+      if(!a.manifest?.fullFileSha256&&a.durable>0){
         const promise=this.deps.prepare
           ?this.deps.prepare(file,a.abort.signal,()=>{}).then(m=>m.fullFileSha256??hashSource(file,a.abort.signal,()=>{}))
           :hashSource(file,a.abort.signal,()=>{},bytes=>{this.metrics.maxHashBufferBytes=Math.max(this.metrics.maxHashBufferBytes,bytes);this.setMemory('hash-read',bytes);});
