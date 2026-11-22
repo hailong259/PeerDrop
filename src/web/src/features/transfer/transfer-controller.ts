@@ -298,7 +298,8 @@ class Controller implements TransferController {
         a.accepted=true;a.credit=message.creditBytes;a.stage='transferring';this.publish();
         void this.send(a).catch(error=>{if(!a.abort.signal.aborted)this.fail(this.code(error));});return;
       }
-      case 'FILE_REJECT':a.stage='cancelled';a.abort.abort();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});return;
+      case 'FILE_REJECT':
+        a.stage='cancelled';a.abort.abort();a.senderHasher?.destroy();a.receiverHasher?.destroy();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});return;
       case 'BLOCK_BEGIN':
         if(a.mode!=='receive'||!a.accepted||a.block)throw new Error('DATA_BEFORE_CONSENT');
         a.block=new ReceiveBlock(message.index,message.offset,message.length,message.sha256,a.manifest!,a.durable);this.setMemory('receive-block',message.length);return;
@@ -346,13 +347,15 @@ class Controller implements TransferController {
   }
   private async send(a:Active){
     const manifest=a.manifest!,file=a.file!;const ceiling=payloadCeiling(this.maxMessage);
-    a.senderHasher=createStreamingHasher();
+    if(a.durable===0){
+      a.senderHasher=createStreamingHasher();
+    }
     try{
       for(let offset=a.durable,index=Math.floor(a.durable/BLOCK_BYTES);offset<manifest.size;offset+=BLOCK_BYTES,index++){
         const length=Math.min(BLOCK_BYTES,manifest.size-offset);
         await waitForChange(()=>!a.paused&&offset+length-a.durable<=a.credit,this.changes,a.abort.signal);this.current(a);
         const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());this.current(a);if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');
-        a.senderHasher.update(bytes);
+        a.senderHasher?.update(bytes);
         this.setMemory('send-block',bytes.length);
         try{
           const sha256=await digestBlock(bytes);this.current(a);this.control({type:'BLOCK_BEGIN',...this.identity(a),index,offset,length,sha256});
@@ -367,9 +370,8 @@ class Controller implements TransferController {
           this.control({type:'BLOCK_END',...this.identity(a),index});
         }finally{this.setMemory('send-block',0);}
       }
-      const fullFileSha256=(a.durable>0&&a.manifest?.fullFileSha256)
-        ?a.manifest.fullFileSha256
-        :a.senderHasher.digest();
+      const fullFileSha256=a.manifest?.fullFileSha256??a.senderHasher?.digest();
+      if(!fullFileSha256)throw new Error('FULL_FILE_SHA_MISSING');
       a.manifest={...manifest,fullFileSha256};
       if(!a.paused)a.stage=a.durable===manifest.size?'verifying':'transferring';
       this.publish();
