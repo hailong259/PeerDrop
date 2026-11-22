@@ -4,7 +4,7 @@ import type {BatchMessage} from './batch-types';
 import {parseTextValue} from './text-protocol';
 import type {TextMessage} from './text-protocol';
 import {BLOCK_BYTES,CONTROL_BYTES,CREDIT_BYTES,byteString,exactKeys,isObject,isSha256,isUint,isUuid,requireProtocol} from './protocol-validation';
-export interface FileManifest {protocolVersion:1;transferId:string;size:number;fullFileSha256:string;integrityBlockSize:1048576;name:string;mimeType:string;lastModified:number}
+export interface FileManifest {protocolVersion:1|2;transferId:string;size:number;fastFingerprint:string;fullFileSha256?:string;integrityBlockSize:1048576;name:string;mimeType:string;lastModified:number}
 export interface DataFrame {transferId:string;epoch:string;blockIndex:number;offset:number;payload:Uint8Array}
 export interface FrameLimits {transferId:string;epoch:string;fileSize:number;maxMessageBytes:number}
 export type TransferStage='idle'|'preparing'|'awaiting-consent'|'transferring'|'recovering'|'paused'|'verifying'|'verified'|'exporting'|'export-pending'|'saved'|'cancelled'|'failed';
@@ -24,7 +24,8 @@ export type ControlMessage=
   |(FileIdentity&{type:'BLOCK_END';index:number})
   |(FileIdentity&{type:'CHECKPOINT_ACK';durableOffset:number;creditBytes:number})
   |(FileIdentity&{type:'TRANSFER_PROGRESS';bytesReceived:number;durableOffset:number;totalBytes:number;stage:TransferStage})
-  |(FileIdentity&{type:'FILE_END'|'FILE_VERIFIED'})
+  |(FileIdentity&{type:'FILE_END';fullFileSha256:string})
+  |(FileIdentity&{type:'FILE_VERIFIED'})
   |(FileIdentity&{type:'PAUSE';paused:boolean})
   |(FileIdentity&{type:'CANCEL';keepPartial:boolean})
   |(FileIdentity&{type:'ERROR';code:string});
@@ -57,7 +58,8 @@ export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlM
       case 'FILE_REJECT':case 'ERROR':requireProtocol(typeof value.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code));keys.push('code');break;
       case 'CANCEL':requireProtocol(typeof value.keepPartial==='boolean');keys.push('keepPartial');break;
       case 'PAUSE':requireProtocol(typeof value.paused==='boolean');keys.push('paused');break;
-      case 'FILE_END':case 'FILE_VERIFIED':break;
+      case 'FILE_END':requireProtocol(isSha256(value.fullFileSha256));keys.push('fullFileSha256');break;
+      case 'FILE_VERIFIED':break;
       default:throw new Error('PROTOCOL_UNSUPPORTED');
     }
   }

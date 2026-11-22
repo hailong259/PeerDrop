@@ -6,7 +6,7 @@ import {validateManifest} from './manifest';
 const transferId='550e8400-e29b-41d4-a716-446655440000',epoch='650e8400-e29b-41d4-a716-446655440001';
 const limits={transferId,epoch,fileSize:2*1048576,maxMessageBytes:16384};
 const frame={transferId,epoch,blockIndex:0,offset:0,payload:new Uint8Array([0,1,127,255])};
-const manifest={protocolVersion:1 as const,transferId,size:4,fullFileSha256:'a'.repeat(64),integrityBlockSize:1048576 as const,name:'Ảnh <script>.bin',mimeType:'application/octet-stream',lastModified:1};
+const manifest={protocolVersion:2 as const,transferId,size:4,fastFingerprint:'b'.repeat(64),fullFileSha256:'a'.repeat(64),integrityBlockSize:1048576 as const,name:'Ảnh <script>.bin',mimeType:'application/octet-stream',lastModified:1};
 describe('binary protocol',()=>{
   it('round_trips_binary_uuid_and_absolute_offset',()=>{
     const input={...frame,blockIndex:1,offset:1048576+19};
@@ -67,15 +67,44 @@ describe('bounded control and manifest',()=>{
     expect(()=>validateManifest({...manifest,mimeType:'x'.repeat(257)})).toThrow();
     expect(()=>validateManifest({...manifest,size:Number.MAX_SAFE_INTEGER+1})).toThrow();
     expect(()=>validateManifest({...manifest,fullFileSha256:'wrong'})).toThrow();
+    expect(()=>validateManifest({...manifest,fastFingerprint:'wrong'})).toThrow();
     expect(()=>validateManifest({...manifest,integrityBlockSize:2})).toThrow();
     expect(()=>parseControl(serializeControl(offer).replace('"size":4','"size":-1'))).toThrow();
+  });
+  it('validates_manifest_with_fast_fingerprint_and_optional_sha256',()=>{
+    const v2Manifest={
+      protocolVersion:2 as const,
+      transferId,
+      size:10,
+      fastFingerprint:'b'.repeat(64),
+      integrityBlockSize:1048576 as const,
+      name:'test.bin',
+      mimeType:'application/octet-stream',
+      lastModified:123
+    };
+    expect(validateManifest(v2Manifest)).toEqual(v2Manifest);
+    const v1Manifest={...v2Manifest,protocolVersion:1 as const,fullFileSha256:'c'.repeat(64)};
+    expect(validateManifest(v1Manifest)).toEqual(v1Manifest);
+    const invalidVersion={...v2Manifest,protocolVersion:3};
+    expect(()=>validateManifest(invalidVersion)).toThrow();
+    const missingFp={...v2Manifest};
+    delete (missingFp as Record<string,unknown>).fastFingerprint;
+    expect(()=>validateManifest(missingFp)).toThrow();
+  });
+  it('validates_FILE_END_requires_valid_fullFileSha256',()=>{
+    const validFileEnd={type:'FILE_END' as const,epoch,transferId,fullFileSha256:'d'.repeat(64)};
+    expect(parseControl(JSON.stringify(validFileEnd))).toEqual(validFileEnd);
+    expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId,fullFileSha256:'short'}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId,fullFileSha256:'d'.repeat(64),extra:1}))).toThrow();
   });
   it('rejects_invalid_control_offsets_stages_and_extra_fields',()=>{
     for(const value of [
       {type:'CHECKPOINT_ACK',epoch,transferId,durableOffset:-1,creditBytes:4194304},
       {type:'BLOCK_BEGIN',epoch,transferId,index:0,offset:0,length:1048577,sha256:'a'.repeat(64)},
       {type:'TRANSFER_PROGRESS',epoch,transferId,stage:'saved-ish',bytesReceived:4,durableOffset:4,totalBytes:4},
-      {type:'FILE_END',epoch,transferId,cookie:'secret'}
+      {type:'FILE_END',epoch,transferId,fullFileSha256:'d'.repeat(64),cookie:'secret'},
+      {type:'FILE_END',epoch,transferId}
     ])expect(()=>parseControl(JSON.stringify(value))).toThrow();
   });
 });
