@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {encodeFrame,decodeFrame,payloadCeiling} from './framing';
 import {parseControl,serializeControl} from './protocol-types';
-import {validateManifest} from './manifest';
+import {validateManifest,prepareManifest} from './manifest';
 
 const transferId='550e8400-e29b-41d4-a716-446655440000',epoch='650e8400-e29b-41d4-a716-446655440001';
 const limits={transferId,epoch,fileSize:2*1048576,maxMessageBytes:16384};
@@ -97,6 +97,34 @@ describe('bounded control and manifest',()=>{
     expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId}))).toThrow();
     expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId,fullFileSha256:'short'}))).toThrow();
     expect(()=>parseControl(JSON.stringify({type:'FILE_END',epoch,transferId,fullFileSha256:'d'.repeat(64),extra:1}))).toThrow();
+  });
+  it('validates_FILE_VERIFIED_message',()=>{
+    const verified={type:'FILE_VERIFIED' as const,epoch,transferId};
+    expect(parseControl(JSON.stringify(verified))).toEqual(verified);
+    expect(()=>parseControl(JSON.stringify({...verified,extra:true}))).toThrow();
+  });
+  it('prepareManifest_generates_valid_v2_manifest_with_fastFingerprint',async()=>{
+    const file=new File(['test content for manifest generation'],'sample.txt',{type:'text/plain',lastModified:1700000000});
+    const m=await prepareManifest(file);
+    expect(m.protocolVersion).toBe(2);
+    expect(m.name).toBe('sample.txt');
+    expect(m.size).toBe(file.size);
+    expect(m.fastFingerprint).toHaveLength(64);
+    expect(m.fullFileSha256).toBeUndefined();
+    expect(validateManifest(m)).toEqual(m);
+  });
+  it('validates_legacy_v1_manifest_without_fastFingerprint',()=>{
+    const legacyV1={
+      protocolVersion:1 as const,
+      transferId,
+      size:4,
+      fullFileSha256:'a'.repeat(64),
+      integrityBlockSize:1048576 as const,
+      name:'legacy.bin',
+      mimeType:'application/octet-stream',
+      lastModified:1
+    };
+    expect(validateManifest(legacyV1)).toEqual(legacyV1);
   });
   it('rejects_invalid_control_offsets_stages_and_extra_fields',()=>{
     for(const value of [

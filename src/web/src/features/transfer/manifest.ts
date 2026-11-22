@@ -4,8 +4,12 @@ import {computeFastFingerprint} from './fingerprint';
 
 export function validateManifest(value:unknown):FileManifest{
   requireProtocol(isObject(value));
-  const keys=['protocolVersion','transferId','size','fastFingerprint','integrityBlockSize','name','mimeType','lastModified'];
-  if(value.fullFileSha256!==undefined){
+  const keys=['protocolVersion','transferId','size','integrityBlockSize','name','mimeType','lastModified'];
+  if(value.protocolVersion===2||value.fastFingerprint!==undefined){
+    keys.push('fastFingerprint');
+    requireProtocol(isSha256(value.fastFingerprint));
+  }
+  if(value.fullFileSha256!==undefined||value.protocolVersion===1){
     keys.push('fullFileSha256');
     requireProtocol(isSha256(value.fullFileSha256));
   }
@@ -16,7 +20,6 @@ export function validateManifest(value:unknown):FileManifest{
     isUuid(value.transferId)&&
     isUint(value.size)&&
     Math.ceil(value.size/BLOCK_BYTES)<=0x100000000&&
-    isSha256(value.fastFingerprint)&&
     byteString(value.name,1024)&&
     byteString(value.mimeType,256)&&
     isUint(value.lastModified)
