@@ -5,6 +5,7 @@ import type {SessionView} from '../../src/features/pairing/session-types';
 import {PeerConnectionController} from '../../src/features/connection/peer-connection';
 import type {ConnectionState} from '../../src/features/connection/connection-types';
 import {prepareManifest} from '../../src/features/transfer/manifest';
+import {hashSource} from '../../src/features/transfer/hashing';
 import {storageHost} from './storage-host';
 import {transferHost} from './transfer-host';
 import {exportHost} from './export-host';
@@ -15,7 +16,8 @@ const harness={ready:true,control:undefined as undefined|{api:SessionClient;sign
   async hashInput(id:string,abort=false){
     const file=(document.getElementById(id) as HTMLInputElement).files![0];const controller=new AbortController();const progress:number[]=[];
     try{
-      const manifest=await prepareManifest(file,controller.signal,bytes=>{progress.push(bytes);if(abort&&bytes>0)controller.abort();});
+      const manifest=await prepareManifest(file);
+      manifest.fullFileSha256=await hashSource(file,controller.signal,bytes=>{progress.push(bytes);if(abort&&bytes>0)controller.abort();});
       return {manifest,progress};
     }catch(error){if(abort&&(error as Error).name==='AbortError')return {aborted:true};throw error;}
   },
@@ -44,7 +46,7 @@ const harness={ready:true,control:undefined as undefined|{api:SessionClient;sign
       },
       onState:(state,reason)=>{rtc.state=state;rtc.reason=reason;},onChannel:(channel,epoch)=>{
         rtc.channel=channel;rtc.epoch=epoch;
-        channel.addEventListener('message',event=>{if(!rtc.recordMessages)return;rtc.received.push(typeof event.data==='string'?event.data:Array.from(new Uint8Array(event.data)));if(rtc.received.length>32)rtc.received.shift();});
+        channel.onmessage=event=>{if(!rtc.recordMessages)return;rtc.received.push(typeof event.data==='string'?event.data:Array.from(new Uint8Array(event.data)));if(rtc.received.length>32)rtc.received.shift();};
       }
     });
     await rtc.controller.connect();

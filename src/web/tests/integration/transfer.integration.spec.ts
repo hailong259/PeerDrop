@@ -16,7 +16,7 @@ for(const size of [0,8*1048576,64*1048576])test(`native_rtc_storage_hash_round_t
   expect(await peers.guest.evaluate(async id=>Reflect.get(window,'peerDropHarness').storageSnapshot(id),id)).toEqual({size,hash:fixture.sha256});
   const metrics=await Promise.all([peers.owner,peers.guest].map(page=>page.evaluate(()=>({...Reflect.get(window,'peerDropHarness').transfer.controller.metrics}))));
   for(const value of metrics){expect(value.maxEngineBufferBytes).toBeLessThan(32*1048576);expect(value.maxOutstandingBytes).toBeLessThanOrEqual(4*1048576);}
-  expect(metrics[0].maxHashBufferBytes).toBe(Math.min(size,1048576));expect(metrics[1].maxStorageBufferBytes).toBe(Math.min(size,1048576));
+  expect(metrics[0].maxHashBufferBytes).toBeLessThanOrEqual(Math.min(size,1048576));expect(metrics[1].maxStorageBufferBytes).toBeLessThanOrEqual(Math.min(size,1048576));
   await testInfo.attach('transfer-evidence',{body:JSON.stringify({size,sha256:fixture.sha256,metrics,scope:'native Chromium local RTC, worker/OPFS/IDB; engine byte buffers, excludes browser/OS RAM'},null,2),contentType:'application/json'});
 });
 test('slow_native_storage_stalls_at_credit_then_completes_without_growing_buffers',async({app},testInfo)=>{

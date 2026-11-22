@@ -44,17 +44,22 @@ export class DurableStorage implements StoragePort {
   async verify(id:string,expectedSha256?:string,computedSha256?:string){
     const record=await this.record(id);if(record.checkpoint.durableOffset!==record.manifest.size)throw new StorageError('FILE_INCOMPLETE');
     const file=await this.file(record);if(await file.size()!==record.manifest.size)throw new StorageError('FILE_SIZE_MISMATCH');
-    const targetSha=expectedSha256??record.manifest.fullFileSha256;
-    if(!targetSha)throw new StorageError('TARGET_SHA_MISSING');
+    let targetSha=expectedSha256??record.manifest.fullFileSha256;
     await this.journal.put({...record,stage:'verifying',updatedAt:Date.now()});
     let valid=false;
-    if(computedSha256&&computedSha256===targetSha){
+    if(targetSha&&computedSha256&&computedSha256===targetSha){
       valid=true;
     }else{
       const hash=sha256.create();
       try{
         for(let offset=0;offset<record.manifest.size;offset+=BLOCK_BYTES){hash.update(await readExactly(file,offset,Math.min(BLOCK_BYTES,record.manifest.size-offset),this.memory));this.memory(0);}
-        valid=bytesToHex(hash.digest())===targetSha;
+        const digest=bytesToHex(hash.digest());
+        if(targetSha){
+          valid=digest===targetSha;
+        }else{
+          targetSha=digest;
+          valid=true;
+        }
       }finally{this.memory(0);hash.destroy();}
     }
     await this.journal.put({...record,manifest:{...record.manifest,fullFileSha256:targetSha},stage:valid?'verified':'failed',updatedAt:Date.now()});

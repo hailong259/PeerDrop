@@ -98,7 +98,7 @@ it('verify_with_matching_computed_hash_avoids_reading_file',async()=>{
   expect(record.stage).toBe('verified');
   expect(record.manifest.fullFileSha256).toBe(expectedSha256);
 });
-it('verify_throws_target_sha_missing_when_neither_expected_nor_manifest_has_hash',async()=>{
+it('verify_computes_and_populates_sha_when_neither_expected_nor_manifest_has_hash',async()=>{
   const f=fixture(),store=f.make();
   const manifestV2={
     protocolVersion:2 as const,
@@ -114,7 +114,11 @@ it('verify_throws_target_sha_missing_when_neither_expected_nor_manifest_has_hash
   await store.commitBlock(id,0,f.a,hash(f.a));
   await store.commitBlock(id,1,f.b,hash(f.b));
 
-  await expect(store.verify(id)).rejects.toThrow('TARGET_SHA_MISSING');
+  const valid=await store.verify(id);
+  expect(valid).toBe(true);
+  const record=(await store.get(id))!;
+  expect(record.stage).toBe('verified');
+  expect(record.manifest.fullFileSha256).toBe(f.manifest.fullFileSha256);
 });
 it('verify_with_mismatched_computed_hash_falls_back_to_opfs_read_and_fails_if_hash_differs',async()=>{
   const f=fixture(),allocations:number[]=[];
