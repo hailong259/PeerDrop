@@ -196,7 +196,15 @@ class Controller implements TransferController {
       if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
       await this.waitForProtocol(a.abort.signal);this.current(a);
       a.stage='awaiting-consent';this.publish();this.control({type:'FILE_OFFER',epoch:this.deps.epoch,manifest:a.manifest,permitId:permit.permitId});
-    }catch(error){if(!a.abort.signal.aborted)this.fail(this.code(error));throw error;}
+    }catch(error){
+      if(!a.abort.signal.aborted){
+        a.stage='failed';
+        a.senderHasher?.destroy();
+        a.abort.abort();
+        this.publish();
+      }
+      throw error;
+    }
   }
   private validPermit(permit:TransferPermit,id:string,outgoing:boolean){
     const identity=this.deps.authorization;

@@ -152,3 +152,27 @@ it('receiver_fails_with_file_hash_mismatch_on_tampered_file_end',async()=>{
   const errorMessage=f.b.controls.map(c=>JSON.parse(c)).find(c=>c.type==='ERROR');
   expect(errorMessage?.code).toBe('FILE_HASH_MISMATCH');
 });
+
+it('failed_manifest_preparation_does_not_close_channel_or_break_future_transfers',async()=>{
+  const f=fixture();
+  const badFile={
+    name:'bad.bin',
+    size:1048576,
+    lastModified:Date.now(),
+    type:'application/octet-stream',
+    arrayBuffer:async()=>{throw new Error('FILE_READ_ERROR');},
+    slice:()=>{
+      return {
+        arrayBuffer:async()=>{throw new Error('FILE_READ_ERROR');}
+      } as unknown as Blob;
+    }
+  } as unknown as File;
+
+  await expect(f.sender.offer(badFile)).rejects.toThrow();
+  expect(f.a.readyState).toBe('open');
+  expect(f.sender.progress?.stage).toBe('failed');
+
+  await f.sender.offer(file(1024));
+  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+});
+

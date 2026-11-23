@@ -65,4 +65,50 @@ describe('Fast Fingerprint', () => {
     await computeFastFingerprint(blob, 'large.bin', size, 1000);
     expect(performance.now() - start).toBeLessThan(50);
   });
+
+  it('handles non-seekable tail slice error gracefully without crashing', async () => {
+    const size = 15 * 1024 * 1024; // 15MB
+    const headBytes = new Uint8Array(1048576).fill(0x55);
+    const mockFile = {
+      size,
+      slice: (start: number, end: number) => {
+        if (start === 0) {
+          return new Blob([headBytes]);
+        }
+        // Simulate Android ContentProvider / pipe failing to seek to tail
+        return {
+          arrayBuffer: async () => {
+            throw new DOMException('The requested file could not be read', 'NotReadableError');
+          }
+        } as unknown as Blob;
+      }
+    } as unknown as Blob;
+
+    const fp = await computeFastFingerprint(mockFile, 'video.mp4', size, 12345);
+    expect(fp).toHaveLength(64);
+    expect(typeof fp).toBe('string');
+  });
+
+  it('reads slices sequentially to prevent mobile stream locking', async () => {
+    const size = 10 * 1024 * 1024; // 10MB
+    const events: string[] = [];
+
+    const mockFile = {
+      size,
+      slice: (start: number, _end: number) => {
+        const label = start === 0 ? 'head' : 'tail';
+        return {
+          arrayBuffer: async () => {
+            events.push(`start-${label}`);
+            await new Promise(r => setTimeout(r, 10));
+            events.push(`end-${label}`);
+            return new ArrayBuffer(100);
+          }
+        } as unknown as Blob;
+      }
+    } as unknown as Blob;
+
+    await computeFastFingerprint(mockFile, 'test.bin', size, 1000);
+    expect(events).toEqual(['start-head', 'end-head', 'start-tail', 'end-tail']);
+  });
 });
