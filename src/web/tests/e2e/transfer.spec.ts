@@ -19,3 +19,19 @@ test('rejecting_consent_sends_no_data_and_creates_no_partial',async({app})=>{
   await expect(peers.owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','rejected');
   expect(await peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').binary)).toBe(0);expect(await storedFile(peers.guestContext,app.origin,'fixture.bin')).toBeNull();
 });
+
+test('transfer_file_greater_than_10mb_completes_and_verifies',async({app})=>{
+  const size=15*1048576; // 15MB
+  const source=await createFileFixture(app.artifactRoot,size,'large-file.bin');
+  const peers=await pairUi(app);
+  await chooseAndOffer(peers.owner,source.path);
+  await expect(peers.guest.getByTestId('incoming-name')).toHaveText('large-file.bin');
+  await acceptBatch(peers.guest);
+  await Promise.all([peers.owner,peers.guest].map(expectVerified));
+  expect(await storedFile(peers.guestContext,app.origin,'large-file.bin')).toEqual({
+    stage:'saved',
+    size:source.size,
+    hash:source.sha256
+  });
+});
+

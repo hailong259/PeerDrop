@@ -121,6 +121,9 @@ export default function App(){
     if(cohort.current===key){
       if(!isReconnect)return;
       if(isConnecting.current)return;
+      const currentState=controller.current?.connectionState;
+      const channelOpen=activeChannel.current?.channel.readyState==='open';
+      if(currentState==='connected'&&channelOpen)return;
     }
     closeConnection();cohort.current=key;const ticket=++generation.current;
     if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
