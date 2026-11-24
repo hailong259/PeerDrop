@@ -15,15 +15,15 @@ for(const size of [0,8*1048576,64*1048576])test(`native_rtc_storage_hash_round_t
   const id=await peers.guest.evaluate(()=>Reflect.get(window,'peerDropHarness').transfer.offer.transferId);
   expect(await peers.guest.evaluate(async id=>Reflect.get(window,'peerDropHarness').storageSnapshot(id),id)).toEqual({size,hash:fixture.sha256});
   const metrics=await Promise.all([peers.owner,peers.guest].map(page=>page.evaluate(()=>({...Reflect.get(window,'peerDropHarness').transfer.controller.metrics}))));
-  for(const value of metrics){expect(value.maxEngineBufferBytes).toBeLessThan(32*1048576);expect(value.maxOutstandingBytes).toBeLessThanOrEqual(4*1048576);}
+  for(const value of metrics){expect(value.maxEngineBufferBytes).toBeLessThan(32*1048576);expect(value.maxOutstandingBytes).toBeLessThanOrEqual(8*1048576);}
   expect(metrics[0].maxHashBufferBytes).toBeLessThanOrEqual(Math.min(size,1048576));expect(metrics[1].maxStorageBufferBytes).toBeLessThanOrEqual(Math.min(size,1048576));
   await testInfo.attach('transfer-evidence',{body:JSON.stringify({size,sha256:fixture.sha256,metrics,scope:'native Chromium local RTC, worker/OPFS/IDB; engine byte buffers, excludes browser/OS RAM'},null,2),contentType:'application/json'});
 });
 test('slow_native_storage_stalls_at_credit_then_completes_without_growing_buffers',async({app},testInfo)=>{
-  const fixture=await createFileFixture(app.artifactRoot,8*1048576);const peers=await connectModulePair(app);await Promise.all([peers.owner,peers.guest].map(ready));
+  const fixture=await createFileFixture(app.artifactRoot,12*1048576);const peers=await connectModulePair(app);await Promise.all([peers.owner,peers.guest].map(ready));
   await peers.owner.evaluate(async()=>Reflect.get(window,'peerDropHarness').initTransfer());await peers.guest.evaluate(async()=>Reflect.get(window,'peerDropHarness').initTransfer({stallStorage:true}));
   await source(peers.owner,fixture.path);await peers.owner.evaluate(async()=>Reflect.get(window,'peerDropHarness').offerInput('source'));await consent(peers.guest);
-  await expect.poll(()=>peers.owner.evaluate(()=>Reflect.get(window,'peerDropHarness').transfer.controller.metrics.maxOutstandingBytes)).toBe(4*1048576);
+  await expect.poll(()=>peers.owner.evaluate(()=>Reflect.get(window,'peerDropHarness').transfer.controller.metrics.maxOutstandingBytes)).toBe(8*1048576);
   expect(await peers.guest.evaluate(()=>Reflect.get(window,'peerDropHarness').transfer.progress.durableOffset)).toBe(0);
   await peers.guest.evaluate(()=>Reflect.get(window,'peerDropHarness').releaseStorage());await Promise.all([peers.owner,peers.guest].map(verified));
   const id=await peers.guest.evaluate(()=>Reflect.get(window,'peerDropHarness').transfer.offer.transferId);

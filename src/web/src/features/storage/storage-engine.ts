@@ -7,6 +7,14 @@ import {bytesToHex} from '@noble/hashes/utils.js';
 import type {JournalPort,LockedFile,StorageIo,StorageBoundary,StoragePort,TransferRecord} from './storage-types';
 import {StorageError} from './storage-types';
 import {blockSha256,readExactly,recoverPrefix} from './recovery';
+const FLUSH_BLOCK_INTERVAL=8;
+async function hashBlock(bytes:Uint8Array):Promise<string>{
+  if(typeof crypto!=='undefined'&&crypto.subtle){
+    const view=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength&&bytes.buffer instanceof ArrayBuffer?bytes:new Uint8Array(bytes);
+    return bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256',view as Uint8Array<ArrayBuffer>)));
+  }
+  return blockSha256(bytes);
+}
 export class DurableStorage implements StoragePort {
   private files=new Map<string,LockedFile>();
   constructor(private io:StorageIo,private journal:JournalPort,private boundary:(name:StorageBoundary)=>void|Promise<void>=()=>{},private memory:(bytes:number)=>void=()=>{}){}
@@ -32,10 +40,12 @@ export class DurableStorage implements StoragePort {
   async commitBlock(id:string,index:number,bytes:Uint8Array,expectedSha256:string){
     const record=await this.record(id),offset=record.checkpoint.durableOffset;
     if(!isUint(index)||index!==record.checkpoint.nextBlockIndex||offset!==index*BLOCK_BYTES||!['transferring','paused','recovering'].includes(record.stage)||!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length!==Math.min(BLOCK_BYTES,record.manifest.size-offset))throw new StorageError('STORAGE_BLOCK_INVALID');
-    if(blockSha256(bytes)!==expectedSha256)throw new StorageError('BLOCK_HASH_MISMATCH');
+    if((await hashBlock(bytes))!==expectedSha256)throw new StorageError('BLOCK_HASH_MISMATCH');
     await this.boundary('hash');const file=await this.file(record);let written=0;
     while(written<bytes.length){const n=await file.write(bytes.subarray(written),offset+written);if(!isUint(n)||n===0||n>bytes.length-written)throw new StorageError('STORAGE_WRITE_FAILED');written+=n;}
-    await this.boundary('write-complete');await file.flush();await this.boundary('flush');
+    await this.boundary('write-complete');
+    const isLastBlock=offset+bytes.length>=record.manifest.size;
+    if(index<=1||isLastBlock||(index+1)%FLUSH_BLOCK_INTERVAL===0){await file.flush();await this.boundary('flush');}
     const checkpoint={durableOffset:offset+bytes.length,nextBlockIndex:index+1};
     await this.journal.commit({...record,checkpoint,stage:'transferring',updatedAt:Date.now()},{transferId:id,index,length:bytes.length,sha256:expectedSha256});
     await this.boundary('journal-commit');return checkpoint;

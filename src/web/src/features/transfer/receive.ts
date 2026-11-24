@@ -2,8 +2,8 @@ import {BLOCK_BYTES,CREDIT_BYTES} from './protocol-validation';
 import type {DataFrame,FileManifest} from './protocol-types';
 export class ReceiveBlock {
   readonly bytes:Uint8Array;private filled=0;
-  constructor(readonly index:number,readonly offset:number,readonly length:number,readonly hash:string,manifest:FileManifest,durableOffset:number){
-    if(index!==Math.floor(durableOffset/BLOCK_BYTES)||offset!==durableOffset||length!==Math.min(BLOCK_BYTES,manifest.size-offset)||length<=0)throw new Error('BLOCK_SEQUENCE_INVALID');
+  constructor(readonly index:number,readonly offset:number,readonly length:number,readonly hash:string,manifest:FileManifest,durableOffset:number,expectedOffset=durableOffset){
+    if(index!==Math.floor(expectedOffset/BLOCK_BYTES)||offset!==expectedOffset||length!==Math.min(BLOCK_BYTES,manifest.size-offset)||length<=0)throw new Error('BLOCK_SEQUENCE_INVALID');
     this.bytes=new Uint8Array(length);
   }
   append(frame:DataFrame,durableOffset:number){

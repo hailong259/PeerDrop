@@ -14,10 +14,12 @@ describe('binary protocol',()=>{
     expect(result).toEqual(input);
     expect(result.payload.buffer).toBeInstanceOf(ArrayBuffer);
   });
-  it('frame_total_never_exceeds_16384',()=>{
+  it('frame_total_never_exceeds_65536',()=>{
+    expect(encodeFrame({...frame,payload:new Uint8Array(65472)},65536).byteLength).toBe(65536);
+    expect(()=>encodeFrame({...frame,payload:new Uint8Array(65473)},65536)).toThrow();
     expect(encodeFrame({...frame,payload:new Uint8Array(16320)},16384).byteLength).toBe(16384);
     expect(()=>encodeFrame({...frame,payload:new Uint8Array(16321)},16384)).toThrow();
-    expect(payloadCeiling(1024)).toBe(960);expect(payloadCeiling(0)).toBe(16320);expect(payloadCeiling(Infinity)).toBe(16320);
+    expect(payloadCeiling(1024)).toBe(960);expect(payloadCeiling(0)).toBe(65472);expect(payloadCeiling(Infinity)).toBe(65472);
     expect(()=>payloadCeiling(64)).toThrow('PROTOCOL_UNSUPPORTED');
     expect(()=>encodeFrame({...frame,payload:new Uint8Array(961)},1024)).toThrow();
   });

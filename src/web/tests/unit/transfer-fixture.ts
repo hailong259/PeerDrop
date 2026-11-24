@@ -11,7 +11,7 @@ export const actorA='850e8400-e29b-41d4-a716-446655440003',actorB='950e8400-e29b
 const controllers:TransferController[]=[];
 export function cleanupTransfers(){controllers.splice(0).forEach(c=>c.dispose());}
 export class Channel extends EventTarget {
-  peer!:Channel;readyState='open';bufferedAmount=0;bufferedAmountLowThreshold=262144;autoDrain=true;corrupt=false;
+  peer!:Channel;readyState='open';bufferedAmount=0;bufferedAmountLowThreshold=524288;autoDrain=true;corrupt=false;
   controls:string[]=[];binaryCount=0;dropMessages=false;
   send(data:string|ArrayBuffer){
     if(this.readyState!=='open')throw new Error('closed');
@@ -59,15 +59,15 @@ async function prepare(file:File,signal:AbortSignal,onProgress:(n:number)=>void)
     lastModified:file.lastModified
   };
 }
-export function fixture(options:{autoAccept?:boolean;latePermit?:boolean;noProtocol?:boolean;epoch?:string;streamingOnly?:boolean}={}){
+export function fixture(options:{autoAccept?:boolean;latePermit?:boolean;noProtocol?:boolean;epoch?:string;streamingOnly?:boolean;maxMessageBytes?:number}={}){
   const a=new Channel(),b=new Channel();a.peer=b;b.peer=a;a.dropMessages=b.dropMessages=!!options.noProtocol;const source=storage(),target=storage(),offers:FileManifest[]=[];
   const resumeOffers:TransferRecord[]=[];let offline=false;
   const receivedBatch:BatchMessage[]=[];
   let sender!:TransferController,receiver!:TransferController,permit:TransferPermit|undefined,authorizations=0;
   const prep=options.streamingOnly?undefined:prepare;
-  sender=createTransferController({channel:a as unknown as RTCDataChannel,epoch:options.epoch??epoch,storage:source.api,authorization:{sessionId,localActorId:actorA,remoteActorId:actorB},prepare:prep,onResumeOffer:record=>resumeOffers.push(record),onBatchMessage:message=>receivedBatch.push(message),
+  sender=createTransferController({channel:a as unknown as RTCDataChannel,epoch:options.epoch??epoch,storage:source.api,maxMessageBytes:options.maxMessageBytes,authorization:{sessionId,localActorId:actorA,remoteActorId:actorB},prepare:prep,onResumeOffer:record=>resumeOffers.push(record),onBatchMessage:message=>receivedBatch.push(message),
     authorizeOffer:async transferId=>{authorizations++;if(offline)throw new Error('CONTROL_UNAVAILABLE');permit={permitId:randomUUID(),sessionId,senderId:actorA,receiverId:actorB,transferId,expiresAt:new Date(Date.now()+10000).toISOString()};if(!options.latePermit)receiver.onPermit(permit);return permit;},onOffer:()=>{},onProgress:()=>{}});
-  receiver=createTransferController({channel:b as unknown as RTCDataChannel,epoch:options.epoch??epoch,storage:target.api,authorization:{sessionId,localActorId:actorB,remoteActorId:actorA},prepare:prep,
+  receiver=createTransferController({channel:b as unknown as RTCDataChannel,epoch:options.epoch??epoch,storage:target.api,maxMessageBytes:options.maxMessageBytes,authorization:{sessionId,localActorId:actorB,remoteActorId:actorA},prepare:prep,
     authorizeOffer:async transferId=>{if(offline)throw new Error('CONTROL_UNAVAILABLE');const permit={permitId:randomUUID(),sessionId,senderId:actorB,receiverId:actorA,transferId,expiresAt:new Date(Date.now()+10000).toISOString()};sender.onPermit(permit);return permit;},onOffer:manifest=>{offers.push(manifest);if(options.autoAccept!==false)void receiver.accept(manifest.transferId).catch(()=>{});},onProgress:()=>{}});
   controllers.push(sender,receiver);
   return {a,b,sender,receiver,source,target,offers,resumeOffers,receivedBatch,goOffline:()=>{offline=true;},get permit(){return permit!;},get authorizations(){return authorizations;}};

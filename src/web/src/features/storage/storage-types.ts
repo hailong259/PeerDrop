@@ -3,6 +3,7 @@ export interface Checkpoint {durableOffset:number;nextBlockIndex:number}
 export interface TransferRecord {schemaVersion:1;manifest:FileManifest;checkpoint:Checkpoint;stage:TransferStage;updatedAt:number;locator:string;savedFileName?:string}
 export interface BlockRecord {transferId:string;index:number;length:number;sha256:string}
 export interface StoragePort {
+  readonly handlesStreamingHash?:boolean;
   onBuffer?(listener:(bytes:number)=>void):()=>void;
   interrupt?(transferId:string):Promise<void>;
   create(manifest:FileManifest):Promise<TransferRecord>;

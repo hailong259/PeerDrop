@@ -2,14 +2,14 @@ import {afterEach,it,expect,vi} from 'vitest';
 import {randomUUID,createHash} from 'node:crypto';
 import {fixture,file,epoch,actorA,actorB,cleanupTransfers} from '../../../tests/unit/transfer-fixture';
 afterEach(()=>{cleanupTransfers();vi.clearAllTimers();vi.useRealTimers();});
-it('slow_receiver_stops_sender_at_four_mib_outstanding',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(8*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(4*1048576));
-  expect(f.target.record!.checkpoint.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBeLessThanOrEqual(4*1048576);expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32*1048576);
+it('slow_receiver_stops_sender_at_credit_limit',async()=>{
+  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
+  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));
+  expect(f.target.record!.checkpoint.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBeLessThanOrEqual(8*1048576);expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32*1048576);
   release();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
 });
 it('high_water_waits_for_low_water_without_busy_poll',async()=>{
-  const f=fixture();f.a.autoDrain=false;await f.sender.offer(file(2*1048576));
+  const f=fixture();f.a.autoDrain=false;await f.sender.offer(file(3*1048576));
   await vi.waitFor(()=>expect(f.sender.metrics.bufferWaits).toBe(1));const sent=f.a.binaryCount;
   await Promise.resolve();expect(f.a.binaryCount).toBe(sent);f.a.autoDrain=true;f.a.drain();
   await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
@@ -60,15 +60,15 @@ it('wrong_session_sender_or_receiver_never_authorizes_consent',async()=>{
   await Promise.resolve();expect(f.offers).toHaveLength(0);f.receiver.onPermit(f.permit);await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
 });
 it('progress_packet_cannot_increase_credit_or_checkpoint',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(8*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(4*1048576));
-  f.b.send(JSON.stringify({type:'TRANSFER_PROGRESS',epoch,transferId:f.permit.transferId,bytesReceived:8*1048576,durableOffset:8*1048576,totalBytes:8*1048576,stage:'verified'}));
-  await Promise.resolve();await Promise.resolve();expect(f.sender.progress!.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBe(4*1048576);expect(f.sender.progress!.stage).toBe('transferring');
+  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
+  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));
+  f.b.send(JSON.stringify({type:'TRANSFER_PROGRESS',epoch,transferId:f.permit.transferId,bytesReceived:12*1048576,durableOffset:12*1048576,totalBytes:12*1048576,stage:'verified'}));
+  await Promise.resolve();await Promise.resolve();expect(f.sender.progress!.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBe(8*1048576);expect(f.sender.progress!.stage).toBe('transferring');
   release();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
 });
 it('approved_current_file_can_pause_and_continue_without_new_authorization',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(8*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(4*1048576));f.sender.pause();expect(f.sender.progress!.stage).toBe('paused');
+  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
+  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));f.sender.pause();expect(f.sender.progress!.stage).toBe('paused');
   release();f.sender.continueCurrent();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));expect(f.authorizations).toBe(1);
 });
 it('a_legacy_peer_never_receives_application_messages',async()=>{
@@ -174,5 +174,40 @@ it('failed_manifest_preparation_does_not_close_channel_or_break_future_transfers
 
   await f.sender.offer(file(1024));
   await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+});
+
+it('pipelines_multiple_blocks_on_receiver_even_while_first_commit_is_in_flight',async()=>{
+  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));
+  await f.sender.offer(file(4*1048576));
+  // Receiver decodes and counts received bytes for multiple blocks without blocking on block 0 commit
+  await vi.waitFor(()=>expect(f.receiver.progress?.bytesReceived).toBe(4*1048576));
+  expect(f.receiver.progress?.durableOffset).toBe(0);
+  release();
+  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+});
+
+it('negotiates_larger_frame_size_up_to_64kib_when_sctp_maxMessageSize_permits',async()=>{
+  const f=fixture({maxMessageBytes:262144});
+  await f.sender.waitForProtocol();
+  expect(f.sender.protocolMessageLimit).toBe(65536);
+  expect(f.receiver.protocolMessageLimit).toBe(65536);
+  await f.sender.offer(file(128*1024));
+  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  expect(f.a.binaryCount).toBe(3); // 128 KiB / (65536 - 64) = 2 full frames + 1 remainder frame
+});
+
+it('releases_pending_commit_memory_even_when_storage_detaches_buffer',async()=>{
+  const f=fixture();
+  const commit=f.target.api.commitBlock.bind(f.target.api);
+  f.target.api.commitBlock=async(id,index,bytes,expected)=>{
+    const copy=bytes.slice();
+    // Simulate Worker postMessage detaching the caller's ArrayBuffer
+    structuredClone(bytes.buffer,{transfer:[bytes.buffer]});
+    return commit(id,index,copy,expected);
+  };
+  await f.sender.offer(file(3*1048576));
+  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('verified'));
+  expect(f.receiver.metrics.engineBufferBytes).toBe(0);
+  expect(f.receiver.metrics.maxEngineBufferBytes).toBeLessThan(8*1048576);
 });
 

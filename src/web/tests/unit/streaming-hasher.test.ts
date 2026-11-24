@@ -1,8 +1,11 @@
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi, afterEach} from 'vitest';
 import {createHash} from 'node:crypto';
-import {createStreamingHasher} from '../../src/features/transfer/streaming-hasher';
+import {createStreamingHasher, createBackgroundStreamingHasher} from '../../src/features/transfer/streaming-hasher';
 
 describe('Streaming Hasher', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
   it('computes exact SHA-256 matching standard crypto across chunks', () => {
     const hasher = createStreamingHasher();
     const nodeCrypto = createHash('sha256');
@@ -69,5 +72,36 @@ describe('Streaming Hasher', () => {
     expect(() => {
       hasher.destroy();
     }).not.toThrow();
+  });
+
+  it('background streaming hasher delegates to Worker when available and falls back cleanly in Node', async () => {
+    const fallbackHasher = createBackgroundStreamingHasher();
+    const chunk = new Uint8Array([10, 20, 30, 40]);
+    fallbackHasher.update(chunk);
+    expect(await fallbackHasher.digest()).toBe(createHash('sha256').update(chunk).digest('hex'));
+    fallbackHasher.destroy();
+
+    const posted: unknown[] = [];
+    const terminate = vi.fn();
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      postMessage(data: unknown) {
+        posted.push(data);
+        const msg = data as { op?: string };
+        if (msg.op === 'digest') {
+          queueMicrotask(() => this.onmessage?.({ data: { hash: 'f'.repeat(64) } } as MessageEvent));
+        }
+      }
+      terminate = terminate;
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    const workerHasher = createBackgroundStreamingHasher();
+    workerHasher.update(chunk);
+    expect(await workerHasher.digest()).toBe('f'.repeat(64));
+    expect(posted.length).toBeGreaterThanOrEqual(2);
+    workerHasher.destroy();
+    expect(terminate).toHaveBeenCalledOnce();
   });
 });

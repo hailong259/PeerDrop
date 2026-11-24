@@ -3,7 +3,7 @@ import {parseBatchValue} from './batch-protocol';
 import type {BatchMessage} from './batch-types';
 import {parseTextValue} from './text-protocol';
 import type {TextMessage} from './text-protocol';
-import {BLOCK_BYTES,CONTROL_BYTES,CREDIT_BYTES,byteString,exactKeys,isObject,isSha256,isUint,isUuid,requireProtocol} from './protocol-validation';
+import {BLOCK_BYTES,CONTROL_BYTES,CREDIT_BYTES,FRAME_BYTES,byteString,exactKeys,isObject,isSha256,isUint,isUuid,requireProtocol} from './protocol-validation';
 export interface FileManifest {protocolVersion:1|2;transferId:string;size:number;fastFingerprint:string;fullFileSha256?:string;integrityBlockSize:1048576;name:string;mimeType:string;lastModified:number}
 export interface DataFrame {transferId:string;epoch:string;blockIndex:number;offset:number;payload:Uint8Array}
 export interface FrameLimits {transferId:string;epoch:string;fileSize:number;maxMessageBytes:number}
@@ -38,7 +38,7 @@ export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlM
   if(value.type.startsWith('TEXT_'))return parseTextValue(value);
   const keys=['type','epoch'];
   if(value.type==='HELLO'||value.type==='ACCEPT_PROTOCOL'){
-    requireProtocol((value.protocolVersion===1||value.protocolVersion===2)&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=16384,'PROTOCOL_UNSUPPORTED');
+    requireProtocol((value.protocolVersion===1||value.protocolVersion===2)&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=FRAME_BYTES,'PROTOCOL_UNSUPPORTED');
     keys.push('protocolVersion','maxMessageBytes','integrityBlockSize');
   }else if(value.type==='FILE_OFFER'||value.type==='RESUME_OFFER'){
     validateManifest(value.manifest);requireProtocol(isUuid(value.permitId));keys.push('manifest','permitId');

@@ -1,4 +1,4 @@
-export const HIGH_WATER=1048576,LOW_WATER=262144;
+export const HIGH_WATER=2097152,LOW_WATER=524288;
 export function waitForChange(condition:()=>boolean,events:EventTarget,signal:AbortSignal):Promise<void>{
   if(signal.aborted)return Promise.reject(signal.reason);
   if(condition())return Promise.resolve();

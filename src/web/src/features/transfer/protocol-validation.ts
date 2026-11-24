@@ -1,8 +1,8 @@
 export const BLOCK_BYTES=1048576 as const;
-export const FRAME_BYTES=16384;
+export const FRAME_BYTES=65536;
 export const HEADER_BYTES=64;
 export const CONTROL_BYTES=8192;
-export const CREDIT_BYTES=4*BLOCK_BYTES;
+export const CREDIT_BYTES=8*BLOCK_BYTES;
 export function requireProtocol(value:unknown,code='PROTOCOL_INVALID'):asserts value{if(!value)throw new Error(code);}
 export function isUint(value:unknown):value is number{return typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;}
 export function isUuid(value:unknown):value is string{return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);}

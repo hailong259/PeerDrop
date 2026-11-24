@@ -2,6 +2,7 @@ import type {FileManifest,TransferStage} from '../transfer/protocol-types';
 import type {Checkpoint,StoragePort,TransferRecord} from './storage-types';
 import {StorageError} from './storage-types';
 export class OpfsClient implements StoragePort {
+  readonly handlesStreamingHash=true;
   async interrupt(id:string):Promise<void>{
     if(this.disposed)throw new StorageError('STORAGE_CLOSED');
     this.worker.terminate();for(const pending of this.pending.values())pending.reject(new StorageError('STORAGE_INTERRUPTED'));this.pending.clear();

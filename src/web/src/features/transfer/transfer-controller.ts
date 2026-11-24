@@ -14,7 +14,8 @@ import {hashSource} from './hashing';
 import type {TransferPermit} from '../pairing/session-types';
 import type {BatchMessage} from './batch-types';
 import type {TextMessage} from './text-protocol';
-import {createStreamingHasher,type StreamingHasher} from './streaming-hasher';
+import {createBackgroundStreamingHasher,createStreamingHasher,type AsyncStreamingHasher,type StreamingHasher} from './streaming-hasher';
+const MAX_PENDING_COMMITS=4;
 export const RELAY_MAX_BYTES = 314_572_800;
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
@@ -46,10 +47,11 @@ export interface TransferController {
 interface Active {
   id:string;mode:'send'|'receive';manifest?:FileManifest;file?:File;abort:AbortController;
   stage:TransferStage;queued:number;received:number;durable:number;credit:number;
+  nextReceiveOffset:number;pendingCommits:number;pendingCommitBytes:number;commitChain:Promise<void>;
   accepted:boolean;accepting:boolean;stored:boolean;paused:boolean;block?:ReceiveBlock;
   resuming?:boolean;record?:TransferRecord;
   storagePending?:boolean;cancelKeep?:boolean;cleanup?:Promise<void>;interrupting?:Promise<void>;
-  senderHasher?:StreamingHasher;receiverHasher?:StreamingHasher;
+  senderHasher?:AsyncStreamingHasher;receiverHasher?:StreamingHasher;
   resumeHashPromise?:Promise<string>;
 }
 type PermitMessage=Extract<ControlMessage,{type:'FILE_OFFER'|'RESUME_OFFER'|'RESUME_ACCEPT'}>;
@@ -64,7 +66,7 @@ class Controller implements TransferController {
     try{
       a.storagePending=true;const recovered=await this.deps.storage.recover(a.id);a.stored=true;a.storagePending=false;this.current(a);
       if(!sameManifest(record.manifest,recovered.manifest))throw new Error('MANIFEST_MISMATCH');
-      a.record=resumeRecord(recovered.manifest,recovered.checkpoint.durableOffset);a.durable=a.received=a.queued=a.record.checkpoint.durableOffset;this.publish();
+      a.record=resumeRecord(recovered.manifest,recovered.checkpoint.durableOffset);a.durable=a.received=a.queued=a.nextReceiveOffset=a.record.checkpoint.durableOffset;this.publish();
       this.ensureAuthority();const permit=await this.deps.authorizeOffer(a.id);this.current(a);if(!this.validPermit(permit,a.id,true))throw new Error('PERMIT_INVALID');
       await this.waitForProtocol(a.abort.signal);this.current(a);a.stage='awaiting-consent';this.publish();
       this.control({type:'RESUME_OFFER',epoch:this.deps.epoch,manifest:a.manifest!,permitId:permit.permitId,durableOffset:a.durable});
@@ -178,8 +180,9 @@ class Controller implements TransferController {
       id,mode,manifest,abort:new AbortController(),
       stage:mode==='send'?'preparing':'awaiting-consent',
       queued:0,received:0,durable:0,credit:CREDIT_BYTES,
+      nextReceiveOffset:0,pendingCommits:0,pendingCommitBytes:0,commitChain:Promise.resolve(),
       accepted:false,accepting:false,stored:false,paused:false,
-      receiverHasher:mode==='receive'?createStreamingHasher():undefined
+      receiverHasher:mode==='receive'&&!this.deps.storage.handlesStreamingHash?createStreamingHasher():undefined
     };
     this.active=active;this.publish();return active;
   }
@@ -267,7 +270,7 @@ class Controller implements TransferController {
   private message=(event:MessageEvent)=>{
     if(this.disposed)return;const value:unknown=event.data;
     const length=typeof value==='string'?value.length>CONTROL_BYTES?Infinity:new TextEncoder().encode(value).length:value instanceof ArrayBuffer?value.byteLength:Infinity;
-    if(length>(typeof value==='string'?CONTROL_BYTES:this.maxMessage)||this.queuedMessages>=512||this.queuedBytes+length>5*BLOCK_BYTES){this.fail('RECEIVE_QUEUE_LIMIT');return;}
+    if(length>(typeof value==='string'?CONTROL_BYTES:this.maxMessage)||this.queuedMessages>=2048||this.queuedBytes+length>CREDIT_BYTES+BLOCK_BYTES){this.fail('RECEIVE_QUEUE_LIMIT');return;}
     let parsed:ControlMessage|undefined;
     if(typeof value==='string'){
       try{parsed=parseControl(value,this.maxMessage);}catch(error){this.fail(this.code(error));return;}
@@ -318,15 +321,34 @@ class Controller implements TransferController {
         a.stage='cancelled';a.abort.abort();a.senderHasher?.destroy();a.receiverHasher?.destroy();this.publish();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});return;
       case 'BLOCK_BEGIN':
         if(a.mode!=='receive'||!a.accepted||a.block)throw new Error('DATA_BEFORE_CONSENT');
-        a.block=new ReceiveBlock(message.index,message.offset,message.length,message.sha256,a.manifest!,a.durable);this.setMemory('receive-block',message.length);return;
+        a.block=new ReceiveBlock(message.index,message.offset,message.length,message.sha256,a.manifest!,a.durable,a.nextReceiveOffset);this.setMemory('receive-block',message.length);return;
       case 'BLOCK_END':{
         if(a.mode!=='receive'||!a.block)throw new Error('BLOCK_SEQUENCE_INVALID');
-        const block=a.block,bytes=block.finish(message.index);
+        const block=a.block,bytes=block.finish(message.index),commitLength=bytes.length;
+        await waitForChange(()=>a.pendingCommits<MAX_PENDING_COMMITS,this.changes,a.abort.signal);this.current(a);
+        a.block=undefined;this.setMemory('receive-block',0);
+        a.nextReceiveOffset+=commitLength;
         a.receiverHasher?.update(bytes);
-        const checkpoint=await this.deps.storage.commitBlock(a.id,block.index,bytes,block.hash);this.current(a);
-        if(checkpoint.durableOffset!==block.offset+block.length||checkpoint.nextBlockIndex!==block.index+1)throw new Error('CHECKPOINT_INVALID');
-        a.block=undefined;this.setMemory('receive-block',0);a.durable=checkpoint.durableOffset;this.publish();
-        this.control({type:'CHECKPOINT_ACK',...this.identity(a),durableOffset:a.durable,creditBytes:CREDIT_BYTES});return;
+        a.pendingCommits++;a.pendingCommitBytes+=commitLength;
+        a.storagePending=true;
+        this.setMemory('pending-commit',a.pendingCommitBytes);
+        const nextCommit=a.commitChain.then(async()=>{
+          try{
+            if(a.abort.signal.aborted||this.active!==a||this.disposed)return;
+            const checkpoint=await this.deps.storage.commitBlock(a.id,block.index,bytes,block.hash);this.current(a);
+            if(checkpoint.durableOffset!==block.offset+block.length||checkpoint.nextBlockIndex!==block.index+1)throw new Error('CHECKPOINT_INVALID');
+            a.durable=checkpoint.durableOffset;this.publish();
+            this.control({type:'CHECKPOINT_ACK',...this.identity(a),durableOffset:a.durable,creditBytes:CREDIT_BYTES});
+          }finally{
+            a.pendingCommits--;a.pendingCommitBytes=Math.max(0,a.pendingCommitBytes-commitLength);
+            a.storagePending=a.pendingCommits>0;
+            if(this.active===a)this.setMemory('pending-commit',a.pendingCommitBytes);
+            this.changed();
+          }
+        });
+        a.commitChain=nextCommit.catch(()=>{});
+        void nextCommit.catch(error=>{if(!a.abort.signal.aborted&&this.active===a)this.fail(this.code(error));});
+        return;
       }
       case 'CHECKPOINT_ACK':
         if(a.mode!=='send'||message.durableOffset<a.durable||message.durableOffset>a.queued||(message.durableOffset!==a.manifest!.size&&message.durableOffset%BLOCK_BYTES!==0))throw new Error('CHECKPOINT_INVALID');
@@ -334,7 +356,9 @@ class Controller implements TransferController {
       case 'TRANSFER_PROGRESS':
         if(a.mode==='send'&&message.totalBytes===a.manifest!.size){a.received=Math.max(a.received,Math.min(message.bytesReceived,a.queued));this.publish();}return;
       case 'FILE_END':
-        if(a.mode!=='receive'||!a.accepted||a.block||a.received!==a.manifest!.size||a.durable!==a.manifest!.size)throw new Error('FILE_INCOMPLETE');
+        if(a.mode!=='receive'||!a.accepted||a.block||a.received!==a.manifest!.size)throw new Error('FILE_INCOMPLETE');
+        await a.commitChain;this.current(a);
+        if(a.durable!==a.manifest!.size)throw new Error('FILE_INCOMPLETE');
         a.stage='verifying';
         this.publish();
         const computedSha=a.receiverHasher?a.receiverHasher.digest():undefined;
@@ -364,17 +388,37 @@ class Controller implements TransferController {
   private async send(a:Active){
     const manifest=a.manifest!,file=a.file!;const ceiling=payloadCeiling(this.maxMessage);
     if(a.durable===0){
-      a.senderHasher=createStreamingHasher();
+      a.senderHasher=createBackgroundStreamingHasher();
     }
+    const prepareBlock=async(offset:number,length:number)=>{
+      const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());this.current(a);
+      if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');
+      const sha256=await digestBlock(bytes);this.current(a);
+      return {bytes,sha256};
+    };
+    let prefetched:{offset:number;promise:Promise<{bytes:Uint8Array;sha256:string}>}|undefined;
     try{
       for(let offset=a.durable,index=Math.floor(a.durable/BLOCK_BYTES);offset<manifest.size;offset+=BLOCK_BYTES,index++){
         const length=Math.min(BLOCK_BYTES,manifest.size-offset);
         await waitForChange(()=>!a.paused&&offset+length-a.durable<=a.credit,this.changes,a.abort.signal);this.current(a);
-        const bytes=new Uint8Array(await file.slice(offset,offset+length).arrayBuffer());this.current(a);if(bytes.length!==length)throw new Error('SOURCE_TRUNCATED');
+        const prepared=prefetched&&prefetched.offset===offset
+          ?await prefetched.promise
+          :await prepareBlock(offset,length);
+        prefetched=undefined;
+        const {bytes,sha256}=prepared;
         a.senderHasher?.update(bytes);
         this.setMemory('send-block',bytes.length);
+        const nextOffset=offset+BLOCK_BYTES;
+        if(nextOffset<manifest.size&&!a.paused){
+          const nextLength=Math.min(BLOCK_BYTES,manifest.size-nextOffset);
+          if(nextOffset+nextLength-a.durable<=a.credit){
+            const nextPromise=prepareBlock(nextOffset,nextLength);
+            nextPromise.catch(()=>{});
+            prefetched={offset:nextOffset,promise:nextPromise};
+          }
+        }
         try{
-          const sha256=await digestBlock(bytes);this.current(a);this.control({type:'BLOCK_BEGIN',...this.identity(a),index,offset,length,sha256});
+          this.control({type:'BLOCK_BEGIN',...this.identity(a),index,offset,length,sha256});
           for(let position=0;position<length;position+=ceiling){
             await waitForChange(()=>!a.paused,this.changes,a.abort.signal);this.current(a);
             const size=Math.min(ceiling,length-position);
@@ -386,7 +430,7 @@ class Controller implements TransferController {
           this.control({type:'BLOCK_END',...this.identity(a),index});
         }finally{this.setMemory('send-block',0);}
       }
-      const fullFileSha256=a.manifest?.fullFileSha256??(a.resumeHashPromise?await a.resumeHashPromise:a.senderHasher?.digest());
+      const fullFileSha256=a.manifest?.fullFileSha256??(a.resumeHashPromise?await a.resumeHashPromise:await a.senderHasher?.digest());
       this.current(a);
       if(!fullFileSha256)throw new Error('FULL_FILE_SHA_MISSING');
       a.manifest={...manifest,fullFileSha256};
@@ -394,6 +438,7 @@ class Controller implements TransferController {
       this.publish();
       this.control({type:'FILE_END',...this.identity(a),fullFileSha256});
     }finally{
+      prefetched=undefined;
       a.senderHasher?.destroy();
     }
   }

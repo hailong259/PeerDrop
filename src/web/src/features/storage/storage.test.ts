@@ -178,3 +178,17 @@ it('interrupt_terminates_pending_worker_and_reopens_a_fresh_rpc_channel',async()
     const query=client.get(id);const request=workers[1].postMessage.mock.calls.at(-1)![0];workers[1].onmessage!({data:{id:request.id,value:null}});expect(await query).toBeNull();
   }finally{client.dispose();}
 });
+it('flushes_periodically_on_large_transfers_and_on_final_block',async()=>{
+  const f=fixture(),store=f.make();
+  const blocks=Array.from({length:10},(_,i)=>new Uint8Array(blockBytes).fill((i+1)%251));
+  const fullHash=blocks.reduce((acc,chunk)=>acc.update(chunk),createHash('sha256')).digest('hex');
+  const manifest={...f.manifest,size:10*blockBytes,fullFileSha256:fullHash};
+  await store.create(manifest);
+  f.events.length=0;
+  for(let i=0;i<blocks.length;i++){
+    await store.commitBlock(id,i,blocks[i],hash(blocks[i]));
+  }
+  const flushCount=f.events.filter(event=>event==='flush').length;
+  expect(flushCount).toBe(4); // indices 0, 1, 7, 9 (last block)
+  expect(await store.verify(id)).toBe(true);
+});
