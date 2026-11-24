@@ -18,4 +18,75 @@ describe('route-inspection & ICE policy', () => {
     const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
     expect(await inspectConnectionRoute(mockPc)).toBe('TURN');
   });
+
+  it('inspectConnectionRoute_prefers_transport_selectedCandidatePairId_over_earlier_succeeded_pairs', async () => {
+    const stats = new Map<string, any>([
+      ['stalePair', { type: 'candidate-pair', state: 'succeeded', nominated: false, localCandidateId: 'srflx1', remoteCandidateId: 'hostRemote' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'hostLocal', remoteCandidateId: 'hostRemote' }],
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['srflx1', { candidateType: 'srflx', address: '203.0.113.10' }],
+      ['hostLocal', { candidateType: 'host', address: '192.168.1.10' }],
+      ['hostRemote', { candidateType: 'host', address: '192.168.1.25' }]
+    ]);
+    const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
+    expect(await inspectConnectionRoute(mockPc)).toBe('LAN');
+  });
+
+  it('inspectConnectionRoute_prefers_nominated_pair_when_transport_stat_is_absent', async () => {
+    const stats = new Map<string, any>([
+      ['candidatePair1', { type: 'candidate-pair', state: 'succeeded', nominated: false, localCandidateId: 'prflxPublic', remoteCandidateId: 'hostRemote' }],
+      ['candidatePair2', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'hostLocal', remoteCandidateId: 'hostRemote' }],
+      ['prflxPublic', { candidateType: 'prflx', address: '203.0.113.10' }],
+      ['hostLocal', { candidateType: 'host', address: '192.168.1.10' }],
+      ['hostRemote', { candidateType: 'host', address: '192.168.1.25' }]
+    ]);
+    const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
+    expect(await inspectConnectionRoute(mockPc)).toBe('LAN');
+  });
+
+  it('inspectConnectionRoute_detects_LAN_when_prflx_uses_private_lan_or_link_local_address', async () => {
+    for (const [remoteType, remoteAddr] of [
+      ['prflx', '192.168.1.25'],
+      ['prflx', '10.0.0.42'],
+      ['prflx', '172.16.5.9'],
+      ['prflx', 'fe80::1a2b:3c4d'],
+      ['prflx', '[fe80::1%wlan0]'],
+      ['prflx', '::ffff:192.168.1.25'],
+      ['prflx', 'fd12:3456::1'],
+      ['prflx', 'abc123.local']
+    ] as const) {
+      const stats = new Map<string, any>([
+        ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+        ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+        ['local1', { candidateType: 'host', address: 'def456.local' }],
+        ['remote1', { candidateType: remoteType, address: remoteAddr }]
+      ]);
+      const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
+      expect(await inspectConnectionRoute(mockPc)).toBe('LAN');
+    }
+  });
+
+  it('inspectConnectionRoute_keeps_P2P_when_prflx_or_srflx_uses_public_address', async () => {
+    for (const candidateType of ['prflx', 'srflx'] as const) {
+      const stats = new Map<string, any>([
+        ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+        ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+        ['local1', { candidateType: 'host', address: '192.168.1.10' }],
+        ['remote1', { candidateType, address: '203.0.113.10' }]
+      ]);
+      const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
+      expect(await inspectConnectionRoute(mockPc)).toBe('P2P');
+    }
+  });
+
+  it('inspectConnectionRoute_detects_TURN_even_if_relay_uses_local_ip', async () => {
+    const stats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+      ['local1', { candidateType: 'relay', address: '127.0.0.1' }],
+      ['remote1', { candidateType: 'host', address: '192.168.1.25' }]
+    ]);
+    const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
+    expect(await inspectConnectionRoute(mockPc)).toBe('TURN');
+  });
 });

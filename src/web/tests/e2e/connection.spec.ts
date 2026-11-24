@@ -9,6 +9,8 @@ test('paired_browsers_open_direct_datachannel',async({app})=>{
   await joinViaInvitation(peers.owner,peers.guest);await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state','connected',{timeout:25000});
   await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state','connected',{timeout:25000});
+  await expect(peers.owner.getByTestId('route-badge')).toHaveText('Wi-Fi/LAN');
+  await expect(peers.guest.getByTestId('route-badge')).toHaveText('Wi-Fi/LAN');
 });
 
 test('no_candidate_pair_returns_error_without_upload_fallback',async({app})=>{
