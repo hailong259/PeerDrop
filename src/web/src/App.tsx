@@ -52,6 +52,12 @@ export default function App(){
   const currentPair=useRef(pair);currentPair.current=pair;
   const [connection,setConnection]=useState<{state:ConnectionState;reason?:string}>({state:'idle'});
   const [routeType,setRouteType]=useState<ConnectionRouteType>('P2P');
+  const currentRoute=useRef<ConnectionRouteType>('P2P');currentRoute.current=routeType;
+  const [hadTransport,setHadTransport]=useState(false);
+  useEffect(()=>{
+    if(transport)setHadTransport(true);
+    else if(pair?.session.state!=='paired')setHadTransport(false);
+  },[transport,pair?.session.state]);
   useEffect(()=>{
     if(connection.state!=='connected'||!controller.current?.peerConnection)return;
     let active=true;
@@ -123,7 +129,7 @@ export default function App(){
       if(isConnecting.current)return;
       const currentState=controller.current?.connectionState;
       const channelOpen=activeChannel.current?.channel.readyState==='open';
-      if(currentState==='connected'&&channelOpen)return;
+      if(channelOpen&&currentState!=='failed'&&currentState!=='closed')return;
     }
     closeConnection();cohort.current=key;const ticket=++generation.current;
     if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
@@ -188,7 +194,7 @@ export default function App(){
           canChooseDirectory:canChooseReceiveDirectory,chooseDirectory:chooseReceiveDirectory,
           onBatchState:snapshot=>{if(active)setBatchSnapshot(snapshot);},
           onResumeOffer:record=>{if(active)setResumeRequest(record);},onProgress:value=>ui.publish(value),
-          getRoute:()=>routeType,
+          getRoute:()=>currentRoute.current,
           onTextMessage:msg=>textCtrl.handleMessage(msg),
           onProtocolUnavailable:()=>{if(active)setStorageError('PROTOCOL_UNSUPPORTED');},
           onResumeSaveError:code=>{if(active)setStorageError(code);},
@@ -209,7 +215,8 @@ export default function App(){
   const saved=progress&&(lastSaved===progress.transferId||batchSnapshot?.entries.some(
     item=>item.transferId===progress.transferId&&item.stage==='saved'));
   const displayProgress=progress?.stage==='verified'&&saved?{...progress,stage:'saved' as const}:progress;
-  const showTransfer=pair?.session.state==='paired'&&!!(transport||progress);
+  const hasTransport=!!transport||(pair?.session.state==='paired'&&hadTransport);
+  const showTransfer=pair?.session.state==='paired'&&!!(hasTransport||progress);
   const fileActive=isTransferActive(progress);
   const isTransferring=batchRunning||fileActive;
   useEffect(()=>{
@@ -291,7 +298,7 @@ export default function App(){
       </div>
     )}
     <BatchTransferPanel controller={batch} snapshot={visibleBatch} showTransfer={showTransfer}
-      showPicker={!!transport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
+      showPicker={hasTransport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
       readiness={{canOffer:!!authorizedTransport&&!!dataOpen&&!fileActive,canChooseDirectory:canChooseReceiveDirectory()}}>
       {showTransfer&&<TransferPanel key={resumeRequest?.manifest.transferId} controller={transfer} resumeRequest={resumeRequest}
         progress={currentProgress} fileName={partOfBatch?undefined:displayedFile?.name} direction={visibleBatch?.direction??displayedFile?.direction} canOffer={!!authorizedTransport} dataOpen={!!dataOpen}

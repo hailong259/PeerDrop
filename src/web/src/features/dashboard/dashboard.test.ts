@@ -61,6 +61,20 @@ it('DropZone renders drop target and file selection input', () => {
   expect(html).toContain('disabled');
 });
 
+it('DropZone keeps file input enabled when canSelect is true even if canOffer is false', () => {
+  const html = renderToString(React.createElement(DropZone, {
+    canOffer: false,
+    canSelect: true,
+    onFilesSelected: () => {},
+    pendingFiles: [],
+  }));
+  expect(html).toMatch(/<input[^>]*type="file"[^>]*>/);
+  const inputMatch = html.match(/<input[^>]*type="file"[^>]*>/);
+  expect(inputMatch?.[0]).not.toContain('disabled');
+  const buttonMatch = html.match(/<button[^>]*data-testid="send-batch"[^>]*>/);
+  expect(buttonMatch?.[0]).toContain('disabled');
+});
+
 it('TransferFeed renders batch progress and entries', () => {
   const html = renderToString(React.createElement(TransferFeed, {
     snapshot: {

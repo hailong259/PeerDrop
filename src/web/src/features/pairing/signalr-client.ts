@@ -20,11 +20,48 @@ export class SignalingClient {
   private earlyIce:IceEnvelope[]=[];
   private listenerCounts=new Map<keyof SignalingEvents,number>();
   private unsubscribeRenew:()=>void;
+  private intentionallyStopped=false;
+  private invalidated=false;
+  private visibilityBound=false;
   constructor(private api:SessionClient){
     this.unsubscribeRenew=api.onRenewed(async()=>{await this.stop();await this.start();});
   }
   get canSignal(){return this.connection?.state===HubConnectionState.Connected&&this.authorityValid;}
   get observedSessionId(){return this.observed;}
+  private handleVisibilityChange=()=>{
+    if(typeof document==='undefined'||document.visibilityState!=='visible')return;
+    if(this.intentionallyStopped||this.invalidated)return;
+    const state=this.connection?.state;
+    if(!this.connection||state===HubConnectionState.Disconnected){
+      void this.start().catch(()=>{});
+      return;
+    }
+    if(state===HubConnectionState.Connected&&this.observed){
+      void this.heartbeat(this.observed).catch(()=>{
+        if(this.intentionallyStopped||this.invalidated)return;
+        if(this.connection?.state===HubConnectionState.Connected){
+          void this.restartFromStale().catch(()=>{});
+        }
+      });
+    }
+  };
+  private bindVisibility(){
+    if(this.visibilityBound||typeof document==='undefined'||typeof document.addEventListener!=='function')return;
+    document.addEventListener('visibilitychange',this.handleVisibilityChange);
+    this.visibilityBound=true;
+  }
+  private unbindVisibility(){
+    if(!this.visibilityBound||typeof document==='undefined'||typeof document.removeEventListener!=='function')return;
+    document.removeEventListener('visibilitychange',this.handleVisibilityChange);
+    this.visibilityBound=false;
+  }
+  private async restartFromStale(){
+    if(this.starting)return this.starting;
+    this.authorityValid=false;
+    try{await this.connection?.stop();}catch{}
+    if(this.intentionallyStopped||this.invalidated)return;
+    await this.start();
+  }
   on<K extends keyof SignalingEvents>(name:K,listener:(value:SignalingEvents[K])=>void){
     let active=true;
     const bound=(event:Event)=>listener((event as CustomEvent<SignalingEvents[K]>).detail);
@@ -38,6 +75,9 @@ export class SignalingClient {
   private emit<K extends keyof SignalingEvents>(name:K,value:SignalingEvents[K]){this.events.dispatchEvent(new CustomEvent(name,{detail:value}));}
   private state(state:SignalingEvents['ConnectionState']['state']){this.emit('ConnectionState',{state});}
   start():Promise<void>{
+    this.intentionallyStopped=false;
+    this.invalidated=false;
+    this.bindVisibility();
     if(this.connection?.state===HubConnectionState.Connected)return Promise.resolve();
     return this.starting??=this.connect().finally(()=>{this.starting=undefined;});
   }
@@ -46,7 +86,7 @@ export class SignalingClient {
     await this.connection?.stop();this.state('connecting');
     const connection=new HubConnectionBuilder().withUrl('/hubs/peer',{
       transport:HttpTransportType.WebSockets,headers:{'X-CSRF-TOKEN':this.api.csrfToken},withCredentials:true
-    }).withAutomaticReconnect([0,1000,3000]).configureLogging(LogLevel.Warning).build();
+    }).withAutomaticReconnect([0,1000,2000,5000,10000,15000]).configureLogging(LogLevel.Warning).build();
     this.connection=connection;
     const receive=<K extends keyof SignalingEvents>(name:K,handler:(value:SignalingEvents[K])=>void)=>connection.on(name,value=>{if(this.connection===connection)handler(value);});
     receive('JoinRequested',value=>this.emit('JoinRequested',value));
@@ -68,7 +108,7 @@ export class SignalingClient {
     });
     connection.on('UserClosedSession',(sessionId:string)=>{if(this.connection===connection)this.emit('UserClosedSession',{sessionId});});
     connection.on('CredentialInvalidated',(reason:string)=>{
-      if(this.connection!==connection)return;this.authorityValid=false;this.emit('CredentialInvalidated',{reason});void this.stop();
+      if(this.connection!==connection)return;this.invalidated=true;this.authorityValid=false;this.emit('CredentialInvalidated',{reason});void this.stop();
     });
     connection.onreconnecting(()=>{if(this.connection===connection){this.authorityValid=false;this.state('reconnecting');}});
     connection.onreconnected(()=>{if(this.connection===connection)void this.restoreObservation().catch(()=>{this.authorityValid=false;this.state('disconnected');});});
@@ -104,7 +144,7 @@ export class SignalingClient {
       throw new ApiError(code??'SIGNALING_ERROR',0);
     }
   }
-  async stop(){this.authorityValid=false;await this.connection?.stop();this.state('disconnected');}
+  async stop(){this.intentionallyStopped=true;this.unbindVisibility();this.authorityValid=false;await this.connection?.stop();this.state('disconnected');}
   async resetControl(){await this.stop();this.observed=undefined;this.latestAttempt=undefined;this.earlySdp=[];this.earlyIce=[];}
   async dispose(){this.unsubscribeRenew();await this.stop();}
 }

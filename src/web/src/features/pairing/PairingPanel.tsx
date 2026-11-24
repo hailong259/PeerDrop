@@ -93,7 +93,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   useEffect(()=>{
     let active=true;
     const unsubscribers=[
-      signaling.on('ConnectionState',value=>{if(active){setControl(value.state);setReady(value.state==='connected');}}),
+      signaling.on('ConnectionState',value=>{if(active){setControl(value.state);setReady(value.state==='connected');if(value.state==='connected')setError(current=>current==='SIGNALING_UNAVAILABLE'||current==='NETWORK_ERROR'?'':current);}}),
       signaling.on('JoinRequested',request=>{
         if(sessionRef.current?.sessionId===request.sessionId&&sessionRef.current.state==='inviting')
           setRequests(current=>[...current.filter(item=>item.requestId!==request.requestId),request].slice(-3));
@@ -150,7 +150,14 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   },[pending]);
   useEffect(()=>{
     if(!session||!ready)return;
-    const timer=setInterval(()=>{void signaling.heartbeat(session.sessionId).catch(failure=>{setError(codeOf(failure));setReady(false);});},20000);
+    const timer=setInterval(()=>{
+      if(!signaling.canSignal)return;
+      void signaling.heartbeat(session.sessionId).catch(failure=>{
+        const code=codeOf(failure);
+        if(code==='SIGNALING_UNAVAILABLE'&&!signaling.canSignal)return;
+        setError(code);setReady(false);
+      });
+    },20000);
     return()=>clearInterval(timer);
   },[session,ready,signaling]);
   useEffect(()=>{

@@ -3,6 +3,7 @@ import {formatBytes} from '../transfer/progress';
 
 interface Props {
   canOffer: boolean;
+  canSelect?: boolean;
   onFilesSelected: (files: FileList | null) => void;
   pendingFiles?: File[];
   onRemovePendingFile?: (index: number) => void;
@@ -12,6 +13,7 @@ interface Props {
 
 export function DropZone({
   canOffer,
+  canSelect = canOffer,
   onFilesSelected,
   pendingFiles = [],
   onRemovePendingFile,
@@ -23,7 +25,7 @@ export function DropZone({
 
   const handleDragOver = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
-    if (!disabled && canOffer) setIsDragging(true);
+    if (!disabled && canSelect) setIsDragging(true);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLLabelElement>) => {
@@ -34,15 +36,16 @@ export function DropZone({
   const handleDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (!disabled && canOffer && e.dataTransfer.files) {
+    if (!disabled && canSelect && e.dataTransfer.files) {
       onFilesSelected(e.dataTransfer.files);
     }
   };
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      onFilesSelected(e.target.files);
-      e.target.value = '';
+    const input = e.currentTarget;
+    if (input.files && input.files.length > 0) {
+      onFilesSelected(input.files);
+      queueMicrotask(() => { input.value = ''; });
     }
   };
 
@@ -52,7 +55,7 @@ export function DropZone({
   return (
     <div className="dropzone-container">
       <label
-        className={`dropzone ${isDragging ? 'dropzone-active' : ''} ${!canOffer || disabled ? 'dropzone-disabled' : ''}`}
+        className={`dropzone ${isDragging ? 'dropzone-active' : ''} ${!canSelect || disabled ? 'dropzone-disabled' : ''}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -73,7 +76,8 @@ export function DropZone({
           type="file"
           multiple
           aria-label="Chọn file gửi"
-          disabled={!canOffer || disabled}
+          disabled={!canSelect || disabled}
+          onClick={e => { e.currentTarget.value = ''; }}
           onChange={handleChange}
         />
       </label>

@@ -72,7 +72,8 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
   }
 
   const busy=!!snapshot&&!['done','cancelled','rejected'].includes(snapshot.stage);
-  const canOffer=readiness.canOffer&&!!controller&&!busy;
+  const canSelect=!!controller&&!busy;
+  const canOffer=readiness.canOffer&&canSelect;
   const current=snapshot?.entries[snapshot.currentIndex];
   const incoming=snapshot?.direction==='receive';
   const choosing=snapshot?.stage==='awaiting-consent'||snapshot?.stage==='choosing-directory';
@@ -90,8 +91,12 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     }
   },[snapshot?.stage]);
 
+  useEffect(()=>{
+    if(!showTransfer)setFiles([]);
+  },[showTransfer]);
+
   function add(selection:FileList|null){
-    if(!selection||!canOffer)return;
+    if(!selection||!canSelect)return;
     const added=Array.from(selection);
     if(files.length+added.length>BATCH_MAX_FILES){setError('BATCH_FILE_LIMIT');return;}
     setError('');
@@ -114,6 +119,7 @@ export function BatchTransferPanel({controller,snapshot,readiness,showTransfer,s
     {showPicker&&(!busy||snapshot?.direction==='send')&&(
       <DropZone
         canOffer={canOffer}
+        canSelect={canSelect}
         onFilesSelected={selection => add(selection)}
         pendingFiles={files}
         onRemovePendingFile={index => setFiles(list => list.filter((_, i) => i !== index))}

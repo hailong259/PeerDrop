@@ -55,6 +55,34 @@ test('mobile_ram_blob_fallback_triggers_sequential_download', async ({app}) => {
   await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
 });
 
+test('mobile_opfs_fallback_transfers_file_greater_than_10mb', async ({app}) => {
+  test.setTimeout(90000);
+  const source = await createFileFixture(app.artifactRoot, 15 * 1048576, 'mobile-large.bin');
+  const peers = await pairUi(app);
+
+  await peers.guest.evaluate(() => {
+    Reflect.set(window, '__PEERDROP_TEST_DIRECTORY_MODE__', 'unsupported');
+    Reflect.set(globalThis, '__PEERDROP_TEST_DIRECTORY_MODE__', 'unsupported');
+    Reflect.deleteProperty(window, 'showDirectoryPicker');
+    Reflect.deleteProperty(globalThis, 'showDirectoryPicker');
+  });
+
+  await chooseAndOffer(peers.owner, source.path);
+  await expect(peers.guest.getByTestId('incoming-name')).toHaveText('mobile-large.bin');
+
+  const acceptDownloadBtn = peers.guest.getByRole('button', {name: 'Chấp nhận tải về', exact: true});
+  await expect(acceptDownloadBtn).toBeVisible();
+  await acceptDownloadBtn.click();
+
+  await Promise.all([peers.owner, peers.guest].map(expectVerified));
+  await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
+  expect(await storedFile(peers.guestContext, app.origin, 'mobile-large.bin')).toEqual({
+    stage: 'verified',
+    size: source.size,
+    hash: source.sha256
+  });
+});
+
 test('mobile_ram_guard_warns_when_batch_exceeds_500mb', async ({app}) => {
   const peers = await pairUi(app);
 

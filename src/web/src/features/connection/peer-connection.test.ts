@@ -124,4 +124,33 @@ describe('direct connection policy',()=>{
     await expect(controller.acceptIce({...attempt,candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',sdpMid:'0',sdpMLineIndex:0})).resolves.not.toThrow();
     expect(rtc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'}));
   });
+  it('waits_for_signaling_instead_of_failing_when_disconnect_grace_expires_during_signaling_recovery',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
+    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.states.at(-1)).toBe('recovering');
+    expect(f.failures).toEqual([]);
+    expect(f.rtc.restartIce).not.toHaveBeenCalled();
+
+    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    await Promise.resolve();
+    expect(f.rtc.restartIce).toHaveBeenCalledOnce();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+  });
+  it('recovers_without_ice_restart_if_connection_heals_while_waiting_for_signaling',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
+    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.states.at(-1)).toBe('recovering');
+
+    f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    expect(f.states.at(-1)).toBe('connected');
+
+    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    await Promise.resolve();
+    expect(f.rtc.restartIce).not.toHaveBeenCalled();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
+  });
 });

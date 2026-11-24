@@ -15,6 +15,7 @@ export class PeerConnectionController {
   private state:ConnectionState='idle';
   private deadline?:unknown;
   private grace?:unknown;
+  private waitSignalRestart?:()=>void;
   private starting?:Promise<void>;
   private chain:Promise<void>=Promise.resolve();
   private remoteReady=false;
@@ -167,8 +168,24 @@ export class PeerConnectionController {
     this.setState('recovering');
     this.grace=this.clock.setTimeout(()=>{
       this.grace=undefined;
-      if(this.owner)void this.restartIce().catch(()=>{});
-      else this.setDeadline(RESTART_TIMEOUT);
+      if(this.state==='closed'||this.state==='failed')return;
+      if(this.pc?.connectionState==='connected'&&(this.pc.iceConnectionState==='connected'||this.pc.iceConnectionState==='completed')&&this.channel?.readyState==='open'){
+        this.nativeState();
+        return;
+      }
+      if(this.owner){
+        if(this.options.signaling.canSignal){
+          void this.restartIce().catch(()=>{});
+          return;
+        }
+        this.setDeadline(RESTART_TIMEOUT);
+        this.clearSignalWait();
+        this.waitSignalRestart=this.options.signaling.on('ConnectionState',value=>{
+          if(value.state!=='connected'||!this.options.signaling.canSignal)return;
+          this.clearSignalWait();
+          if(this.state==='recovering'&&!this.restartUsed)void this.restartIce().catch(()=>{});
+        });
+      }else this.setDeadline(RESTART_TIMEOUT);
     },DISCONNECT_GRACE);
   }
   async restartIce(){
@@ -185,7 +202,12 @@ export class PeerConnectionController {
     if(this.deadline!==undefined)this.clock.clearTimeout(this.deadline);
     this.deadline=this.clock.setTimeout(()=>{this.deadline=undefined;this.fail('ICE_TIMEOUT');},milliseconds);
   }
+  private clearSignalWait(){
+    this.waitSignalRestart?.();
+    this.waitSignalRestart=undefined;
+  }
   private clearTimers(){
+    this.clearSignalWait();
     if(this.deadline!==undefined)this.clock.clearTimeout(this.deadline);
     if(this.grace!==undefined)this.clock.clearTimeout(this.grace);
     this.deadline=undefined;this.grace=undefined;
