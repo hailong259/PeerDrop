@@ -89,4 +89,80 @@ describe('route-inspection & ICE policy', () => {
     const mockPc = { getStats: async () => stats } as unknown as RTCPeerConnection;
     expect(await inspectConnectionRoute(mockPc)).toBe('TURN');
   });
+
+  it('inspectConnectionRoute_detects_LAN_when_peers_share_same_router_public_ip', async () => {
+    const hostToSrflxSameNat = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'localHost', remoteCandidateId: 'remoteSrflx' }],
+      ['localHost', { type: 'local-candidate', candidateType: 'host', address: '192.168.1.10' }],
+      ['localSrflx', { type: 'local-candidate', candidateType: 'srflx', address: '113.161.10.5' }],
+      ['remoteSrflx', { type: 'remote-candidate', candidateType: 'srflx', address: '113.161.10.5' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => hostToSrflxSameNat } as unknown as RTCPeerConnection)).toBe('LAN');
+
+    const srflxHairpin = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'localSrflx', remoteCandidateId: 'remoteSrflx' }],
+      ['localSrflx', { type: 'local-candidate', candidateType: 'srflx', address: '113.161.10.5' }],
+      ['remoteSrflx', { type: 'remote-candidate', candidateType: 'srflx', address: '113.161.10.5' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => srflxHairpin } as unknown as RTCPeerConnection)).toBe('LAN');
+  });
+
+  it('inspectConnectionRoute_detects_LAN_when_prflx_uses_local_relatedAddress_or_omits_address_with_host', async () => {
+    const localRelated = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+      ['local1', { type: 'local-candidate', candidateType: 'host', address: 'abc.local' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'prflx', address: '113.161.10.5', relatedAddress: '192.168.1.25' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => localRelated } as unknown as RTCPeerConnection)).toBe('LAN');
+
+    const maskedPrflx = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+      ['local1', { type: 'local-candidate', candidateType: 'host' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'prflx' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => maskedPrflx } as unknown as RTCPeerConnection)).toBe('LAN');
+
+    const srflxToLocalHost = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1' }],
+      ['local1', { type: 'local-candidate', candidateType: 'srflx', address: '113.161.10.5' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'host', address: 'abc.local' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => srflxToLocalHost } as unknown as RTCPeerConnection)).toBe('LAN');
+  });
+
+  it('inspectConnectionRoute_detects_LAN_when_another_succeeded_lan_pair_exists_in_stats', async () => {
+    const stats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'srflxPair' }],
+      ['srflxPair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'localSrflx', remoteCandidateId: 'remoteSrflx' }],
+      ['hostPair', { type: 'candidate-pair', state: 'succeeded', nominated: false, localCandidateId: 'localHost', remoteCandidateId: 'remoteHost' }],
+      ['localSrflx', { type: 'local-candidate', candidateType: 'srflx', address: '203.0.113.10' }],
+      ['remoteSrflx', { type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.20' }],
+      ['localHost', { type: 'local-candidate', candidateType: 'host', address: 'abc.local' }],
+      ['remoteHost', { type: 'remote-candidate', candidateType: 'host', address: 'def.local' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => stats } as unknown as RTCPeerConnection)).toBe('LAN');
+  });
+
+  it('inspectConnectionRoute_uses_low_lan_rtt_as_signal_without_false_positive_on_wan_rtt', async () => {
+    const lowRttStats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1', currentRoundTripTime: 0.008 }],
+      ['local1', { type: 'local-candidate', candidateType: 'host', address: '192.168.1.10' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.20' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => lowRttStats } as unknown as RTCPeerConnection)).toBe('LAN');
+
+    const wanRttStats = new Map<string, any>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      ['activePair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local1', remoteCandidateId: 'remote1', currentRoundTripTime: 0.065 }],
+      ['local1', { type: 'local-candidate', candidateType: 'host', address: '192.168.1.10' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.20' }]
+    ]);
+    expect(await inspectConnectionRoute({ getStats: async () => wanRttStats } as unknown as RTCPeerConnection)).toBe('P2P');
+  });
 });
