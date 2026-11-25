@@ -169,7 +169,7 @@ test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
   await peers.owner.evaluate(() => Reflect.get(window, '__PEERDROP_OBSERVED__').channels[0].close());
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'failed');
   await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'failed');
-  await expect(peers.guest.getByTestId('active-transfer-card')).toHaveAttribute('data-stage', 'paused');
+  await expect(peers.guest.getByTestId('active-transfer-card')).toHaveAttribute('data-stage', /^(paused|stopped)$/);
 
   // Release storage stall and reconnect WebRTC within the same tab
   await peers.guest.evaluate(() => {

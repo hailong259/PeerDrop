@@ -7,7 +7,7 @@ import path from 'node:path';
 test('consent_transfer_verifies_persisted_bytes_then_allows_reverse_direction',async({app},testInfo)=>{
   const source=await createFileFixture(app.artifactRoot,8*1048576,'Ảnh.bin');const reverse=await createFileFixture(app.artifactRoot,8193,'reverse.bin');const peers=await pairUi(app);
   await chooseAndOffer(peers.owner,source.path);await expect(peers.guest.getByTestId('incoming-name')).toHaveText('Ảnh.bin');
-  await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();await acceptBatch(peers.guest);
+  await expect(peers.owner.getByTestId('send-batch')).toHaveCount(0);await acceptBatch(peers.guest);
   await Promise.all([peers.owner,peers.guest].map(expectVerified));expect(await storedFile(peers.guestContext,app.origin,'Ảnh.bin')).toEqual({stage:'saved',size:source.size,hash:source.sha256});
   await testInfo.attach('verified-transfer',{body:await peers.guest.screenshot({fullPage:true}),contentType:'image/png'});
   await chooseAndOffer(peers.guest,reverse.path);await acceptBatch(peers.owner);await Promise.all([peers.owner,peers.guest].map(expectVerified));

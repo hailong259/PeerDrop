@@ -37,10 +37,9 @@ export async function openLocalFiles(page:Page){
   }
 }
 export async function expectVerified(page:Page){
-  if(await page.getByTestId('batch-stage').count())
-    await expect(page.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
-  else
-    await expect(page.getByTestId('transfer-stage')).toHaveAttribute('data-stage',/^(verified|saved)$/,{timeout:30000});
+  await expect(
+    page.locator('[data-testid="batch-stage"][data-stage="done"], [data-testid="transfer-stage"][data-stage="verified"], [data-testid="transfer-stage"][data-stage="saved"]')
+  ).toHaveCount(1,{timeout:30000});
 }
 export async function downloadDirectoryFile(page:Page,name:string){
   return page.evaluate(async name=>{

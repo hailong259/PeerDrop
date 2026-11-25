@@ -476,6 +476,7 @@ export default function App(){
       paired={isPaired}
       peerName={peerLabel}
       canOffer={!!authorizedTransport && !!dataOpen && !fileActive && !!batch}
+      canAuthorizeResume={!!authorizedTransport && !!dataOpen && !!batch}
       canSelect={!!batch && !batchWorking}
       dataOpen={!!dataOpen}
       canChooseDirectory={canChooseReceiveDirectory()}

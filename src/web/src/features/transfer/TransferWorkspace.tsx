@@ -17,6 +17,7 @@ export interface TransferWorkspaceProps {
   paired: boolean;
   peerName?: string;
   canOffer: boolean;
+  canAuthorizeResume?: boolean;
   canSelect: boolean;
   dataOpen: boolean;
   canChooseDirectory: boolean;
@@ -287,7 +288,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
         <ResumeSourcePrompt
           key={resumeRequest.manifest.transferId}
           record={resumeRequest}
-          disabled={busyAction || !canOffer || !dataOpen || progress?.stage !== 'awaiting-consent'}
+          disabled={busyAction || !(props.canAuthorizeResume ?? canOffer) || !dataOpen || progress?.stage !== 'awaiting-consent'}
           error={activeResumeError}
           wrongFileName={props.wrongFileName}
           onSelectAndResume={props.onSelectAndResume}

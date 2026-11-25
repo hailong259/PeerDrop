@@ -187,6 +187,25 @@ describe('TransferWorkspace', () => {
     }));
     expect(disabledHtml).toContain('data-testid="resume-source-request"');
     expect(disabledHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp" disabled=""\/>/);
+
+    const authorizedActiveHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      canOffer: false,
+      canAuthorizeResume: true,
+      resumeRequest: sampleRecord,
+      progress: {
+        transferId: sampleRecord.manifest.transferId,
+        stage: 'awaiting-consent',
+        bytesQueued: 180 * 1024 * 1024,
+        bytesReceived: 180 * 1024 * 1024,
+        durableOffset: 180 * 1024 * 1024,
+        totalBytes: sampleRecord.manifest.size,
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      }
+    }));
+    expect(authorizedActiveHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp"\/>/);
   });
 
   it('renders incoming offer card with desktop vs mobile button labels, >3 overflow, >500MB warning, choosing-directory disabled state, and snapshot.reason errors', () => {
