@@ -558,9 +558,19 @@ header {
 }
 
 /* Consumer TransferWorkspace & Unified Progress */
-.transfer-workspace,
-.transfer-workspace-unpaired {
+.transfer-workspace {
   margin: 1.25rem 0;
+}
+
+.transfer-workspace-unpaired {
+  margin: 0 0 1.25rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.transfer-workspace-unpaired .resume-banner-stack,
+.transfer-workspace-unpaired .workspace-error-banner {
+  margin-bottom: 0;
 }
 
 .workspace-error-banner,
@@ -1223,6 +1233,13 @@ header {
   .incoming-offer-card .actions button,
   .dropzone-actions button {
     flex: 1 1 auto;
+  }
+
+  .text-toast-bar .copy-btn,
+  .text-share-received .btn-secondary,
+  .preview-btn,
+  .text-link-btn {
+    min-height: 44px;
   }
 
   .connection-diagnostics dl {

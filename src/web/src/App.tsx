@@ -288,7 +288,7 @@ export default function App(){
                 if(cur&&(cur.progress?.durableOffset??0)>0&&!['verified','saving','saved'].includes(cur.stage)){
                   lastReceiveState={transferId:cur.transferId,durableOffset:cur.progress!.durableOffset,stage:cur.progress!.stage};
                 }
-                if(snapshot.stage==='stopped'&&cur&&(cur.progress?.durableOffset??0)>0){
+                if(snapshot.stage==='stopped'&&cur&&(cur.progress?.durableOffset??0)>0&&!['verified','saving','saved'].includes(cur.stage)){
                   sessionFileCache.current.setInterrupted(sessionId,cur.transferId);
                 }
               }
@@ -298,9 +298,18 @@ export default function App(){
             if(!active||!client||!adapter)return;
             try{
               const rec=await client.recover(transferId);
-              if(active)await adapter.batch.resumeRecord(rec);
+              if(active){
+                await adapter.batch.resumeRecord(rec);
+                if(active&&adapter.batch.snapshot?.stage==='transferring'){
+                  const pct=clampedResumePercent(rec.checkpoint.durableOffset,rec.manifest.size);
+                  setAutoResumedNotice(`Kết nối đã khôi phục — tự động tải tiếp từ ${pct}%`);
+                }
+              }
             }catch(err){
-              if(active)setResumeError(mapTransferErrorCode(err,'RESUME_FAILED'));
+              if(active){
+                setAutoResumedNotice(null);
+                setResumeError(mapTransferErrorCode(err,'RESUME_FAILED'));
+              }
               throw err;
             }
           },
@@ -373,9 +382,14 @@ export default function App(){
                 const recovered=await client.recover(interruptedId);
                 if(active){
                   await adapter.batch.resumeRecord(recovered);
-                  if(adapter.engine.progress?.transferId===interruptedId)return;
+                  if(active&&adapter.engine.progress?.transferId===interruptedId){
+                    const pct=clampedResumePercent(recovered.checkpoint.durableOffset,recovered.manifest.size);
+                    setAutoResumedNotice(`Kết nối đã khôi phục — tự động tải tiếp từ ${pct}%`);
+                    return;
+                  }
                 }
               }catch{
+                if(active)setAutoResumedNotice(null);
                 // Fall through to RESUME_AVAILABLE broadcast if recovery/resumeRecord fails
               }
             }
@@ -432,64 +446,10 @@ export default function App(){
   const currentFile=transfer?.currentFile;
   const displayedFile=currentFile&&currentFile.transferId===progress?.transferId?currentFile:undefined;
   const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
-  return <main><InAppBrowserBanner /><header>
-    <div className="header-brand">
-      <div className="header-logo-icon">⚡</div>
-      <div className="header-text">
-        <h1>PeerDrop</h1>
-        <p className="header-subtitle">Truyền file trực tiếp giữa hai thiết bị • Mã hóa E2E</p>
-      </div>
-    </div>
-    <div className="header-actions">
-      <button
-        type="button"
-        className="device-pill"
-        title="Nhấp để đổi tên thiết bị của bạn"
-        onClick={handleEditDeviceLabel}
-      >
-        <span className="device-pill-icon">💻</span>
-        <span className="device-pill-name">{deviceLabel}</span>
-        <span className="device-pill-edit">✏️</span>
-      </button>
-      <button
-        type="button"
-        className="theme-toggle-btn"
-        aria-label="Chuyển chế độ giao diện"
-        onClick={cycleTheme}
-      >
-        {themeIcons[themePref]}
-      </button>
-    </div>
-  </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen} onRequestCloseRef={closeSessionRef}/>
-    {pair?.session.state==='paired' ? (
-      <ConnectedPeerCard
-        peerName={peerLabel}
-        connectionState={connection.state}
-        stateReason={connection.reason}
-        isTransferring={batchRunning || fileActive}
-        isOwner={pair.actorId === pair.session.ownerId}
-        canOffer={canOffer}
-        routeType={routeType}
-        onDisconnect={handleDisconnect}
-        onRetry={() => { void controller.current?.connect().catch(() => {}); }}
-      >
-        <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
-      </ConnectedPeerCard>
-    ) : (
-      <div className="standby-zone card">
-        <div className="standby-icon">📂</div>
-        <h3>Vùng truyền nhận file trực tiếp</h3>
-        <p className="standby-text">Ghép đôi với thiết bị khác ở trên để bắt đầu gửi và nhận file qua WebRTC với tốc độ tối đa của mạng nội bộ.</p>
-        <div className="standby-tags">
-          <span className="standby-tag">⚡ Không qua server</span>
-          <span className="standby-tag">🔒 Mã hóa trực tiếp</span>
-          <span className="standby-tag">📁 Không giới hạn dung lượng</span>
-          <span className="standby-tag">🧹 Tự động dọn dẹp bộ nhớ tạm</span>
-        </div>
-      </div>
-    )}
+  const isPaired=pair?.session.state==='paired';
+  const workspaceNode=(
     <TransferWorkspace
-      paired={pair?.session.state === 'paired'}
+      paired={isPaired}
       peerName={peerLabel}
       canOffer={!!authorizedTransport && !!dataOpen && !fileActive}
       canSelect={!!batch && !batchWorking}
@@ -634,6 +594,68 @@ export default function App(){
       }}
       onDismissWorkspaceError={() => setStorageError('')}
     />
+  );
+  return <main><InAppBrowserBanner /><header>
+    <div className="header-brand">
+      <div className="header-logo-icon">⚡</div>
+      <div className="header-text">
+        <h1>PeerDrop</h1>
+        <p className="header-subtitle">Truyền file trực tiếp giữa hai thiết bị • Mã hóa E2E</p>
+      </div>
+    </div>
+    <div className="header-actions">
+      <button
+        type="button"
+        className="device-pill"
+        title="Nhấp để đổi tên thiết bị của bạn"
+        onClick={handleEditDeviceLabel}
+      >
+        <span className="device-pill-icon">💻</span>
+        <span className="device-pill-name">{deviceLabel}</span>
+        <span className="device-pill-edit">✏️</span>
+      </button>
+      <button
+        type="button"
+        className="theme-toggle-btn"
+        aria-label="Chuyển chế độ giao diện"
+        onClick={cycleTheme}
+      >
+        {themeIcons[themePref]}
+      </button>
+    </div>
+  </header>
+    {!isPaired && workspaceNode}
+    <PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen} onRequestCloseRef={closeSessionRef}/>
+    {isPaired ? (
+      <>
+        <ConnectedPeerCard
+          peerName={peerLabel}
+          connectionState={connection.state}
+          stateReason={connection.reason}
+          isTransferring={batchRunning || fileActive}
+          isOwner={pair.actorId === pair.session.ownerId}
+          canOffer={canOffer}
+          routeType={routeType}
+          onDisconnect={handleDisconnect}
+          onRetry={() => { void controller.current?.connect().catch(() => {}); }}
+        >
+          <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
+        </ConnectedPeerCard>
+        {workspaceNode}
+      </>
+    ) : (
+      <div className="standby-zone card">
+        <div className="standby-icon">📂</div>
+        <h3>Vùng truyền nhận file trực tiếp</h3>
+        <p className="standby-text">Ghép đôi với thiết bị khác ở trên để bắt đầu gửi và nhận file qua WebRTC với tốc độ tối đa của mạng nội bộ.</p>
+        <div className="standby-tags">
+          <span className="standby-tag">⚡ Không qua server</span>
+          <span className="standby-tag">🔒 Mã hóa trực tiếp</span>
+          <span className="standby-tag">📁 Không giới hạn dung lượng</span>
+          <span className="standby-tag">🧹 Tự động dọn dẹp bộ nhớ tạm</span>
+        </div>
+      </div>
+    )}
     {preview && (
       <MediaPreviewModal
         file={preview.file}
@@ -644,7 +666,7 @@ export default function App(){
     )}
     <footer>
       <span>Giữ màn hình mở khi đang truyền file · Gửi trực tiếp không qua máy chủ</span>
-      {pair?.session.state === 'paired' && (
+      {isPaired && (
         <details className="footer-diagnostics">
           <summary>Chi tiết kết nối</summary>
           <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
