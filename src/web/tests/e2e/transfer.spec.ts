@@ -1,8 +1,6 @@
 import {test,expect} from '../harness/fixtures/local-app';
 import {createFileFixture} from '../harness/fixtures/files';
-import {pairUi,chooseAndOffer,acceptBatch,expectVerified,storedFile,observeNativeSends,openLocalFiles} from '../harness/fixtures/ui-transfer';
-import {collectDownload} from '../harness/fixtures/native-export';
-import path from 'node:path';
+import {pairUi,chooseAndOffer,acceptBatch,expectVerified,storedFile,observeNativeSends} from '../harness/fixtures/ui-transfer';
 
 test('consent_transfer_verifies_persisted_bytes_then_allows_reverse_direction',async({app},testInfo)=>{
   const source=await createFileFixture(app.artifactRoot,8*1048576,'Ảnh.bin');const reverse=await createFileFixture(app.artifactRoot,8193,'reverse.bin');const peers=await pairUi(app);

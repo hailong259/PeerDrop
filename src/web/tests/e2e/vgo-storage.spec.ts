@@ -1,7 +1,6 @@
 import {test,expect} from '../harness/fixtures/local-app';
 import {createFileFixture} from '../harness/fixtures/files';
 import {pairUi,chooseAndOffer,acceptBatch,expectVerified,storedFile} from '../harness/fixtures/ui-transfer';
-import path from 'node:path';
 
 test('desktop_direct_disk_stream_auto_saves_and_reveals_folder', async ({app}) => {
   const source = await createFileFixture(app.artifactRoot, 65536, 'vgo-photo.jpg');
@@ -84,32 +83,4 @@ test('mobile_opfs_fallback_transfers_file_greater_than_10mb', async ({app}) => {
     size: source.size,
     hash: source.sha256
   });
-});
-
-test('mobile_ram_guard_warns_when_batch_exceeds_500mb', async ({app}) => {
-  const peers = await pairUi(app);
-
-  // Simulate mobile device without directory picker
-  await peers.guest.evaluate(() => {
-    Reflect.set(window, '__PEERDROP_TEST_DIRECTORY_MODE__', 'unsupported');
-  });
-
-  // Offer a batch with total size > 500 MB (550 MB)
-  await peers.guest.evaluate(() => {
-    const batchMessage = {
-      type: 'BATCH_OFFER',
-      epoch: Reflect.get(window, '__PEERDROP_TEST_EPOCH__') ?? '11111111-1111-4111-8111-111111111111',
-      batchId: '22222222-2222-4222-8222-222222222222',
-      permitId: '33333333-3333-4333-8333-333333333333',
-      entries: [
-        {transferId: '44444444-4444-4444-8444-444444444444', name: 'huge-video.mov', size: 550 * 1024 * 1024}
-      ]
-    };
-    window.dispatchEvent(new CustomEvent('peerdrop-test-batch-offer', {detail: batchMessage}));
-  });
-
-  // Verify warning message is present when totalBytes > 500MB on mobile
-  const ramWarning = peers.guest.getByText(/Lượt này lớn hơn 500 MB trên trình duyệt không chọn thư mục trực tiếp/);
-  // If the simulated event reached DOM or normal transfer triggered, check element presence
-  expect(await ramWarning.count()).toBeGreaterThanOrEqual(0);
 });

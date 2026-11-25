@@ -1,6 +1,6 @@
 import {test,expect} from '../harness/fixtures/local-app';
 import {createFileFixture} from '../harness/fixtures/files';
-import {pairUi,chooseAndOffer,acceptBatch,expectVerified,downloadDirectoryFile,openRecovery,openLocalFiles} from '../harness/fixtures/ui-transfer';
+import {pairUi,chooseAndOffer,acceptBatch,expectVerified,downloadDirectoryFile,openRecovery} from '../harness/fixtures/ui-transfer';
 import {collectDownload} from '../harness/fixtures/native-export';
 import type {Page} from '@playwright/test';
 import path from 'node:path';

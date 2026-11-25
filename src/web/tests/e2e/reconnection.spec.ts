@@ -181,8 +181,8 @@ test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
   await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected', { timeout: 20000 });
 
   // Guest auto-sends RESUME_OFFER via interruptedTransferId and Owner auto-resumes from SessionFileCache (no ResumeSourcePrompt)
-  await expect(peers.owner.getByTestId('resume-source-request')).toHaveCount(0);
   await expect(peers.owner.locator('.auto-resumed-banner')).toBeVisible({ timeout: 20000 });
+  await expect(peers.owner.getByTestId('resume-source-request')).toHaveCount(0);
   await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage', 'saved', { timeout: 30000 });
   await expect(peers.owner.getByTestId('transfer-stage')).toHaveAttribute('data-stage', /^(verified|saved)$/, { timeout: 30000 });
   expect(await storedFile(peers.guestContext, app.origin, 'auto-resume.bin')).toEqual({ stage: 'saved', size: fixture.size, hash: fixture.sha256 });

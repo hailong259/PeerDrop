@@ -120,7 +120,7 @@ test('unfinished_files_can_be_selected_after_reloading_and_pairing_again',async(
   await expect(peers.owner.getByRole('tablist')).toHaveCount(0);
   await expect(peers.owner.getByLabel('Chọn file gửi',{exact:true})).toHaveCount(0);
   await peers.owner.getByLabel('Chọn lại file để gửi tiếp',{exact:true}).setInputFiles(second.path);
-  await expectVerified(peers.guest);
+  await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage','saved',{timeout:30000});
   expect(await storedFile(peers.guestContext,app.origin,'file thứ hai.bin')).toEqual({stage:'saved',size:second.size,hash:second.sha256});
   expect((await storedFile(peers.guestContext,app.origin,'file đầu.bin'))?.size).toBe(1048576);
 });

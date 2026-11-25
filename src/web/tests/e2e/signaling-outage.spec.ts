@@ -58,5 +58,6 @@ for(const mode of ['session','credential'] as const)test(`${mode}_expiry_keeps_a
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());await Promise.all([peers.owner,peers.guest].map(expectVerified));
   expect(await storedFile(peers.guestContext,app.origin,'outage.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});
   await peers.owner.getByRole('button',{name:'Gửi hoặc nhận lượt mới',exact:true}).click();
+  await peers.owner.getByLabel('Chọn file gửi',{exact:true}).setInputFiles(fixture.path);
   await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();
 });

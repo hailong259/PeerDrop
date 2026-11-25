@@ -1,5 +1,5 @@
 import { test, expect } from '../harness/fixtures/local-app';
-import { pairUi, chooseAndOffer, acceptBatch, expectVerified, openLocalFiles } from '../harness/fixtures/ui-transfer';
+import { pairUi, chooseAndOffer, acceptBatch, expectVerified } from '../harness/fixtures/ui-transfer';
 import { PNG } from 'pngjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';

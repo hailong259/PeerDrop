@@ -206,6 +206,64 @@ describe('TransferWorkspace', () => {
       }
     }));
     expect(authorizedActiveHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp"\/>/);
+
+    const unauthorizedResumeHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      canOffer: false,
+      canAuthorizeResume: false,
+      resumeRequest: sampleRecord,
+      progress: {
+        transferId: sampleRecord.manifest.transferId,
+        stage: 'awaiting-consent',
+        bytesQueued: 180 * 1024 * 1024,
+        bytesReceived: 180 * 1024 * 1024,
+        durableOffset: 180 * 1024 * 1024,
+        totalBytes: sampleRecord.manifest.size,
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      }
+    }));
+    expect(unauthorizedResumeHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp" disabled=""\/>/);
+
+    const closedChannelResumeHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      canOffer: false,
+      canAuthorizeResume: true,
+      dataOpen: false,
+      resumeRequest: sampleRecord,
+      progress: {
+        transferId: sampleRecord.manifest.transferId,
+        stage: 'awaiting-consent',
+        bytesQueued: 180 * 1024 * 1024,
+        bytesReceived: 180 * 1024 * 1024,
+        durableOffset: 180 * 1024 * 1024,
+        totalBytes: sampleRecord.manifest.size,
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      }
+    }));
+    expect(closedChannelResumeHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp" disabled=""\/>/);
+
+    const preparingResumeHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      canOffer: false,
+      canAuthorizeResume: true,
+      resumeRequest: sampleRecord,
+      progress: {
+        transferId: sampleRecord.manifest.transferId,
+        stage: 'preparing',
+        bytesQueued: 180 * 1024 * 1024,
+        bytesReceived: 180 * 1024 * 1024,
+        durableOffset: 180 * 1024 * 1024,
+        totalBytes: sampleRecord.manifest.size,
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      }
+    }));
+    expect(preparingResumeHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp" disabled=""\/>/);
   });
 
   it('renders incoming offer card with desktop vs mobile button labels, >3 overflow, >500MB warning, choosing-directory disabled state, and snapshot.reason errors', () => {

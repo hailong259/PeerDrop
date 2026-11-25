@@ -17,7 +17,9 @@ test('reopen_browser_then_repair_and_resume',async({app},testInfo)=>{
   await peers.owner.getByLabel('Chọn lại file để gửi tiếp').setInputFiles(changed.path);await expect(peers.owner.getByRole('alert')).toHaveAttribute('data-error-code','SOURCE_MISMATCH');
   expect(await peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').binary)).toBe(0);
   await peers.owner.getByLabel('Chọn lại file để gửi tiếp').setInputFiles(fixture.path);
-  await Promise.all([peers.owner,peers.guest].map(expectVerified));expect(await storedFile(peers.guestContext,app.origin,'fixture.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});
+  await expectVerified(peers.owner);
+  await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage','saved',{timeout:30000});
+  expect(await storedFile(peers.guestContext,app.origin,'fixture.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});
   await testInfo.attach('resume-evidence',{body:JSON.stringify({originStable:true,persistentProfilesRelaunched:true,newContexts:true,repaired:true,sameNameSizeWrongHashRejected:true,priorDurableOffset:1048576,size:fixture.size,sha256:fixture.sha256}),contentType:'application/json'});
   const next=await createFileFixture(app.artifactRoot,17,'after-resume.bin');await chooseAndOffer(peers.owner,next.path);await expect(peers.guest.getByTestId('incoming-name')).toHaveText('after-resume.bin');await acceptBatch(peers.guest);await Promise.all([peers.owner,peers.guest].map(expectVerified));expect(await storedFile(peers.guestContext,app.origin,'after-resume.bin')).toEqual({stage:'saved',size:next.size,hash:next.sha256});
 });
