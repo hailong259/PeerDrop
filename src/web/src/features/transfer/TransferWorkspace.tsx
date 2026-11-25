@@ -149,6 +149,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
   const [busyAction, setBusyAction] = useState(false);
   const [localError, setLocalError] = useState('');
   const [localResumeError, setLocalResumeError] = useState('');
+  const [dismissedReason, setDismissedReason] = useState('');
   const actionLockRef = useRef(false);
   const fileTabRef = useRef<HTMLButtonElement>(null);
   const textTabRef = useRef<HTMLButtonElement>(null);
@@ -182,6 +183,10 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
   useEffect(() => {
     setLocalResumeError('');
   }, [props.resumeError]);
+
+  useEffect(() => {
+    setDismissedReason('');
+  }, [snapshot?.batchId, snapshot?.stage, snapshot?.reason]);
 
   const selectTab = (nextTab: 'file' | 'text') => {
     if (nextTab !== tab) {
@@ -232,9 +237,9 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
       }
     : undefined;
 
-  const renderWorkspaceError = (errorCode: string) => {
+  const renderWorkspaceError = (errorCode: string, onDismissExtra?: () => void) => {
     if (!errorCode) return null;
-    const canDismiss = Boolean(props.onDismissWorkspaceError || localError);
+    const canDismiss = Boolean(props.onDismissWorkspaceError || localError || onDismissExtra);
     return (
       <div role="alert" className="error workspace-error-banner" data-error-code={errorCode}>
         <span>{formatFriendlyError(errorCode)}</span>
@@ -245,6 +250,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
             onClick={() => {
               setLocalError('');
               props.onDismissWorkspaceError?.();
+              onDismissExtra?.();
             }}
           >
             Đã hiểu
@@ -296,7 +302,8 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
   if (phase === 'incoming-offer' && snapshot) {
     const totalSize = snapshot.entries.reduce((acc, e) => acc + e.size, 0);
     const snapshotReason = snapshot.reason === 'USER_CANCELLED' ? '' : (snapshot.reason ?? '');
-    const incomingOfferError = activeWorkspaceError || snapshotReason;
+    const visibleSnapshotReason = snapshotReason && snapshotReason !== dismissedReason ? snapshotReason : '';
+    const incomingOfferError = activeWorkspaceError || visibleSnapshotReason;
     return (
       <section className="card incoming-offer-card" data-testid="incoming-offer-card" aria-label="Lượt gửi file">
         <div className="incoming-offer-header">
@@ -322,12 +329,18 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
             ⚠️ Lượt này lớn hơn 500 MB trên trình duyệt không chọn thư mục trực tiếp. Hãy đảm bảo máy còn đủ bộ nhớ trống.
           </p>
         )}
-        {renderWorkspaceError(incomingOfferError)}
+        {renderWorkspaceError(
+          incomingOfferError,
+          visibleSnapshotReason ? () => setDismissedReason(snapshotReason) : undefined
+        )}
         <div className="actions">
           <button
             type="button"
             disabled={snapshot.stage === 'choosing-directory' || busyAction}
-            onClick={() => void runLockedAction(props.onAcceptBatch, 'BATCH_FAILED')}
+            onClick={() => {
+              setDismissedReason('');
+              void runLockedAction(props.onAcceptBatch, 'BATCH_FAILED');
+            }}
           >
             {canChooseDirectory ? 'Chọn thư mục lưu & Nhận' : 'Nhận và tải về máy'}
           </button>

@@ -314,7 +314,7 @@ export function ActiveTransferCard({
 
   return (
     <section className="card active-transfer-card" data-testid="active-transfer-card" data-stage={cardDataStage}>
-      {autoResumedNotice && (
+      {autoResumedNotice && !waitingForSenderResume && (
         <div className="auto-resumed-banner" role="status">
           {`✓ ${autoResumedNotice}`}
         </div>

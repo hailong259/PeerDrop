@@ -308,4 +308,29 @@ describe('batch-transfer-session',()=>{
     p.senderSession.dispose();
     p.receiverSession.dispose();
   });
+
+  it('batch_cancel_false_discards_stopped_or_verified_partial_record_from_storage',async()=>{
+    const p=pairSessions();
+    await p.receiverSession.engine.waitForProtocol();
+
+    const batchId=randomUUID(),permitId=randomUUID(),id1=randomUUID();
+    p.receiverSession.batch.onPermit({permitId,batchId,sessionId:p.sessionId,senderId:p.owner,receiverId:p.guest,expiresAt:new Date(Date.now()+10000).toISOString()});
+    p.receiverSession.batch.onControl({type:'BATCH_OFFER',epoch:p.epoch,batchId,permitId,entries:[{transferId:id1,name:'discard-me.bin',size:3}]});
+    await p.receiverSession.batch.accept();
+
+    await p.receiverStorage.api.create({protocolVersion:2,transferId:id1,size:3,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'discard-me.bin',mimeType:'',lastModified:1});
+    p.receiverStorage.records.get(id1)!.checkpoint={durableOffset:2,nextBlockIndex:0};
+    p.receiverSession.batch.onFileProgress({
+      transferId:id1,stage:'failed',bytesQueued:2,bytesReceived:2,durableOffset:2,totalBytes:3,
+      bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+    });
+    expect(p.receiverSession.batch.snapshot?.stage).toBe('stopped');
+    expect(await p.receiverStorage.api.get(id1)).not.toBeNull();
+
+    await p.receiverSession.batch.cancel(false);
+    expect(await p.receiverStorage.api.get(id1)).toBeNull();
+
+    p.senderSession.dispose();
+    p.receiverSession.dispose();
+  });
 });

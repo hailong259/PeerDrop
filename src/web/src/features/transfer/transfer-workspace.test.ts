@@ -223,6 +223,7 @@ describe('TransferWorkspace', () => {
     expect(desktopHtml).not.toContain('Gửi Tin nhắn');
     expect(desktopHtml).toContain('data-error-code="DIRECTORY_PICK_FAILED"');
     expect(desktopHtml).toContain('Không thể chọn thư mục lưu');
+    expect(desktopHtml).toContain('Đã hiểu');
 
     const mobileBigHtml = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,

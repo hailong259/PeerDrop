@@ -691,4 +691,96 @@ it('receiver_BATCH_CONTINUE_stops_batch_if_onContinueInterrupted_rejects',async(
   controller.dispose();
 });
 
+it('resumeRecord_uses_cached_directory_without_picker_when_allowPicker_is_false',async()=>{
+  const f=fixture();
+  const requestResume=vi.fn(async()=>{});
+  const save=vi.fn(async()=>'cached.bin');
+  f.deps.file={start:async()=>{},cancel:async()=>{},save,requestResume};
+  const queryPermission=vi.fn(async()=>'granted' as PermissionState);
+  const cachedDir={kind:'directory',name:'Cached',queryPermission} as unknown as FileSystemDirectoryHandle;
+  const transferId=randomUUID();
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'cached.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${transferId}.partial`
+  } as TransferRecord;
+
+  const started=await f.controller.resumeRecord(record,{directory:cachedDir,allowPicker:false});
+  expect(started).toBe(true);
+  expect(queryPermission).toHaveBeenCalledWith({mode:'readwrite'});
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  expect(requestResume).toHaveBeenCalledExactlyOnceWith(record);
+
+  f.controller.onFileProgress(progress(transferId,'verified'));
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledWith(transferId,cachedDir,expect.any(AbortSignal)));
+
+  // Sandbox handle without queryPermission is also accepted without invoking chooseDirectory
+  const sandboxDir={kind:'directory',name:'Sandbox'} as unknown as FileSystemDirectoryHandle;
+  const id2=randomUUID();
+  const record2={...record,manifest:{...record.manifest,transferId:id2}};
+  const started2=await f.controller.resumeRecord(record2,{directory:sandboxDir,allowPicker:false});
+  expect(started2).toBe(true);
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  f.controller.dispose();
+});
+
+it('resumeRecord_returns_false_cleanly_when_allowPicker_is_false_and_no_granted_directory',async()=>{
+  const f=fixture();
+  const requestResume=vi.fn(async()=>{});
+  f.deps.file={start:async()=>{},cancel:async()=>{},save:async()=>'',requestResume};
+  const transferId=randomUUID();
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'no-perm.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${transferId}.partial`
+  } as TransferRecord;
+
+  // Null directory
+  await expect(f.controller.resumeRecord(record,{directory:null,allowPicker:false})).resolves.toBe(false);
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  expect(requestResume).not.toHaveBeenCalled();
+
+  // Revoked directory permission ('prompt')
+  const revokedDir={kind:'directory',name:'Revoked',queryPermission:async()=>'prompt' as PermissionState} as unknown as FileSystemDirectoryHandle;
+  await expect(f.controller.resumeRecord(record,{directory:revokedDir,allowPicker:false})).resolves.toBe(false);
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  expect(requestResume).not.toHaveBeenCalled();
+
+  // Throwing queryPermission
+  const throwingDir={kind:'directory',name:'Throwing',queryPermission:async()=>{throw new Error('SECURITY');}} as unknown as FileSystemDirectoryHandle;
+  await expect(f.controller.resumeRecord(record,{directory:throwingDir,allowPicker:false})).resolves.toBe(false);
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  expect(requestResume).not.toHaveBeenCalled();
+  f.controller.dispose();
+});
+
+it('cancel_sends_BATCH_CANCEL_before_cancelling_current_file',async()=>{
+  const f=fixture(true);
+  const events:string[]=[];
+  f.deps.send=msg=>{
+    events.push(`send:${msg.type}`);
+    f.send(msg);
+  };
+  f.deps.file={
+    start:async()=>{},
+    cancel:async()=>{events.push('file:cancel');},
+    save:async()=>'',
+    requestResume:async()=>{}
+  };
+  const controller=createBatchController(f.deps);
+  await controller.offer([file()]);
+  events.length=0;
+
+  await controller.cancel(false);
+  expect(events).toEqual(['send:BATCH_CANCEL','file:cancel']);
+  controller.dispose();
+});
+
+
 

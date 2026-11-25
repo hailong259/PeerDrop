@@ -6,11 +6,13 @@ export class SessionFileCache {
   private activeSessionId = '';
   private files = new Map<string, File>();
   private interruptedId: string | null = null;
+  private receiveDirectory: FileSystemDirectoryHandle | null = null;
 
   private ensureSession(sessionId: string): void {
     if (this.activeSessionId !== sessionId) {
       this.files.clear();
       this.interruptedId = null;
+      this.receiveDirectory = null;
       this.activeSessionId = sessionId;
     }
   }
@@ -53,10 +55,28 @@ export class SessionFileCache {
     return id;
   }
 
+  setReceiveDirectory(sessionId: string, dir: FileSystemDirectoryHandle | null): void {
+    if (!sessionId) return;
+    if (!dir) {
+      if (this.activeSessionId === sessionId) {
+        this.receiveDirectory = null;
+      }
+      return;
+    }
+    this.ensureSession(sessionId);
+    this.receiveDirectory = dir;
+  }
+
+  getReceiveDirectory(sessionId: string): FileSystemDirectoryHandle | null {
+    if (!sessionId || this.activeSessionId !== sessionId) return null;
+    return this.receiveDirectory;
+  }
+
   clearSession(sessionId?: string): void {
     if (sessionId === undefined || this.activeSessionId === sessionId) {
       this.files.clear();
       this.interruptedId = null;
+      this.receiveDirectory = null;
       this.activeSessionId = '';
     }
   }

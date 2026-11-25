@@ -8,14 +8,19 @@ html[data-theme="light"] {
   --pd-border-dashed: #94a3b8;
   --pd-text-main: #0f172a;
   --pd-text-muted: #64748b;
-  --pd-accent: #0284c7;
-  --pd-accent-hover: #0369a1;
+  --pd-accent: #0369a1;
+  --pd-accent-hover: #075985;
+  --pd-accent-fg: #ffffff;
+  --pd-accent-text: #0369a1;
   --pd-accent-bg: #e0f2fe;
   --pd-success: #10b981;
+  --pd-success-fg: #065f46;
   --pd-success-bg: #ecfdf5;
   --pd-warning: #f59e0b;
+  --pd-warning-fg: #92400e;
   --pd-warning-bg: #fffbeb;
   --pd-danger: #ef4444;
+  --pd-danger-fg: #b91c1c;
   --pd-danger-bg: #fef2f2;
   --pd-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
   --pd-shadow-lg: 0 10px 25px -3px rgba(15, 23, 42, 0.08);
@@ -32,12 +37,17 @@ html[data-theme="dark"] {
   --pd-text-muted: #94a3b8;
   --pd-accent: #38bdf8;
   --pd-accent-hover: #0ea5e9;
+  --pd-accent-fg: #0b1120;
+  --pd-accent-text: #7dd3fc;
   --pd-accent-bg: #0c2d48;
   --pd-success: #34d399;
+  --pd-success-fg: #6ee7b7;
   --pd-success-bg: #064e3b;
   --pd-warning: #fbbf24;
+  --pd-warning-fg: #fde68a;
   --pd-warning-bg: #451a03;
   --pd-danger: #f87171;
+  --pd-danger-fg: #fca5a5;
   --pd-danger-bg: #450a0a;
   --pd-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   --pd-shadow-lg: 0 10px 25px -3px rgba(0, 0, 0, 0.5);
@@ -126,7 +136,7 @@ header {
   transition: all 0.2s ease;
 }
 
-.device-pill:hover {
+.device-pill:hover:enabled {
   background: var(--pd-bg-inset);
   border-color: var(--pd-accent);
   transform: translateY(-1px);
@@ -162,7 +172,7 @@ header {
   transition: all 0.2s ease;
 }
 
-.theme-toggle-btn:hover {
+.theme-toggle-btn:hover:enabled {
   background: var(--pd-bg-inset);
   border-color: var(--pd-accent);
   transform: translateY(-1px);
@@ -267,7 +277,7 @@ header {
 }
 
 /* Standby Preview Zone */
-.standby-zone {
+.standby-zone.card {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -333,6 +343,7 @@ header {
   display: flex;
   align-items: center;
   gap: 1rem;
+  flex-wrap: wrap;
 }
 
 .peer-avatar {
@@ -340,7 +351,7 @@ header {
   height: 48px;
   border-radius: 50%;
   background: var(--pd-accent-bg);
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -363,6 +374,7 @@ header {
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.25rem;
+  flex-wrap: wrap;
 }
 
 .peer-status-text {
@@ -492,7 +504,7 @@ header {
 .dropzone-compact-cta {
   font-size: 0.92rem;
   font-weight: 600;
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
 }
 
 .dropzone-pending-card {
@@ -522,7 +534,7 @@ header {
 
 .dropzone-total-size {
   font-size: 0.85rem;
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
   font-weight: 600;
 }
 
@@ -550,7 +562,7 @@ header {
 .auto-cleaned-badge {
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--pd-success);
+  color: var(--pd-success-fg);
   background: var(--pd-success-bg);
   padding: 0.2rem 0.5rem;
   border-radius: 0.35rem;
@@ -616,7 +628,7 @@ header {
 
 .workspace-tab.is-active {
   background: var(--pd-accent);
-  color: #ffffff;
+  color: var(--pd-accent-fg, #ffffff);
 }
 
 .workspace-tab.is-active:hover:enabled {
@@ -628,7 +640,7 @@ header {
   min-width: 0;
 }
 
-.workspace-panel {
+.card.workspace-panel {
   margin: 0;
 }
 
@@ -663,7 +675,7 @@ header {
   padding: 0.15rem 0.45rem;
   border-radius: 9999px;
   background: var(--pd-success-bg);
-  color: var(--pd-success);
+  color: var(--pd-success-fg);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -696,6 +708,8 @@ header {
 
 .text-share-received .btn-secondary:hover:enabled {
   background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.4);
+  transform: none;
 }
 
 .resume-banner-stack {
@@ -749,7 +763,7 @@ header {
   align-items: center;
 }
 
-.resume-source-card {
+.card.resume-source-card {
   display: grid;
   gap: 1rem;
   margin: 0;
@@ -765,7 +779,7 @@ header {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
 }
 
 .resume-source-desc {
@@ -901,7 +915,7 @@ header {
   margin: 0;
 }
 
-.active-transfer-card {
+.card.active-transfer-card {
   margin: 0;
   display: grid;
   gap: 0.25rem;
@@ -912,7 +926,7 @@ header {
   padding: 0.6rem 0.85rem;
   border-radius: 0.75rem;
   background: var(--pd-success-bg);
-  color: var(--pd-success);
+  color: var(--pd-success-fg);
   font-size: 0.84rem;
   font-weight: 600;
 }
@@ -940,22 +954,23 @@ header {
 
 .transfer-headline.stage-active {
   background: var(--pd-accent-bg);
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
 }
 
 .transfer-headline.stage-done {
   background: var(--pd-success-bg);
-  color: var(--pd-success);
+  color: var(--pd-success-fg);
 }
 
 .transfer-headline.stage-warn {
   background: var(--pd-warning-bg);
-  color: var(--pd-warning);
+  color: var(--pd-warning-fg);
 }
 
 .transfer-headline.stage-cancelled {
   background: var(--pd-bg-inset);
-  color: var(--pd-text-muted);
+  color: var(--pd-text-main);
+  border: 1px solid var(--pd-border);
 }
 
 .transfer-primary-title {
@@ -975,11 +990,13 @@ header {
   font-size: 1.5rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
   flex-shrink: 0;
 }
 
 .unified-progress-bar {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
   height: 10px;
   border-radius: 9999px;
@@ -1092,8 +1109,8 @@ header {
   flex-shrink: 0;
 }
 
-.item-stage-failed {
-  color: var(--pd-danger);
+.batch-item-state.item-stage-failed {
+  color: var(--pd-danger-fg);
   font-weight: 600;
 }
 
@@ -1105,7 +1122,7 @@ header {
 
 .text-link-btn {
   background: transparent;
-  color: var(--pd-accent);
+  color: var(--pd-accent-text);
   border: 0;
   padding: 0.35rem 0.25rem;
   min-height: 36px;
@@ -1140,14 +1157,15 @@ header {
   color: var(--pd-text-muted);
 }
 
-.danger-btn {
-  color: var(--pd-danger);
+button.secondary.danger-btn {
+  color: var(--pd-danger-fg);
   border-color: var(--pd-danger);
 }
 
-.danger-btn:hover:enabled {
+button.secondary.danger-btn:hover:enabled {
   background: var(--pd-danger-bg);
   border-color: var(--pd-danger);
+  color: var(--pd-danger-fg);
 }
 
 .transfer-card-actions {

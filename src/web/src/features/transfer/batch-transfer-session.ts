@@ -75,7 +75,10 @@ export function createBatchTransferSession(deps:SessionDependencies){
     allowMobileFallback:true,
     file:{
       start:(file,id)=>engine.offer(file,id),
-      cancel:(id,keep)=>engine.progress?.transferId===id?engine.cancel(keep):Promise.resolve(),
+      async cancel(id,keep){
+        if(engine.progress?.transferId===id)await engine.cancel(keep);
+        if(!keep)await deps.storage.discard(id).catch(()=>{});
+      },
       requestResume:record=>engine.requestResume(record),
       async save(id,directory,signal){
         const record=await deps.storage.get(id);

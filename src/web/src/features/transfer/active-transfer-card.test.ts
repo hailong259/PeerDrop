@@ -572,5 +572,20 @@ describe('ActiveTransferCard', () => {
     }));
     expect(clampedSingleHtml).toContain('1 MB / 1 MB');
     expect(clampedSingleHtml).toContain('100%');
+
+    const waitingNoticeSuppressedHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'awaiting-consent' },
+      fileName: 'video.mp4',
+      direction: 'receive',
+      peerName: 'Laptop của Long',
+      isPaused: false,
+      autoResumedNotice: 'Kết nối đã khôi phục — tự động tải tiếp từ 50%',
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(waitingNoticeSuppressedHtml).toContain('Đang chờ Laptop của Long chọn lại file');
+    expect(waitingNoticeSuppressedHtml).not.toContain('auto-resumed-banner');
   });
 });

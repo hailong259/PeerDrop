@@ -171,4 +171,34 @@ describe('SessionFileCache', () => {
     expect(cache.getFile('session-1', 't2')).toBe(f2);
     expect(cache.getFile('session-1', 't4')).toBe(f3);
   });
+
+  it('tracks receiveDirectory scoped per sessionId and clears on session change or clearSession', () => {
+    const cache = new SessionFileCache();
+    const dirA = { kind: 'directory', name: 'DirA' } as unknown as FileSystemDirectoryHandle;
+    const dirB = { kind: 'directory', name: 'DirB' } as unknown as FileSystemDirectoryHandle;
+
+    cache.setReceiveDirectory('', dirA);
+    expect(cache.getReceiveDirectory('')).toBeNull();
+
+    cache.setReceiveDirectory('session-1', dirA);
+    expect(cache.getReceiveDirectory('session-1')).toBe(dirA);
+    expect(cache.getReceiveDirectory('session-2')).toBeNull();
+
+    // Clearing or setting null for another session preserves active session directory
+    cache.setReceiveDirectory('other', null);
+    cache.clearSession('other');
+    expect(cache.getReceiveDirectory('session-1')).toBe(dirA);
+
+    // Switching sessions via setReceiveDirectory or rememberFiles clears prior directory
+    cache.setReceiveDirectory('session-2', dirB);
+    expect(cache.getReceiveDirectory('session-1')).toBeNull();
+    expect(cache.getReceiveDirectory('session-2')).toBe(dirB);
+
+    cache.setReceiveDirectory('session-2', null);
+    expect(cache.getReceiveDirectory('session-2')).toBeNull();
+
+    cache.setReceiveDirectory('session-2', dirB);
+    cache.clearSession('session-2');
+    expect(cache.getReceiveDirectory('session-2')).toBeNull();
+  });
 });

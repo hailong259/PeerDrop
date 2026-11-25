@@ -49,6 +49,19 @@ export interface BatchDependencies {
   id?:()=>string;
 }
 
+async function resolveWritableDirectory(
+  candidate:FileSystemDirectoryHandle|null|undefined
+):Promise<FileSystemDirectoryHandle|null>{
+  if(!candidate)return null;
+  const query=Reflect.get(candidate,'queryPermission') as ((opts:{mode:'readwrite'})=>Promise<PermissionState>)|undefined;
+  try{
+    if(!query||(await query.call(candidate,{mode:'readwrite'}))==='granted'){
+      return candidate;
+    }
+  }catch{}
+  return null;
+}
+
 function failureCode(error:unknown,fallback:string){
   if((error as Error)?.name==='NotAllowedError')return 'DIRECTORY_PERMISSION_DENIED';
   const code=(error as Error)?.message??'';
@@ -338,10 +351,11 @@ export class BatchController {
   async cancel(keepPartial:boolean):Promise<void>{
     const batch=this.batch;
     if(!batch||!this.busy())return;
+    const announced=batch.announced;
+    const batchId=batch.view.batchId;
     this.finish(batch,'cancelled','USER_CANCELLED');
-    const cancelled=this.cancelCurrentFile(batch,keepPartial);
-    if(batch.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
-    await cancelled;
+    if(announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId});
+    await this.cancelCurrentFile(batch,keepPartial);
   }
 
   private async cancelCurrentFile(batch:Batch,keepPartial:boolean){
@@ -516,7 +530,10 @@ export class BatchController {
     await this.saveCurrent(batch);
   }
 
-  async resumeRecord(record:TransferRecord){
+  async resumeRecord(
+    record:TransferRecord,
+    options?:{directory?:FileSystemDirectoryHandle|null;allowPicker?:boolean}
+  ):Promise<boolean>{
     this.requireAuthority();
     if(this.closed||this.resume||!this.deps.file)throw new Error('BATCH_BUSY');
     const canPick=this.deps.canChooseDirectory();
@@ -533,26 +550,25 @@ export class BatchController {
     try{
       let directory:FileSystemDirectoryHandle|null=null;
       if(withinBatch&&batch.directory&&batch.view.reason!=='DIRECTORY_PERMISSION_DENIED'){
-        const query=Reflect.get(batch.directory,'queryPermission') as ((opts:{mode:'readwrite'})=>Promise<PermissionState>)|undefined;
-        try{
-          if(!query||(await query.call(batch.directory,{mode:'readwrite'}))==='granted'){
-            directory=batch.directory;
-          }
-        }catch{}
+        directory=await resolveWritableDirectory(batch.directory);
       }
-      if(!directory&&canPick){
+      if(!directory&&options?.directory){
+        directory=await resolveWritableDirectory(options.directory);
+      }
+      if(!directory&&canPick&&options?.allowPicker!==false){
         directory=await this.deps.chooseDirectory();
       }
       if(this.closed||this.resume!==resume){
         if(this.closed&&this.resume===resume)this.resume=undefined;
-        return;
+        return false;
       }
       if(canPick&&!directory){
         if(this.resume===resume)this.resume=undefined;
+        if(options?.allowPicker===false)return false;
         if(withinBatch&&this.current(batch,'transferring')){
           this.stop(batch,'DIRECTORY_PERMISSION_DENIED');
         }
-        return;
+        return false;
       }
       this.requireAuthority();
       if(withinBatch){
@@ -573,6 +589,7 @@ export class BatchController {
         resume.mobileFallback=true;
       }
       await this.deps.file.requestResume(record);
+      return true;
     }catch(error){
       if(this.resume===resume)this.resume=undefined;
       if(withinBatch&&this.current(batch,'transferring'))this.stop(batch,failureCode(error,'RESUME_FAILED'));
