@@ -153,6 +153,83 @@ test('file_selection_survives_signaling_outage_and_recovers_automatically_on_vis
   });
 });
 
+test('receiver_directory_picker_survives_background_signaling_outage_and_completes_transfer', async ({app}) => {
+  test.setTimeout(90000);
+  let blockedPage: Page | null = null;
+  let dropSignaling = false;
+  const pageRoutes = new Map<Page, Set<WebSocketRoute>>();
+
+  app.beforePeerLoad = async page => {
+    const routes = new Set<WebSocketRoute>();
+    pageRoutes.set(page, routes);
+    await page.routeWebSocket('**/hubs/peer*', ws => {
+      if (dropSignaling && page === blockedPage) {
+        void ws.close({code: 4000, reason: 'background-outage'}).catch(() => {});
+        return;
+      }
+      ws.connectToServer();
+      routes.add(ws);
+    });
+  };
+
+  const peers = await pairUi(app);
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
+  await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
+
+  await peers.guest.evaluate(() => {
+    Reflect.deleteProperty(window, '__PEERDROP_TEST_DIRECTORY_MODE__');
+    Object.defineProperty(window, 'showDirectoryPicker', {
+      configurable: true,
+      value: () => new Promise<FileSystemDirectoryHandle>(resolve => {
+        Reflect.set(window, '__resolveDirectoryPicker__', async () => {
+          const root = await navigator.storage.getDirectory();
+          resolve(await root.getDirectoryHandle('peerdrop-receive-sandbox', {create: true}));
+        });
+      })
+    });
+  });
+
+  const fixture = await createFileFixture(app.artifactRoot, 2 * 1048576, 'picker-reconnect.bin');
+  await chooseAndOffer(peers.owner, fixture.path);
+  await expect(peers.guest.getByTestId('incoming-name')).toHaveText('picker-reconnect.bin');
+
+  await peers.guest.getByRole('button', {name: 'Chọn thư mục lưu & Nhận', exact: true}).click();
+  await expect.poll(() => peers.guest.evaluate(() => typeof Reflect.get(window, '__resolveDirectoryPicker__'))).toBe('function');
+
+  // Simulate Android backgrounding Chrome while the OS directory picker stays open and SignalR drops
+  blockedPage = peers.guest;
+  dropSignaling = true;
+  await peers.guest.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  for (const ws of pageRoutes.get(peers.guest) ?? []) {
+    await ws.close({code: 4000, reason: 'background-outage'}).catch(() => {});
+  }
+
+  await expect(peers.guest.getByTestId('control-status')).not.toHaveAttribute('data-state', 'connected');
+  await peers.guest.waitForTimeout(5500);
+  await expect(peers.guest.getByTestId('incoming-offer-card')).toBeVisible();
+  await expect(peers.guest.locator('[data-error-code="CONTROL_UNAVAILABLE"]')).toHaveCount(0);
+
+  // User picks folder while SignalR is still reconnecting, then Chrome returns to foreground
+  await peers.guest.evaluate(() => Reflect.get(window, '__resolveDirectoryPicker__')());
+  await peers.guest.waitForTimeout(300);
+
+  dropSignaling = false;
+  await peers.guest.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  await Promise.all([peers.owner, peers.guest].map(expectVerified));
+  expect(await storedFile(peers.guestContext, app.origin, 'picker-reconnect.bin')).toEqual({
+    stage: 'saved',
+    size: fixture.size,
+    hash: fixture.sha256
+  });
+});
+
 test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
   test.setTimeout(90000);
   app.beforePeerLoad = async page => {

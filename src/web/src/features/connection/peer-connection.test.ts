@@ -1,4 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {ApiError} from '../pairing/session-client';
 import {PeerConnectionController} from './peer-connection';
 import type {PeerConnectionOptions,ConnectionState} from './connection-types';
 import type {SignalingEvents} from '../pairing/signalr-client';
@@ -152,5 +153,19 @@ describe('direct connection policy',()=>{
     await Promise.resolve();
     expect(f.rtc.restartIce).not.toHaveBeenCalled();
     expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
+  });
+  it('keeps_recovering_on_transient_peer_offline_during_restartIce_and_retries_on_SessionChanged',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE',409));
+    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.resolve();
+    expect(f.states.at(-1)).toBe('recovering');
+    expect(f.failures).toEqual([]);
+    expect(f.rtc.channel.close).not.toHaveBeenCalled();
+
+    f.signaling.emit('SessionChanged',{...session,guestId:'guest'});
+    await Promise.resolve();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(3);
   });
 });

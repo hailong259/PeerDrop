@@ -125,4 +125,40 @@ describe('SignalingClient mobile visibility resilience', () => {
     expect(mockState.startImpl).not.toHaveBeenCalled();
     await client.dispose();
   });
+
+  it('restarts immediately when returning to visible while reconnecting', async () => {
+    const client = makeClient();
+    await client.start();
+    expect(mockState.startImpl).toHaveBeenCalledTimes(1);
+
+    fakeDoc.hide();
+    mockState.hubState = 4; // Reconnecting
+    mockState.onreconnectingCb?.();
+
+    fakeDoc.show();
+    await vi.waitFor(() => expect(mockState.startImpl).toHaveBeenCalledTimes(2));
+    expect(mockState.stopImpl).toHaveBeenCalled();
+    await client.dispose();
+  });
+
+  it('restarts stale connected socket when visibility heartbeat probe times out', async () => {
+    vi.useFakeTimers();
+    const client = makeClient();
+    await client.start();
+    await client.observe('11111111-1111-4111-8111-111111111111');
+    mockState.startImpl.mockClear();
+    mockState.stopImpl.mockClear();
+    mockState.invokeImpl.mockImplementation((method: string) => {
+      if (method === 'Heartbeat') return new Promise(() => {});
+      return Promise.resolve();
+    });
+
+    fakeDoc.hide();
+    fakeDoc.show();
+    await vi.advanceTimersByTimeAsync(4000);
+    await vi.waitFor(() => expect(mockState.startImpl).toHaveBeenCalledTimes(1));
+    expect(mockState.stopImpl).toHaveBeenCalled();
+    await client.dispose();
+    vi.useRealTimers();
+  });
 });

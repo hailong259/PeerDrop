@@ -1,5 +1,6 @@
 export const BATCH_MAX_FILES = 1024;
 export const BATCH_CONSENT_MS = 120_000;
+export const BATCH_AUTHORITY_GRACE_MS = 30_000;
 
 export interface BatchEntry {transferId:string;name:string;size:number}
 export type BatchStage = 'authorizing'|'awaiting-consent'|'choosing-directory'|'transferring'|'stopped'|'done'|'cancelled'|'rejected';

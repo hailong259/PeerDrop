@@ -1,7 +1,7 @@
 import type {BatchOfferPermit} from '../pairing/session-types';
 import {BatchPermitCache,validBatchPermit,type PermitIdentity} from './batch-permits';
 import {serializeBatchMessage} from './batch-protocol';
-import {BATCH_CONSENT_MS,BATCH_MAX_FILES,type BatchEntry,type BatchMessage,type BatchSnapshot} from './batch-types';
+import {BATCH_AUTHORITY_GRACE_MS,BATCH_CONSENT_MS,BATCH_MAX_FILES,type BatchEntry,type BatchMessage,type BatchSnapshot} from './batch-types';
 import type {TransferProgress} from './protocol-types';
 import type {TransferRecord} from '../storage/storage-types';
 
@@ -14,6 +14,7 @@ interface Batch {
   deadline?:number;
   timer?:Timer;
   announced:boolean;
+  pendingAccept?:boolean;
   holdQueue?:boolean;
   saving?:AbortController;
 }
@@ -78,6 +79,8 @@ export class BatchController {
   private readonly now:()=>number;
   private readonly id:()=>string;
   private pendingPermit?:{offer:Offer;timer:Timer};
+  private authorityTimer?:Timer;
+  private authorityWaiter?:(authorized:boolean)=>void;
   private resume?:{id:string;directory?:FileSystemDirectoryHandle;mobileFallback?:boolean;saving?:AbortController};
   private pendingMultipart?:{batchId:string;permitId:string;totalFiles:number;totalBytes:number;partsCount:number;parts:Map<number,BatchEntry[]>};
   private isPausedState = false;
@@ -230,12 +233,14 @@ export class BatchController {
     }
     if(batch.view.direction==='send'&&batch.view.stage==='awaiting-consent'){
       if(message.type==='BATCH_REJECT'){this.finish(batch,'rejected',message.code);return;}
-      if(message.type==='BATCH_ACCEPT'&&this.deps.canAuthorize()){
+      if(message.type==='BATCH_ACCEPT'){
         if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return;}
-        this.clearTimer(batch);
-        batch.view.stage='transferring';
-        this.publish(batch);
-        this.startNext(batch);
+        if(this.deps.canAuthorize()){
+          this.startAcceptedSend(batch);
+        }else{
+          batch.pendingAccept=true;
+          if(this.authorityTimer===undefined)this.handleAuthorityChange();
+        }
       }
     }
     if(message.type==='BATCH_FILE_SAVED'&&batch.view.direction==='send'){
@@ -361,9 +366,10 @@ export class BatchController {
   async accept():Promise<void>{
     const batch=this.batch;
     if(!batch||batch.view.direction!=='receive'||batch.view.stage!=='awaiting-consent')return;
-    this.requireAuthority();
     if(!this.deps.canChooseDirectory()){
       if(!this.deps.allowMobileFallback)throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+      if(!await this.ensureAcceptAuthority(batch,'awaiting-consent'))return;
+      this.clearAuthorityGrace();
       this.clearTimer(batch);
       this.deps.send({type:'BATCH_ACCEPT',epoch:this.deps.epoch,batchId:batch.view.batchId});
       batch.view.folderName='Bộ nhớ thiết bị (OPFS)';
@@ -372,14 +378,21 @@ export class BatchController {
       return;
     }
     batch.view.stage='choosing-directory';
+    this.clearAuthorityGrace();
     delete batch.view.reason;
     this.publish(batch);
     try{
       const directory=await this.deps.chooseDirectory();
       if(!this.current(batch,'choosing-directory'))return;
       if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return;}
-      if(!directory){batch.view.stage='awaiting-consent';this.publish(batch);return;}
-      this.requireAuthority();
+      if(!directory){
+        batch.view.stage='awaiting-consent';
+        this.publish(batch);
+        if(!this.deps.canAuthorize())this.handleAuthorityChange();
+        return;
+      }
+      if(!await this.ensureAcceptAuthority(batch,'choosing-directory'))return;
+      this.clearAuthorityGrace();
       this.deps.send({type:'BATCH_ACCEPT',epoch:this.deps.epoch,batchId:batch.view.batchId});
       this.clearTimer(batch);
       batch.directory=directory;
@@ -391,6 +404,7 @@ export class BatchController {
       batch.view.stage='awaiting-consent';
       batch.view.reason=failureCode(error,'DIRECTORY_PICK_FAILED');
       this.publish(batch);
+      if(!this.deps.canAuthorize())this.handleAuthorityChange();
       throw error;
     }
   }
@@ -533,16 +547,37 @@ export class BatchController {
   }
 
   handleAuthorityChange(){
-    if(this.deps.canAuthorize())return;
+    if(this.deps.canAuthorize()){
+      this.clearAuthorityGrace();
+      this.resolveAuthorityWaiter(true);
+      const batch=this.batch;
+      if(batch?.view.direction==='send'&&batch.view.stage==='awaiting-consent'&&batch.pendingAccept){
+        if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return;}
+        this.startAcceptedSend(batch);
+      }
+      return;
+    }
     this.clearPendingPermit();
     this.pendingMultipart=undefined;
     this.permits.clear();
     const batch=this.batch;
     if(!batch||!this.busy())return;
-    if(['authorizing','awaiting-consent','choosing-directory'].includes(batch.view.stage)){
-      if(batch.view.direction==='receive')this.rejectMessage(batch.view.batchId,'CONTROL_UNAVAILABLE');
-      else if(batch.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
-      this.finish(batch,'rejected','CONTROL_UNAVAILABLE');
+    if(batch.view.stage==='choosing-directory'){
+      this.clearAuthorityGrace();
+      return;
+    }
+    if(batch.view.stage==='awaiting-consent'){
+      if(this.authorityTimer===undefined){
+        this.authorityTimer=setTimeout(()=>{
+          this.authorityTimer=undefined;
+          if(this.closed||this.batch!==batch||batch.view.stage!=='awaiting-consent'||this.deps.canAuthorize())return;
+          this.rejectControlUnavailable(batch);
+        },BATCH_AUTHORITY_GRACE_MS);
+      }
+      return;
+    }
+    if(batch.view.stage==='authorizing'){
+      this.rejectControlUnavailable(batch);
       return;
     }
     const entry=batch.view.entries[batch.view.currentIndex];
@@ -680,6 +715,8 @@ export class BatchController {
     if(this.closed)return;
     this.closed=true;
     if(this.batch){this.clearTimer(this.batch);this.batch.saving?.abort();}
+    this.clearAuthorityGrace();
+    this.resolveAuthorityWaiter(false);
     this.resume?.saving?.abort();
     this.resume=undefined;
     this.clearPendingPermit();
@@ -690,6 +727,57 @@ export class BatchController {
   }
 
   private requireAuthority(){if(!this.deps.canAuthorize())throw new Error('CONTROL_UNAVAILABLE');}
+  private clearAuthorityGrace(){
+    if(this.authorityTimer!==undefined)clearTimeout(this.authorityTimer);
+    this.authorityTimer=undefined;
+  }
+  private resolveAuthorityWaiter(authorized:boolean){
+    const waiter=this.authorityWaiter;
+    this.authorityWaiter=undefined;
+    waiter?.(authorized);
+  }
+  private waitForAuthority(batch:Batch,timeoutMs:number):Promise<boolean>{
+    if(this.deps.canAuthorize())return Promise.resolve(true);
+    if(this.closed||this.batch!==batch)return Promise.resolve(false);
+    return new Promise<boolean>(resolve=>{
+      let settled=false;
+      let timer:Timer|undefined;
+      const done=(ok:boolean)=>{
+        if(settled)return;
+        settled=true;
+        if(timer!==undefined)clearTimeout(timer);
+        if(this.authorityWaiter===done)this.authorityWaiter=undefined;
+        resolve(ok);
+      };
+      this.authorityWaiter?.(false);
+      this.authorityWaiter=done;
+      timer=setTimeout(()=>done(this.deps.canAuthorize()),timeoutMs);
+    });
+  }
+  private async ensureAcceptAuthority(batch:Batch,stage:'awaiting-consent'|'choosing-directory'):Promise<boolean>{
+    if(this.deps.canAuthorize())return true;
+    const ok=await this.waitForAuthority(batch,BATCH_AUTHORITY_GRACE_MS);
+    if(!this.current(batch,stage))return false;
+    if(batch.deadline!==undefined&&this.now()>=batch.deadline){this.expire(batch);return false;}
+    if(!ok){
+      if(stage==='awaiting-consent'&&!this.deps.canAuthorize())this.handleAuthorityChange();
+      throw new Error('CONTROL_UNAVAILABLE');
+    }
+    return true;
+  }
+  private startAcceptedSend(batch:Batch){
+    batch.pendingAccept=false;
+    this.clearAuthorityGrace();
+    this.clearTimer(batch);
+    batch.view.stage='transferring';
+    this.publish(batch);
+    this.startNext(batch);
+  }
+  private rejectControlUnavailable(batch:Batch){
+    if(batch.view.direction==='receive')this.rejectMessage(batch.view.batchId,'CONTROL_UNAVAILABLE');
+    else if(batch.announced)this.bestEffort({type:'BATCH_CANCEL',epoch:this.deps.epoch,batchId:batch.view.batchId});
+    this.finish(batch,'rejected','CONTROL_UNAVAILABLE');
+  }
   private current(batch:Batch,stage:BatchSnapshot['stage']){return !this.closed&&this.batch===batch&&batch.view.stage===stage;}
   private busy(){return !!this.batch&&!['done','cancelled','rejected'].includes(this.batch.view.stage);}
   private publish(batch:Batch){
@@ -719,6 +807,8 @@ export class BatchController {
   }
   private finish(batch:Batch,stage:'done'|'rejected'|'cancelled',reason?:string){
     this.clearTimer(batch);
+    this.clearAuthorityGrace();
+    this.resolveAuthorityWaiter(false);
     this.isPausedState=false;
     if(stage!=='done')batch.saving?.abort();
     batch.view.stage=stage;

@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {createBatchController,type BatchDependencies} from './batch-controller';
-import {BATCH_CONSENT_MS,type BatchMessage} from './batch-types';
+import {BATCH_AUTHORITY_GRACE_MS,BATCH_CONSENT_MS,type BatchMessage} from './batch-types';
 import type {TransferProgress} from './protocol-types';
 import type {TransferRecord} from '../storage/storage-types';
 
@@ -864,6 +864,111 @@ it('rejects incomplete, duplicate, or mismatched multipart offers cleanly',()=>{
   expect(f4.controller.snapshot?.batchId).toBe(bValid);
   expect(f4.controller.snapshot?.entries).toHaveLength(2);
   f4.controller.dispose();
+});
+
+it('choosing_directory_survives_signaling_outage_and_accepts_once_authority_recovers',async()=>{
+  vi.useFakeTimers();
+  const f=fixture();
+  let online=true;
+  f.deps.canAuthorize=()=>online;
+  let resolvePicker!:(dir:FileSystemDirectoryHandle|null)=>void;
+  f.chooseDirectory.mockImplementationOnce(()=>new Promise(resolve=>{resolvePicker=resolve;}));
+  const id=f.offer();
+
+  const accepting=f.controller.accept();
+  expect(f.controller.snapshot?.stage).toBe('choosing-directory');
+
+  // Simulate Android backgrounding dropping SignalR while directory picker is open for 15s
+  online=false;
+  f.controller.handleAuthorityChange();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(f.controller.snapshot?.stage).toBe('choosing-directory');
+
+  // User finishes picking folder while SignalR is still reconnecting
+  resolvePicker(folder);
+  await Promise.resolve();
+  expect(f.send).not.toHaveBeenCalledWith({type:'BATCH_ACCEPT',epoch,batchId:id});
+
+  // SignalR finishes reconnecting 500ms later
+  await vi.advanceTimersByTimeAsync(500);
+  online=true;
+  f.controller.handleAuthorityChange();
+  await accepting;
+
+  expect(f.send).toHaveBeenCalledWith({type:'BATCH_ACCEPT',epoch,batchId:id});
+  expect(f.controller.snapshot?.stage).toBe('transferring');
+  expect(f.controller.currentDirectory).toBe(folder);
+  f.controller.dispose();
+});
+
+it('choosing_directory_fails_with_CONTROL_UNAVAILABLE_if_authority_never_recovers_after_picker',async()=>{
+  vi.useFakeTimers();
+  const f=fixture();
+  let online=true;
+  f.deps.canAuthorize=()=>online;
+  let resolvePicker!:(dir:FileSystemDirectoryHandle|null)=>void;
+  f.chooseDirectory.mockImplementationOnce(()=>new Promise(resolve=>{resolvePicker=resolve;}));
+  f.offer();
+
+  const accepting=f.controller.accept();
+  const caught=accepting.catch((err:unknown)=>err);
+  online=false;
+  f.controller.handleAuthorityChange();
+  await vi.advanceTimersByTimeAsync(15_000);
+
+  resolvePicker(folder);
+  await vi.advanceTimersByTimeAsync(BATCH_AUTHORITY_GRACE_MS);
+  const error=await caught;
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe('CONTROL_UNAVAILABLE');
+  expect(f.controller.snapshot).toMatchObject({stage:'awaiting-consent',reason:'CONTROL_UNAVAILABLE'});
+
+  await vi.advanceTimersByTimeAsync(BATCH_AUTHORITY_GRACE_MS);
+  expect(f.controller.snapshot).toMatchObject({stage:'rejected',reason:'CONTROL_UNAVAILABLE'});
+  f.controller.dispose();
+});
+
+it('awaiting_consent_waits_for_authority_grace_and_starts_delayed_BATCH_ACCEPT_on_recovery',async()=>{
+  vi.useFakeTimers();
+  const f=fixture(true);
+  let online=true;
+  f.deps.canAuthorize=()=>online;
+  const start=vi.fn(async()=>{});
+  f.deps.file={start,cancel:async()=>{},save:async()=>'',requestResume:async()=>{}};
+  await f.controller.offer([file()]);
+  const {batchId,entries}=f.controller.snapshot!;
+
+  online=false;
+  f.controller.handleAuthorityChange();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(f.controller.snapshot?.stage).toBe('awaiting-consent');
+
+  f.controller.onControl({type:'BATCH_ACCEPT',epoch,batchId});
+  online=true;
+  f.controller.handleAuthorityChange();
+
+  expect(f.controller.snapshot?.stage).toBe('transferring');
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.any(File),entries[0].transferId);
+  f.controller.dispose();
+});
+
+it('awaiting_consent_rejects_after_authority_grace_expires_when_signaling_stays_offline',async()=>{
+  vi.useFakeTimers();
+  const f=fixture(true);
+  let online=true;
+  f.deps.canAuthorize=()=>online;
+  await f.controller.offer([file()]);
+  const {batchId}=f.controller.snapshot!;
+
+  online=false;
+  f.controller.handleAuthorityChange();
+  await vi.advanceTimersByTimeAsync(BATCH_AUTHORITY_GRACE_MS-1);
+  expect(f.controller.snapshot?.stage).toBe('awaiting-consent');
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.controller.snapshot).toMatchObject({stage:'rejected',reason:'CONTROL_UNAVAILABLE'});
+  expect(f.send).toHaveBeenCalledWith({type:'BATCH_CANCEL',epoch,batchId});
+  f.controller.dispose();
 });
 
 

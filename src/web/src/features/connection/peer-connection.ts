@@ -16,6 +16,7 @@ export class PeerConnectionController {
   private deadline?:unknown;
   private grace?:unknown;
   private waitSignalRestart?:()=>void;
+  private waitPeerRestart?:()=>void;
   private starting?:Promise<void>;
   private chain:Promise<void>=Promise.resolve();
   private remoteReady=false;
@@ -196,7 +197,20 @@ export class PeerConnectionController {
       if(!healthy)this.fail('CONTROL_UNAVAILABLE');throw new ApiError('CONTROL_UNAVAILABLE',0);
     }
     this.restartUsed=true;this.setState('recovering');this.setDeadline(RESTART_TIMEOUT);
-    try{await this.offer(true);}catch(error){this.fail(this.code(error));throw error;}
+    try{await this.offer(true);}catch(error){
+      const code=this.code(error);
+      if((code==='PEER_OFFLINE'||code==='PEER_UNAVAILABLE')&&this.opened&&this.channel?.readyState==='open'){
+        this.restartUsed=false;
+        this.clearSignalWait();
+        this.waitPeerRestart=this.options.signaling.on('SessionChanged',session=>{
+          if(session.sessionId!==this.options.session.sessionId||session.state!=='paired')return;
+          this.clearSignalWait();
+          if(this.state==='recovering'&&!this.restartUsed&&this.options.signaling.canSignal)void this.restartIce().catch(()=>{});
+        });
+        return;
+      }
+      this.fail(code);throw error;
+    }
   }
   private setDeadline(milliseconds:number){
     if(this.deadline!==undefined)this.clock.clearTimeout(this.deadline);
@@ -205,6 +219,8 @@ export class PeerConnectionController {
   private clearSignalWait(){
     this.waitSignalRestart?.();
     this.waitSignalRestart=undefined;
+    this.waitPeerRestart?.();
+    this.waitPeerRestart=undefined;
   }
   private clearTimers(){
     this.clearSignalWait();

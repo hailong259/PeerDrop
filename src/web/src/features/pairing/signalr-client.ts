@@ -9,9 +9,12 @@ export interface SignalingEvents {
   ControlSessionExpired:{sessionId:string;reason:string};UserClosedSession:{sessionId:string};CredentialInvalidated:{reason:string};
   ConnectionState:{state:'connecting'|'connected'|'reconnecting'|'disconnected'};
 }
+const VISIBILITY_HEARTBEAT_TIMEOUT_MS=4000;
+
 export class SignalingClient {
   private connection?:HubConnection;
   private starting?:Promise<void>;
+  private restarting?:Promise<void>;
   private events=new EventTarget();
   private observed?:string;
   private authorityValid=false;
@@ -36,13 +39,24 @@ export class SignalingClient {
       void this.start().catch(()=>{});
       return;
     }
+    if(state===HubConnectionState.Reconnecting){
+      void this.restartFromStale().catch(()=>{});
+      return;
+    }
     if(state===HubConnectionState.Connected&&this.observed){
-      void this.heartbeat(this.observed).catch(()=>{
-        if(this.intentionallyStopped||this.invalidated)return;
-        if(this.connection?.state===HubConnectionState.Connected){
-          void this.restartFromStale().catch(()=>{});
-        }
+      let timer:ReturnType<typeof setTimeout>|undefined;
+      const probeTimeout=new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('HEARTBEAT_TIMEOUT')),VISIBILITY_HEARTBEAT_TIMEOUT_MS);
       });
+      void Promise.race([this.heartbeat(this.observed),probeTimeout]).catch(()=>{
+        if(this.intentionallyStopped||this.invalidated)return;
+        const current=this.connection?.state;
+        if(current===HubConnectionState.Connected||current===HubConnectionState.Reconnecting){
+          void this.restartFromStale().catch(()=>{});
+        }else if(!this.connection||current===HubConnectionState.Disconnected){
+          void this.start().catch(()=>{});
+        }
+      }).finally(()=>{if(timer!==undefined)clearTimeout(timer);});
     }
   };
   private bindVisibility(){
@@ -55,12 +69,14 @@ export class SignalingClient {
     document.removeEventListener('visibilitychange',this.handleVisibilityChange);
     this.visibilityBound=false;
   }
-  private async restartFromStale(){
+  private restartFromStale(){
     if(this.starting)return this.starting;
-    this.authorityValid=false;
-    try{await this.connection?.stop();}catch{}
-    if(this.intentionallyStopped||this.invalidated)return;
-    await this.start();
+    return this.restarting??=(async()=>{
+      this.authorityValid=false;
+      try{await this.connection?.stop();}catch{}
+      if(this.intentionallyStopped||this.invalidated)return;
+      await this.start();
+    })().finally(()=>{this.restarting=undefined;});
   }
   on<K extends keyof SignalingEvents>(name:K,listener:(value:SignalingEvents[K])=>void){
     let active=true;
