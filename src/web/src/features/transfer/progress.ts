@@ -42,7 +42,7 @@ export function formatEtaText(seconds:number|null):string{
   const mins=Math.floor(rounded/60),rem=rounded%60;
   return rem>0?`Còn khoảng ${mins} phút ${rem} giây`:`Còn khoảng ${mins} phút`;
 }
-export function formatBytes(bytes:number){const units=['B','KB','MB','GB','TB','PB'];let value=Math.max(0,bytes),index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return `${new Intl.NumberFormat('vi-VN',{maximumFractionDigits:1}).format(value)} ${units[index]}`;}
+export function formatBytes(bytes:number):string{if(!Number.isFinite(bytes))return '0 B';const units=['B','KB','MB','GB','TB','PB'];let value=Math.max(0,bytes),index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return `${new Intl.NumberFormat('vi-VN',{maximumFractionDigits:1}).format(value)} ${units[index]}`;}
 export function formatProgress(value:TransferProgress,now:number):ProgressView{
   const complete=['verifying','verified','exporting','export-pending','saved'].includes(value.stage);
   const percent=(bytes:number)=>value.totalBytes===0?(complete?100:0):Math.max(0,Math.min(100,bytes/value.totalBytes*100));

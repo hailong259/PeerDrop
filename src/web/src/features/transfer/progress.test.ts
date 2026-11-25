@@ -35,14 +35,22 @@ it('rate_excludes_preparation_and_does_not_invent_bytes_during_a_stall',()=>{
   const running=estimator.update({...base,bytesReceived:100},20100);expect(running.bytesPerSecond).toBe(1000);expect(running.etaSeconds).toBe(0.9);
   const stalled=estimator.update({...base,bytesReceived:100},23100);expect(stalled.bytesReceived).toBe(100);expect(stalled.etaSeconds).toBeNull();
 });
-it('formats_consumer_units_and_plain_stage_labels',()=>{
+it('formatBytes_formats_consumer_units_and_handles_edge_cases',()=>{
   expect(formatBytes(0)).toBe('0 B');
   expect(formatBytes(512)).toBe('512 B');
   expect(formatBytes(1024)).toBe('1 KB');
   expect(formatBytes(1536)).toBe('1,5 KB');
   expect(formatBytes(1048576)).toBe('1 MB');
   expect(formatBytes(1073741824)).toBe('1 GB');
-  expect(formatBytes(1099511627776)).toBe('1 TB');
+  expect(formatBytes(1024**4)).toBe('1 TB');
+  expect(formatBytes(1024**5)).toBe('1 PB');
+  expect(formatBytes(2048*(1024**5))).toBe('2.048 PB');
+  expect(formatBytes(-5)).toBe('0 B');
+  expect(formatBytes(Number.NaN)).toBe('0 B');
+  expect(formatBytes(Number.POSITIVE_INFINITY)).toBe('0 B');
+  expect(formatBytes(Number.NEGATIVE_INFINITY)).toBe('0 B');
+});
+it('formatUserStageLabel_maps_all_sender_and_receiver_stages',()=>{
   expect(formatUserStageLabel('idle',true)).toBe('Sẵn sàng');
   expect(formatUserStageLabel('idle',false)).toBe('Sẵn sàng');
   expect(formatUserStageLabel('preparing',true)).toBe('Đang chuẩn bị file...');
@@ -69,11 +77,17 @@ it('formats_consumer_units_and_plain_stage_labels',()=>{
   expect(formatUserStageLabel('cancelled',false)).toBe('Đã hủy');
   expect(formatUserStageLabel('failed',true)).toBe('Gián đoạn');
   expect(formatUserStageLabel('failed',false)).toBe('Gián đoạn');
-  expect(formatEtaText(65)).toBe('Còn khoảng 1 phút 5 giây');
-  expect(formatEtaText(60)).toBe('Còn khoảng 1 phút');
+});
+it('formatEtaText_formats_durations_and_handles_invalid_inputs',()=>{
+  expect(formatEtaText(0)).toBe('Còn khoảng 0 giây');
+  expect(formatEtaText(0.2)).toBe('Còn khoảng 1 giây');
   expect(formatEtaText(9)).toBe('Còn khoảng 9 giây');
+  expect(formatEtaText(59.1)).toBe('Còn khoảng 1 phút');
+  expect(formatEtaText(60)).toBe('Còn khoảng 1 phút');
+  expect(formatEtaText(65)).toBe('Còn khoảng 1 phút 5 giây');
   expect(formatEtaText(null)).toBe('—');
   expect(formatEtaText(-1)).toBe('—');
   expect(formatEtaText(Number.NaN)).toBe('—');
   expect(formatEtaText(Number.POSITIVE_INFINITY)).toBe('—');
+  expect(formatEtaText(Number.NEGATIVE_INFINITY)).toBe('—');
 });

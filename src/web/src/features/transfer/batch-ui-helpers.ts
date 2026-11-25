@@ -20,7 +20,7 @@ const stagesSender: Record<BatchStage, string> = {
   done: 'Đã gửi xong toàn bộ'
 };
 
-const itemsReceiver: Record<string, string> = {
+const itemsReceiver: Record<BatchItemStage, string> = {
   queued: 'Đang chờ',
   transferring: 'Đang nhận',
   verified: 'Đang hoàn tất...',
@@ -29,7 +29,7 @@ const itemsReceiver: Record<string, string> = {
   failed: 'Gián đoạn'
 };
 
-const itemsSender: Record<string, string> = {
+const itemsSender: Record<BatchItemStage, string> = {
   ...itemsReceiver,
   transferring: 'Đang gửi',
   verified: 'Đã gửi',
@@ -82,7 +82,15 @@ export function calculateBatchEtaSeconds(
   totalBytes: number,
   bytesPerSecond: number | null
 ): number | null {
-  if (bytesPerSecond === null || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
+  if (
+    !Number.isFinite(completedBytes) ||
+    !Number.isFinite(totalBytes) ||
+    completedBytes < 0 ||
+    totalBytes < 0 ||
+    bytesPerSecond === null ||
+    !Number.isFinite(bytesPerSecond) ||
+    bytesPerSecond <= 0
+  ) {
     return null;
   }
   const remaining = Math.max(0, totalBytes - completedBytes);

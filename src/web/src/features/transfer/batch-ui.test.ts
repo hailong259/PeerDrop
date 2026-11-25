@@ -45,11 +45,19 @@ describe('batch-ui-helpers', () => {
     expect(getBatchItemLabel('failed', false)).toBe('Gián đoạn');
   });
 
-  it('calculateBatchEtaSeconds computes overall batch ETA and handles zero/null speed', () => {
+  it('calculateBatchEtaSeconds computes overall batch ETA and handles invalid inputs', () => {
     expect(calculateBatchEtaSeconds(100, 1000, 100)).toBe(9);
     expect(calculateBatchEtaSeconds(1000, 1000, 100)).toBe(0);
+    expect(calculateBatchEtaSeconds(1200, 1000, 100)).toBe(0);
     expect(calculateBatchEtaSeconds(100, 1000, 0)).toBeNull();
     expect(calculateBatchEtaSeconds(100, 1000, null)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, 1000, -1)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, 1000, Number.NaN)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, 1000, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(calculateBatchEtaSeconds(-1, 1000, 100)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, -1, 100)).toBeNull();
+    expect(calculateBatchEtaSeconds(Number.NaN, 1000, 100)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, Number.POSITIVE_INFINITY, 100)).toBeNull();
   });
 
   it('calculateBatchProgress returns 0% for empty or null snapshot', () => {
