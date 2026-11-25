@@ -1,7 +1,7 @@
-import { useState, type DragEvent } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import type { TransferRecord } from '../storage/storage-types';
 import { formatBytes } from './progress';
-import { formatFriendlyError } from './resume-errors';
+import { clampedResumePercent, formatFriendlyError } from './resume-errors';
 
 interface Props {
   record: TransferRecord;
@@ -22,17 +22,25 @@ export function ResumeSourcePrompt({
 }: Props) {
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const pct = record.manifest.size > 0
-    ? Math.min(99, Math.round((record.checkpoint.durableOffset / record.manifest.size) * 100))
-    : 0;
+  const [localError, setLocalError] = useState('');
+
+  useEffect(() => {
+    if (error) setLocalError('');
+  }, [error]);
+
+  const pct = clampedResumePercent(record.checkpoint.durableOffset, record.manifest.size);
   const remainingPct = Math.max(1, 100 - pct);
   const isDisabled = disabled || submitting;
+  const activeError = error || localError;
 
   const handlePicked = async (file: File | undefined | null) => {
     if (!file || isDisabled) return;
+    setLocalError('');
     setSubmitting(true);
     try {
       await onSelectAndResume(file);
+    } catch (failure) {
+      setLocalError(failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED');
     } finally {
       setSubmitting(false);
     }
@@ -45,7 +53,7 @@ export function ResumeSourcePrompt({
   };
 
   return (
-    <section className="card resume-source-card" data-testid="resume-source-request" aria-label="Chọn lại file để gửi tiếp">
+    <section className="card resume-source-card" data-testid="resume-source-request" aria-label="Yêu cầu chọn lại file nguồn">
       <div className="resume-source-header">
         <span className="resume-source-eyebrow">🔁 Chọn lại file để gửi tiếp</span>
         <h2 className="filename">{`${record.manifest.name} (${formatBytes(record.manifest.size)})`}</h2>
@@ -54,9 +62,9 @@ export function ResumeSourcePrompt({
         </p>
       </div>
 
-      {error && (
-        <p role="alert" className="error" data-error-code={error}>
-          {formatFriendlyError(error, {
+      {activeError && (
+        <p role="alert" className="error" data-error-code={activeError}>
+          {formatFriendlyError(activeError, {
             wrongFileName,
             expectedName: record.manifest.name,
             expectedSize: record.manifest.size
@@ -67,10 +75,17 @@ export function ResumeSourcePrompt({
       <label
         className={`resume-drop-picker ${dragging ? 'dropzone-active' : ''} ${isDisabled ? 'dropzone-disabled' : ''}`}
         onDragOver={e => { e.preventDefault(); if (!isDisabled) setDragging(true); }}
-        onDragLeave={e => { e.preventDefault(); setDragging(false); }}
+        onDragLeave={e => {
+          e.preventDefault();
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragging(false);
+          }
+        }}
         onDrop={handleDrop}
       >
-        <span className="resume-drop-title">{`📂 Bấm để chọn lại “${record.manifest.name}”`}</span>
+        <span className="resume-drop-title">
+          {submitting ? 'Đang kiểm tra file để tiếp tục...' : `📂 Bấm để chọn lại “${record.manifest.name}”`}
+        </span>
         <span className="resume-drop-sub">Hoặc kéo thả file vào đây · Tự động gửi tiếp ngay sau khi chọn</span>
         <input
           type="file"

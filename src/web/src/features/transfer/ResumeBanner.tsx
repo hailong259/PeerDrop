@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import type { TransferRecord } from '../storage/storage-types';
 import type { ResumeAvailableEntry } from './protocol-types';
 import { formatBytes } from './progress';
-import { formatFriendlyError } from './resume-errors';
+import { clampedResumePercent, formatFriendlyError } from './resume-errors';
 
 interface Props {
   records: TransferRecord[];
@@ -26,15 +27,34 @@ export function ResumeBanner({
   onDiscard,
   onDismissError
 }: Props) {
-  const showRemoteHint = paired && records.length === 0 && remoteFiles.length > 0;
-  if (records.length === 0 && !showRemoteHint && !error) return null;
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [localError, setLocalError] = useState('');
+
+  const remoteOnly = remoteFiles.filter(
+    rf => !records.some(r => r.manifest.transferId === rf.transferId)
+  );
+  const showRemoteHint = paired && remoteOnly.length > 0;
+  const activeError = error || localError;
+  if (records.length === 0 && !showRemoteHint && !activeError) return null;
+
+  const isBusy = busy || pendingId !== null;
+  const runAction = async (transferId: string, action: () => Promise<void>) => {
+    if (isBusy) return;
+    setLocalError('');
+    setPendingId(transferId);
+    try {
+      await action();
+    } catch (failure) {
+      setLocalError(failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED');
+    } finally {
+      setPendingId(null);
+    }
+  };
 
   return (
     <div className="resume-banner-stack" data-testid="resume-banner-region">
       {records.map(record => {
-        const pct = record.manifest.size > 0
-          ? Math.min(99, Math.round((record.checkpoint.durableOffset / record.manifest.size) * 100))
-          : 0;
+        const pct = clampedResumePercent(record.checkpoint.durableOffset, record.manifest.size);
         return (
           <div
             key={record.manifest.transferId}
@@ -59,8 +79,8 @@ export function ResumeBanner({
               {paired && (
                 <button
                   type="button"
-                  disabled={!canResume || busy}
-                  onClick={() => void onResume(record)}
+                  disabled={!canResume || isBusy}
+                  onClick={() => void runAction(record.manifest.transferId, () => onResume(record))}
                 >
                   Tiếp tục tải
                 </button>
@@ -68,8 +88,8 @@ export function ResumeBanner({
               <button
                 type="button"
                 className="secondary"
-                disabled={busy}
-                onClick={() => void onDiscard(record.manifest.transferId)}
+                disabled={isBusy}
+                onClick={() => void runAction(record.manifest.transferId, () => onDiscard(record.manifest.transferId))}
               >
                 Xóa
               </button>
@@ -81,27 +101,34 @@ export function ResumeBanner({
       {showRemoteHint && (
         <div className="resume-banner resume-banner-info-only" data-testid="remote-resume-hint">
           <div className="resume-banner-info">
-            <span className="resume-banner-badge">{`ℹ️ Máy kia đang có ${remoteFiles.length} file tải dở`}</span>
-            {remoteFiles.slice(0, 2).map(file => {
-              const pct = file.size > 0 ? Math.min(99, Math.round((file.durableOffset / file.size) * 100)) : 0;
+            <span className="resume-banner-badge">{`ℹ️ Máy kia đang có ${remoteOnly.length} file tải dở`}</span>
+            {remoteOnly.slice(0, 2).map(file => {
+              const pct = clampedResumePercent(file.durableOffset, file.size);
               return (
                 <p key={file.transferId} className="resume-banner-meta">
                   <strong className="filename">{file.name}</strong>{` · Đã nhận ${pct}% — Chờ máy kia bấm Tiếp tục`}
                 </p>
               );
             })}
-            {remoteFiles.length > 2 && (
-              <p className="resume-banner-meta">{`+ ${remoteFiles.length - 2} file khác`}</p>
+            {remoteOnly.length > 2 && (
+              <p className="resume-banner-meta">{`+ ${remoteOnly.length - 2} file khác`}</p>
             )}
           </div>
         </div>
       )}
 
-      {error && (
-        <div role="alert" className="error resume-banner-error" data-error-code={error}>
-          <span>{formatFriendlyError(error)}</span>
-          {onDismissError && (
-            <button type="button" className="secondary" onClick={onDismissError}>
+      {activeError && (
+        <div role="alert" className="error resume-banner-error" data-error-code={activeError}>
+          <span>{formatFriendlyError(activeError)}</span>
+          {(onDismissError || (!error && localError)) && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setLocalError('');
+                onDismissError?.();
+              }}
+            >
               Đã hiểu
             </button>
           )}

@@ -6,6 +6,8 @@ export interface ErrorContext {
   expectedSize?: number;
 }
 
+const DEFAULT_ERROR_MESSAGE = 'Không thể hoàn tất thao tác. Hãy kiểm tra kết nối hoặc dung lượng máy rồi thử lại.';
+
 const staticMessages: Record<string, string> = {
   CONTROL_UNAVAILABLE: 'Kết nối điều phối tạm gián đoạn. File đang gửi vẫn có thể hoàn tất nếu 2 máy còn nối trực tiếp.',
   DIRECTORY_PICKER_UNSUPPORTED: 'Trình duyệt không hỗ trợ chọn thư mục ở địa chỉ này.',
@@ -15,6 +17,21 @@ const staticMessages: Record<string, string> = {
   PARTIAL_FILE_MISSING: 'Dữ liệu tải dở không còn trên trình duyệt nên không thể tải tiếp.',
   PARTIAL_NOT_FOUND: 'Dữ liệu tải dở không còn trên trình duyệt nên không thể tải tiếp.',
   STORAGE_LOCKED: 'Một tab khác đang giữ file này. Hãy đóng tab đó rồi thử lại.',
+  STORAGE_QUOTA_EXCEEDED: 'Trình duyệt đã hết dung lượng lưu trữ tạm. Hãy giải phóng dung lượng rồi thử lại.',
+  STORAGE_UNSUPPORTED: 'Trình duyệt hiện tại không hỗ trợ lưu file tải dở an toàn.',
+  STORAGE_CLOSED: 'Bộ nhớ tạm của trình duyệt đã bị đóng. Hãy tải lại trang rồi thử lại.',
+  STORAGE_INTERRUPTED: 'Quá trình lưu dữ liệu tạm bị gián đoạn. Phần đã lưu vẫn được giữ lại để tiếp tục sau.',
+  STORAGE_WORKER_FAILED: 'Trình xử lý lưu trữ của trình duyệt gặp sự cố. Hãy tải lại trang rồi thử lại.',
+  TRANSFER_BUSY: 'Đang có một lượt truyền file khác. Hãy chờ hoàn tất trước.',
+  CURRENT_FILE_RESUME_REQUIRED: 'Cần tiếp tục file đang truyền dở trước khi gửi file mới.',
+  MANIFEST_MISMATCH: 'Thông tin file không khớp với lượt truyền trước đó.',
+  CHECKPOINT_INVALID: 'Điểm lưu tiến trình không hợp lệ nên không thể tải tiếp.',
+  RESUME_FAILED: 'Không thể tiếp tục truyền file. Hãy thử lại hoặc bắt đầu lượt gửi mới.',
+  RESUME_UNSUPPORTED: 'Phiên bản hiện tại hoặc thiết bị kia không hỗ trợ tải tiếp file này.',
+  RESUME_NOT_REQUESTED: 'Thiết bị kia chưa yêu cầu tiếp tục file này.',
+  FILE_HASH_MISMATCH: 'Dữ liệu file sau khi nhận không khớp với bản gốc. Hãy thử gửi lại.',
+  FILE_SIZE_MISMATCH: 'Dung lượng file không khớp với bản gốc.',
+  SOURCE_TRUNCATED: 'File nguồn đang đọc bị thay đổi hoặc bị cắt ngắn trong lúc gửi.',
   BATCH_EXPIRED: 'Hết thời gian chờ xác nhận từ máy kia.',
   USER_REJECTED: 'Máy kia đã từ chối lượt gửi.',
   BATCH_BUSY: 'Đang có một lượt truyền khác chạy. Hãy chờ hoàn tất trước.',
@@ -36,12 +53,24 @@ const staticMessages: Record<string, string> = {
   PROTOCOL_UNSUPPORTED: 'Hai máy đang dùng phiên bản khác nhau. Hãy tải lại trang trên cả hai thiết bị.'
 };
 
+export function clampedResumePercent(offset: number, total: number): number {
+  if (!Number.isFinite(offset) || !Number.isFinite(total) || total <= 0) return 0;
+  const safeOffset = Math.max(0, offset);
+  return Math.max(0, Math.min(99, Math.round((safeOffset / total) * 100)));
+}
+
 export function formatFriendlyError(code: string, ctx?: ErrorContext): string {
   if (code === 'SOURCE_MISMATCH') {
     if (ctx?.wrongFileName && ctx?.expectedName && ctx.expectedSize !== undefined) {
+      if (ctx.wrongFileName === ctx.expectedName) {
+        return `File "${ctx.wrongFileName}" có cùng tên nhưng nội dung hoặc thông tin không khớp với bản gốc "${ctx.expectedName}" (${formatBytes(ctx.expectedSize)}). Hãy chọn lại đúng file ban đầu.`;
+      }
       return `File vừa chọn không khớp với bản gốc. Bạn vừa chọn "${ctx.wrongFileName}", nhưng máy kia cần "${ctx.expectedName}" (${formatBytes(ctx.expectedSize)}).`;
+    }
+    if (ctx?.expectedName && ctx.expectedSize !== undefined) {
+      return `File vừa chọn không khớp với bản gốc. Máy kia cần "${ctx.expectedName}" (${formatBytes(ctx.expectedSize)}).`;
     }
     return 'File vừa chọn không khớp với bản gốc. Hãy chọn lại đúng file ban đầu.';
   }
-  return staticMessages[code] ?? 'Không thể hoàn tất thao tác. Hãy kiểm tra kết nối hoặc dung lượng máy rồi thử lại.';
+  return Object.hasOwn(staticMessages, code) ? staticMessages[code] : DEFAULT_ERROR_MESSAGE;
 }
