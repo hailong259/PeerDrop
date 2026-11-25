@@ -46,7 +46,7 @@ export class SessionFileCache {
   }
 
   clearSession(sessionId?: string): void {
-    if (!sessionId || this.activeSessionId === sessionId) {
+    if (sessionId === undefined || this.activeSessionId === sessionId) {
       this.files.clear();
       this.interruptedId = null;
       this.activeSessionId = '';
