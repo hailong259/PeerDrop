@@ -30,7 +30,7 @@ describe('SessionFileCache', () => {
     expect(cache.consumeInterrupted('session-1')).toBeNull();
   });
 
-  it('ignores empty sessionId and clears interrupted state with null', () => {
+  it('ignores empty sessionId and clears interrupted state with null or empty transferId', () => {
     const cache = new SessionFileCache();
     const f1 = new File(['abc'], 'a.txt');
     cache.rememberFiles('', [{ transferId: 't1' }], [f1]);
@@ -41,6 +41,10 @@ describe('SessionFileCache', () => {
 
     cache.setInterrupted('session-1', 't1');
     cache.setInterrupted('session-1', null);
+    expect(cache.consumeInterrupted('session-1')).toBeNull();
+
+    cache.setInterrupted('session-1', 't2');
+    cache.setInterrupted('session-1', '');
     expect(cache.consumeInterrupted('session-1')).toBeNull();
   });
 
@@ -61,7 +65,7 @@ describe('SessionFileCache', () => {
     expect(cache.consumeInterrupted('session-1')).toBeNull();
   });
 
-  it('preserves active session files and interruptedId when clearSession is called with another or empty sessionId', () => {
+  it('preserves active session files and interruptedId when clearSession is called with another sessionId', () => {
     const cache = new SessionFileCache();
     const f1 = new File(['abc'], 'a.txt');
 
@@ -70,8 +74,31 @@ describe('SessionFileCache', () => {
 
     cache.clearSession('other');
     expect(cache.getFile('session-1', 't1')).toBe(f1);
+    expect(cache.consumeInterrupted('session-1')).toBe('t-lost');
+  });
+
+  it('preserves active session files and interruptedId when clearSession is called with empty string', () => {
+    const cache = new SessionFileCache();
+    const f1 = new File(['abc'], 'a.txt');
+
+    cache.rememberFiles('session-1', [{ transferId: 't1' }], [f1]);
+    cache.setInterrupted('session-1', 't-lost');
 
     cache.clearSession('');
+    expect(cache.getFile('session-1', 't1')).toBe(f1);
+    expect(cache.consumeInterrupted('session-1')).toBe('t-lost');
+  });
+
+  it('preserves active session files and interruptedId when setInterrupted is called with null or empty transferId for another session', () => {
+    const cache = new SessionFileCache();
+    const f1 = new File(['abc'], 'a.txt');
+
+    cache.rememberFiles('session-1', [{ transferId: 't1' }], [f1]);
+    cache.setInterrupted('session-1', 't-lost');
+
+    cache.setInterrupted('other', null);
+    cache.setInterrupted('other', '');
+
     expect(cache.getFile('session-1', 't1')).toBe(f1);
     expect(cache.consumeInterrupted('session-1')).toBe('t-lost');
   });
@@ -110,6 +137,16 @@ describe('SessionFileCache', () => {
     expect(cache.getFile('session-1', 't1')).toBe(f1);
     expect(cache.getFile('session-1', 't2')).toBeUndefined();
     expect(cache.consumeInterrupted('session-1')).toBe('t-lost');
+  });
+
+  it('ignores falsy transferId in rememberFiles and getFile', () => {
+    const cache = new SessionFileCache();
+    const f1 = new File(['abc'], 'a.txt');
+    const f2 = new File(['def'], 'b.txt');
+
+    cache.rememberFiles('session-1', [{ transferId: '' }, { transferId: 't2' }], [f1, f2]);
+    expect(cache.getFile('session-1', '')).toBeUndefined();
+    expect(cache.getFile('session-1', 't2')).toBe(f2);
   });
 
   it('accumulates files across rememberFiles calls, preserves files on consumeInterrupted, returns undefined for unknown transferId, and handles mismatched lengths', () => {
