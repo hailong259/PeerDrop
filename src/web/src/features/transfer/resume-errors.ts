@@ -1,0 +1,47 @@
+import { formatBytes } from './progress';
+
+export interface ErrorContext {
+  wrongFileName?: string;
+  expectedName?: string;
+  expectedSize?: number;
+}
+
+const staticMessages: Record<string, string> = {
+  CONTROL_UNAVAILABLE: 'Kết nối điều phối tạm gián đoạn. File đang gửi vẫn có thể hoàn tất nếu 2 máy còn nối trực tiếp.',
+  DIRECTORY_PICKER_UNSUPPORTED: 'Trình duyệt không hỗ trợ chọn thư mục ở địa chỉ này.',
+  DIRECTORY_PERMISSION_DENIED: 'Trình duyệt chưa được cấp quyền lưu vào thư mục này. Hãy chọn lại thư mục khác.',
+  EXPORT_PERMISSION_DENIED: 'Không thể ghi file vào thư mục đã chọn. Dữ liệu đã tải vẫn được giữ an toàn.',
+  EXPORT_QUOTA_EXCEEDED: 'Thư mục lưu đã hết dung lượng trống. Dữ liệu đã tải vẫn được giữ an toàn.',
+  PARTIAL_FILE_MISSING: 'Dữ liệu tải dở không còn trên trình duyệt nên không thể tải tiếp.',
+  PARTIAL_NOT_FOUND: 'Dữ liệu tải dở không còn trên trình duyệt nên không thể tải tiếp.',
+  STORAGE_LOCKED: 'Một tab khác đang giữ file này. Hãy đóng tab đó rồi thử lại.',
+  BATCH_EXPIRED: 'Hết thời gian chờ xác nhận từ máy kia.',
+  USER_REJECTED: 'Máy kia đã từ chối lượt gửi.',
+  BATCH_BUSY: 'Đang có một lượt truyền khác chạy. Hãy chờ hoàn tất trước.',
+  SIMULTANEOUS_OFFER: 'Đang xử lý lượt gửi từ thiết bị kia.',
+  BATCH_FILE_LIMIT: 'Mỗi lượt chỉ gửi tối đa 1.024 file.',
+  CONTROL_TOO_LARGE: 'Danh sách file quá lớn cho một lần gửi. Hãy chia thành nhiều lượt.',
+  CHANNEL_CLOSED: 'Kết nối giữa hai thiết bị tạm thời bị ngắt. Phần dữ liệu đã truyền vẫn được giữ an toàn.',
+  PEER_OFFLINE: 'Thiết bị kia đã ngắt kết nối hoặc ngoại tuyến.',
+  FILE_INTERRUPTED: 'Quá trình truyền file bị gián đoạn. Phần đã tải được giữ lại để tiếp tục sau.',
+  FILE_START_FAILED: 'Không thể bắt đầu gửi file. Hãy kiểm tra kết nối giữa hai máy.',
+  EXPORT_FAILED: 'Không thể lưu file vào thư mục đích.',
+  RELAY_LIMIT_EXCEEDED: 'Tổng dung lượng vượt quá giới hạn 300 MB khi truyền qua mạng từ xa (máy chủ trung gian). Hãy nối cùng mạng Wi-Fi hoặc chia nhỏ file.',
+  RELAY_NOT_ALLOWED: 'Không cho phép truyền qua máy chủ trung gian.',
+  PERMIT_INVALID: 'Phiên cấp quyền không hợp lệ hoặc đồng hồ thiết bị bị lệch giờ.',
+  PERMIT_MISSING: 'Thiếu xác thực từ máy chủ. Hãy thử lại.',
+  BATCH_OFFER_FAILED: 'Không thể gửi yêu cầu truyền file. Hãy kiểm tra kết nối.',
+  BATCH_FAILED: 'Quá trình truyền gặp sự cố. Hãy thử lại.',
+  PEER_UNAVAILABLE: 'Thiết bị kia không phản hồi. Hãy kiểm tra kết nối.',
+  PROTOCOL_UNSUPPORTED: 'Hai máy đang dùng phiên bản khác nhau. Hãy tải lại trang trên cả hai thiết bị.'
+};
+
+export function formatFriendlyError(code: string, ctx?: ErrorContext): string {
+  if (code === 'SOURCE_MISMATCH') {
+    if (ctx?.wrongFileName && ctx?.expectedName && ctx.expectedSize !== undefined) {
+      return `File vừa chọn không khớp với bản gốc. Bạn vừa chọn "${ctx.wrongFileName}", nhưng máy kia cần "${ctx.expectedName}" (${formatBytes(ctx.expectedSize)}).`;
+    }
+    return 'File vừa chọn không khớp với bản gốc. Hãy chọn lại đúng file ban đầu.';
+  }
+  return staticMessages[code] ?? 'Không thể hoàn tất thao tác. Hãy kiểm tra kết nối hoặc dung lượng máy rồi thử lại.';
+}
