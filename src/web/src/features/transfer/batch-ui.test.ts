@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calculateBatchProgress, getBatchStageLabel, getBatchItemLabel, formatFolderName } from './batch-ui-helpers';
+import { calculateBatchProgress, calculateBatchEtaSeconds, getBatchStageLabel, getBatchItemLabel, formatFolderName } from './batch-ui-helpers';
 import type { BatchSnapshot } from './batch-types';
 
 describe('batch-ui-helpers', () => {
@@ -11,21 +11,30 @@ describe('batch-ui-helpers', () => {
     expect(formatFolderName('Downloads')).toBe('Downloads');
     expect(formatFolderName('Bộ nhớ thiết bị (OPFS)')).toBe('Bộ nhớ thiết bị (OPFS)');
   });
-  it('getBatchStageLabel returns sender-specific and receiver-specific labels', () => {
-    expect(getBatchStageLabel('done', true)).toBe('Đã gửi toàn bộ file');
-    expect(getBatchStageLabel('done', false)).toBe('Đã lưu toàn bộ file');
-    expect(getBatchStageLabel('transferring', true)).toBe('Đang gửi file');
-    expect(getBatchStageLabel('transferring', false)).toBe('Đang truyền file');
-    expect(getBatchStageLabel('authorizing', true)).toBe('Đang chuẩn bị lượt gửi');
+  it('getBatchStageLabel uses plain consumer Vietnamese labels', () => {
+    expect(getBatchStageLabel('authorizing', true)).toBe('Đang chuẩn bị file...');
+    expect(getBatchStageLabel('awaiting-consent', true)).toBe('Đang chờ máy kia xác nhận...');
+    expect(getBatchStageLabel('awaiting-consent', false)).toBe('Đang chờ chọn nơi lưu...');
+    expect(getBatchStageLabel('transferring', true)).toBe('Đang gửi');
+    expect(getBatchStageLabel('transferring', false)).toBe('Đang nhận');
+    expect(getBatchStageLabel('done', true)).toBe('Đã gửi xong toàn bộ');
+    expect(getBatchStageLabel('done', false)).toBe('Đã nhận xong toàn bộ');
   });
 
   it('getBatchItemLabel returns sender-specific and receiver-specific labels', () => {
     expect(getBatchItemLabel('saved', true)).toBe('Đã gửi');
     expect(getBatchItemLabel('saved', false)).toBe('Đã lưu');
     expect(getBatchItemLabel('transferring', true)).toBe('Đang gửi');
-    expect(getBatchItemLabel('transferring', false)).toBe('Đang truyền');
+    expect(getBatchItemLabel('transferring', false)).toBe('Đang nhận');
     expect(getBatchItemLabel('queued', true)).toBe('Đang chờ');
     expect(getBatchItemLabel('queued', false)).toBe('Đang chờ');
+  });
+
+  it('calculateBatchEtaSeconds computes overall batch ETA and handles zero/null speed', () => {
+    expect(calculateBatchEtaSeconds(100, 1000, 100)).toBe(9);
+    expect(calculateBatchEtaSeconds(1000, 1000, 100)).toBe(0);
+    expect(calculateBatchEtaSeconds(100, 1000, 0)).toBeNull();
+    expect(calculateBatchEtaSeconds(100, 1000, null)).toBeNull();
   });
 
   it('calculateBatchProgress returns 0% for empty or null snapshot', () => {

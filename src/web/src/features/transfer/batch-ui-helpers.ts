@@ -1,36 +1,39 @@
 import type { BatchItemStage, BatchSnapshot, BatchStage } from './batch-types';
 
 const stagesReceiver: Record<BatchStage, string> = {
-  authorizing: 'Đang chuẩn bị lượt gửi',
-  'awaiting-consent': 'Đang chờ chọn thư mục',
-  'choosing-directory': 'Đang chọn thư mục',
-  transferring: 'Đang truyền file',
-  stopped: 'Lượt gửi đang dừng',
-  done: 'Đã lưu toàn bộ file',
-  cancelled: 'Đã hủy lượt gửi',
-  rejected: 'Lượt gửi kết thúc'
+  authorizing: 'Đang chuẩn bị nhận...',
+  'awaiting-consent': 'Đang chờ chọn nơi lưu...',
+  'choosing-directory': 'Đang chọn nơi lưu...',
+  transferring: 'Đang nhận',
+  stopped: 'Đang tạm dừng',
+  done: 'Đã nhận xong toàn bộ',
+  cancelled: 'Đã hủy',
+  rejected: 'Lượt truyền đã kết thúc'
 };
 
 const stagesSender: Record<BatchStage, string> = {
   ...stagesReceiver,
-  transferring: 'Đang gửi file',
-  done: 'Đã gửi toàn bộ file'
+  authorizing: 'Đang chuẩn bị file...',
+  'awaiting-consent': 'Đang chờ máy kia xác nhận...',
+  'choosing-directory': 'Đang chờ máy kia xác nhận...',
+  transferring: 'Đang gửi',
+  done: 'Đã gửi xong toàn bộ'
 };
 
 const itemsReceiver: Record<string, string> = {
   queued: 'Đang chờ',
-  transferring: 'Đang truyền',
-  verified: 'Đã xác minh',
-  saving: 'Đang lưu',
+  transferring: 'Đang nhận',
+  verified: 'Đang hoàn tất...',
+  saving: 'Đang lưu...',
   saved: 'Đã lưu',
-  failed: 'Gặp lỗi'
+  failed: 'Gián đoạn'
 };
 
 const itemsSender: Record<string, string> = {
   ...itemsReceiver,
   transferring: 'Đang gửi',
   verified: 'Đã gửi',
-  saving: 'Đang gửi',
+  saving: 'Đã gửi',
   saved: 'Đã gửi'
 };
 
@@ -72,6 +75,18 @@ export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
   const percent = totalBytes > 0 ? Math.min(100, Math.round((completedBytes / totalBytes) * 100)) : 0;
 
   return { completedBytes, totalBytes, percent };
+}
+
+export function calculateBatchEtaSeconds(
+  completedBytes: number,
+  totalBytes: number,
+  bytesPerSecond: number | null
+): number | null {
+  if (bytesPerSecond === null || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
+    return null;
+  }
+  const remaining = Math.max(0, totalBytes - completedBytes);
+  return remaining / bytesPerSecond;
 }
 
 export function formatFolderName(name?: string): string {

@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,it,expect,vi} from 'vitest';
-import {formatProgress,ProgressPublisher,UiProgressCoalescer,type ProgressClock} from './progress';
+import {formatBytes,formatEtaText,formatProgress,formatUserStageLabel,ProgressPublisher,UiProgressCoalescer,type ProgressClock} from './progress';
 import type {TransferProgress} from './protocol-types';
 import {ProgressRateEstimator} from './transfer-state';
 const snapshot:TransferProgress={transferId:'550e8400-e29b-41d4-a716-446655440000',stage:'transferring',bytesQueued:100,bytesReceived:100,durableOffset:50,totalBytes:100,bytesPerSecond:100,etaSeconds:1,updatedAt:1000};
@@ -34,4 +34,18 @@ it('rate_excludes_preparation_and_does_not_invent_bytes_during_a_stall',()=>{
   estimator.update({...base,stage:'preparing'},0);estimator.update({...base,stage:'awaiting-consent'},10000);estimator.update(base,20000);
   const running=estimator.update({...base,bytesReceived:100},20100);expect(running.bytesPerSecond).toBe(1000);expect(running.etaSeconds).toBe(0.9);
   const stalled=estimator.update({...base,bytesReceived:100},23100);expect(stalled.bytesReceived).toBe(100);expect(stalled.etaSeconds).toBeNull();
+});
+it('formats_consumer_units_and_plain_stage_labels',()=>{
+  expect(formatBytes(1024)).toBe('1 KB');
+  expect(formatBytes(1048576)).toBe('1 MB');
+  expect(formatBytes(1073741824)).toBe('1 GB');
+  expect(formatUserStageLabel('preparing',true)).toBe('Đang chuẩn bị file...');
+  expect(formatUserStageLabel('preparing',false)).toBe('Đang chuẩn bị nhận...');
+  expect(formatUserStageLabel('verifying',true)).toBe('Đang hoàn tất phía người nhận...');
+  expect(formatUserStageLabel('exporting',false)).toBe('Đang hoàn tất & lưu file...');
+  expect(formatUserStageLabel('saved',true)).toBe('Đã gửi xong');
+  expect(formatUserStageLabel('saved',false)).toBe('Đã lưu');
+  expect(formatEtaText(65)).toBe('Còn khoảng 1 phút 5 giây');
+  expect(formatEtaText(9)).toBe('Còn khoảng 9 giây');
+  expect(formatEtaText(null)).toBe('—');
 });
