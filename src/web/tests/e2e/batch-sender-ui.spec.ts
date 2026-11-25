@@ -24,7 +24,7 @@ async function chooseAndOfferMultiple(page: Page) {
   const picker = page.getByLabel('Chọn file gửi', { exact: true });
   await expect(picker).toBeEnabled();
   await picker.setInputFiles(sampleFiles);
-  await page.getByRole('button', { name: `Gửi ${sampleFiles.length} file`, exact: true }).click();
+  await page.getByRole('button', { name: `Gửi ${sampleFiles.length} file ngay`, exact: true }).click();
 }
 
 test('sender_ui_shows_dual_progress_sender_labels_no_cleanup_and_working_preview', async ({ app }) => {
@@ -35,24 +35,24 @@ test('sender_ui_shows_dual_progress_sender_labels_no_cleanup_and_working_preview
 
   // 2. Check initial UI on sender before receiver accepts
   await expect(owner.getByTestId('batch-overall-progress')).toBeVisible();
-  await expect(owner.getByTestId('batch-stage')).toHaveText(/Đang chuẩn bị lượt gửi|Đang chờ chọn thư mục/);
+  await expect(owner.getByTestId('batch-stage')).toHaveText(/Đang chuẩn bị file|Đang chờ máy kia xác nhận/);
 
   // 3. Guest accepts the batch transfer into sandbox directory
-  await guest.getByRole('button', { name: 'Chấp nhận và chọn thư mục', exact: true }).click();
+  await guest.getByRole('button', { name: 'Chọn thư mục lưu & Nhận', exact: true }).click();
 
   // 4. Wait for transfer to complete on both sides
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage', 'done', { timeout: 35000 });
   await expect(guest.getByTestId('batch-stage')).toHaveAttribute('data-stage', 'done', { timeout: 35000 });
 
   // 5. Check Sender UI:
-  // - Header stage badge must say 'Đã gửi toàn bộ file'
-  await expect(owner.getByTestId('batch-stage')).toHaveText('Đã gửi toàn bộ file');
+  // - Header stage badge must say 'Đã gửi xong toàn bộ'
+  await expect(owner.getByTestId('batch-stage')).toHaveText('Đã gửi xong toàn bộ');
 
   // - Summary must say '2/2 file đã gửi' (NOT 'file đã lưu')
   await expect(owner.getByTestId('batch-progress')).toContainText('2/2 file đã gửi');
 
   // - Each item in list on sender must show 'Đã gửi' (NOT 'Đã lưu')
-  const ownerStates = owner.locator('.batch-entries .batch-item-state');
+  const ownerStates = owner.locator('.compact-batch-list .batch-item-state');
   await expect(ownerStates).toHaveCount(2);
   for (let i = 0; i < 2; i++) {
     await expect(ownerStates.nth(i)).toHaveText('Đã gửi');
@@ -61,9 +61,9 @@ test('sender_ui_shows_dual_progress_sender_labels_no_cleanup_and_working_preview
   // - Sender must NOT show '✓ Đã dọn dẹp' badge anywhere
   await expect(owner.locator('.auto-cleaned-badge')).toHaveCount(0);
 
-  // - Receiver on the other hand must show 'file đã lưu' and '✓ Đã dọn dẹp'
-  await expect(guest.getByTestId('batch-progress')).toContainText('2/2 file đã lưu');
-  await expect(guest.locator('.auto-cleaned-badge')).toHaveCount(2);
+  // - Receiver on the other hand must show 'file đã nhận' and no auto-cleaned badge
+  await expect(guest.getByTestId('batch-progress')).toContainText('2/2 file đã nhận');
+  await expect(guest.locator('.auto-cleaned-badge')).toHaveCount(0);
 
   // 6. Test 'Xem trước' (Preview) button on Sender:
   // Preview button should be visible for sample_photo.png

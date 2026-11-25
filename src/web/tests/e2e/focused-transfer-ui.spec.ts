@@ -53,18 +53,26 @@ test('live_progress_and_controls_are_inside_the_transfer_workspace',async({app})
   await expect(workspace).toBeVisible();
   for(const name of ['File trong trình duyệt','Truyền file','Thông tin kết nối'])
     await expect(peers.guest.getByText(name,{exact:true})).toHaveCount(0,{timeout:2500});
-  await expect(peers.guest.getByRole('button',{name:'Tiếp tục file chưa hoàn tất'})).toHaveCount(0);
+  await expect(peers.guest.getByTestId('resume-banner-region')).toHaveCount(0);
   await expect(workspace.getByTestId('transfer-stage')).toHaveCount(0);
+  await expect(workspace.getByTestId('batch-stage')).toHaveCount(0);
+  await expect(workspace.getByRole('tablist')).toBeVisible();
+  await expect(workspace.getByLabel('Chọn file gửi',{exact:true})).toBeVisible();
   const source=await createFileFixture(app.artifactRoot,1048576,'focused.bin');
   await chooseAndOffer(peers.owner,source.path);
-  await acceptBatch(peers.guest);
   await expect(workspace.getByTestId('incoming-name')).toHaveText('focused.bin');
-  await expect(workspace.getByRole('progressbar',{name:'Đã nhận',exact:true})).toHaveAttribute('value','100');
+  await expect(workspace.getByRole('tablist')).toHaveCount(0);
+  await expect(workspace.getByLabel('Chọn file gửi',{exact:true})).toHaveCount(0);
+  await acceptBatch(peers.guest);
+  await expect(workspace.getByTestId('active-file-name')).toHaveText('focused.bin');
+  await expect(workspace.getByRole('tablist')).toHaveCount(0);
+  await expect(workspace.getByRole('progressbar',{name:'Tiến trình nhận',exact:true})).toHaveAttribute('value','100');
   await expect(workspace.getByTestId('transfer-counters')).toHaveAttribute('data-durable','0');
-  await expect(workspace.getByRole('button',{name:'Tạm dừng',exact:true})).toBeVisible();
+  await expect(workspace.getByRole('button',{name:'⏸ Tạm dừng',exact:true})).toBeVisible();
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());
   await expectVerified(peers.guest);
-  await expect(workspace.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
+  await expect(workspace.getByTestId('batch-stage')).toHaveText('Đã nhận xong toàn bộ');
+  await expect(workspace.getByRole('tablist')).toHaveCount(0);
   await expect(workspace.getByText('Quản lý dữ liệu cục bộ',{exact:true})).toHaveCount(0);
 });
 
@@ -92,25 +100,26 @@ test('unfinished_files_can_be_selected_after_reloading_and_pairing_again',async(
     }
   }finally{await storage.close();}
   await peers.guest.reload();
-  await expect(peers.guest.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true})).toBeVisible({timeout:2500});
-  await peers.guest.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true}).click();
+  await openRecovery(peers.guest);
   const rows=peers.guest.getByTestId('resume-record');
-  const selected=rows.filter({hasText:'file thứ hai.bin'}).getByRole('button',{name:'Tiếp tục file',exact:true});
+  const selected=rows.filter({hasText:'file thứ hai.bin'}).getByRole('button',{name:'Tiếp tục tải',exact:true});
   await expect(rows).toHaveCount(2);
-  await expect(selected).toBeDisabled();
+  await expect(selected).toHaveCount(0);
+  await expect(peers.guest.getByTestId('resume-banner-region')).toContainText('Hãy ghép đôi lại với máy gửi');
 
   await pairUi(app,peers);
   const workspace=peers.guest.getByRole('region',{name:'Lượt gửi file',exact:true});
-  await expect(workspace.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true})).toBeVisible();
-  await openRecovery(peers.guest);
+  await expect(workspace.getByTestId('resume-banner-region')).toBeVisible();
+  await expect(selected).toBeEnabled();
   await peers.guest.evaluate(()=>Reflect.set(window,'__PEERDROP_TEST_DIRECTORY_MODE__','cancel'));
   await selected.click();
   await expect(peers.owner.getByTestId('resume-source-request')).toHaveCount(0);
   await peers.guest.evaluate(()=>Reflect.set(window,'__PEERDROP_TEST_DIRECTORY_MODE__','sandbox'));
   await selected.click();
   await expect(peers.owner.getByTestId('resume-source-request')).toContainText('file thứ hai.bin');
-  await peers.owner.getByLabel('Chọn file',{exact:true}).setInputFiles(second.path);
-  await peers.owner.getByRole('button',{name:'Kiểm tra nguồn và tiếp tục',exact:true}).click();
+  await expect(peers.owner.getByRole('tablist')).toHaveCount(0);
+  await expect(peers.owner.getByLabel('Chọn file gửi',{exact:true})).toHaveCount(0);
+  await peers.owner.getByLabel('Chọn lại file để gửi tiếp',{exact:true}).setInputFiles(second.path);
   await expectVerified(peers.guest);
   expect(await storedFile(peers.guestContext,app.origin,'file thứ hai.bin')).toEqual({stage:'saved',size:second.size,hash:second.sha256});
   expect((await storedFile(peers.guestContext,app.origin,'file đầu.bin'))?.size).toBe(1048576);

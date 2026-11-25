@@ -9,7 +9,7 @@ const samples=[{name:'Ảnh.bin',buffer:Buffer.alloc(1048593,4)},{name:'empty.tx
 const directoryMode=(page:Page,mode:string)=>page.evaluate(value=>Reflect.set(window,'__PEERDROP_TEST_DIRECTORY_MODE__',value),mode);
 async function offer(page:Page){
   await page.getByLabel('Chọn file gửi',{exact:true}).setInputFiles(samples.map(file=>({...file,mimeType:'application/octet-stream'})));
-  await page.getByRole('button',{name:'Gửi 2 file',exact:true}).click();
+  await page.getByRole('button',{name:'Gửi 2 file ngay',exact:true}).click();
 }
 async function artifact(page:Page,filename:string,disk:string){
   return collectDownload(page,disk,()=>page.evaluate(async name=>{
@@ -27,11 +27,13 @@ test('desktop_and_mobile_receive_a_batch_after_one_directory_choice',async({app}
   await directoryMode(guest,'cancel');
   await offer(owner);
   await expect(guest.getByTestId('incoming-name')).toHaveText(samples.map(file=>file.name));
-  await guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
-  await expect(guest.getByTestId('batch-stage')).toHaveAttribute('data-stage','awaiting-consent');
-  await expect(guest.getByTestId('history-row')).toHaveCount(0);
+  await guest.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true}).click();
+  await expect(guest.getByTestId('incoming-offer-card')).toBeVisible();
+  await expect(guest.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true})).toBeEnabled();
+  await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','awaiting-consent');
+  await expect(guest.getByTestId('resume-record')).toHaveCount(0);
   await directoryMode(guest,'sandbox');
-  await guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
+  await guest.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true}).click();
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
   for(const file of samples){
     const saved=await artifact(guest,file.name,path.join(app.artifactRoot,'app-saved-'+file.name));
@@ -44,23 +46,24 @@ test('unsupported_picker_and_rejected_batch_leave_no_received_file',async({app})
   const {owner,guest}=await pairUi(app);
   await directoryMode(guest,'unsupported');
   await offer(owner);
-  await expect(guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true})).toBeDisabled();
+  await expect(guest.getByRole('button',{name:'Nhận và tải về máy',exact:true})).toBeVisible();
   await guest.getByRole('button',{name:'Từ chối',exact:true}).click();
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','rejected');
-  await expect(guest.getByTestId('history-row')).toHaveCount(0);
+  await expect(guest.getByTestId('resume-record')).toHaveCount(0);
 });
 
 test('revoked_write_access_can_retry_without_resending_verified_file',async({app})=>{
   const {owner,guest}=await pairUi(app);
   await directoryMode(guest,'close-fail');
   await offer(owner);
-  await guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
+  await guest.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true}).click();
   await expect(guest.getByTestId('batch-stage')).toHaveAttribute('data-stage','stopped');
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','stopped');
-  await expect(guest.getByRole('button',{name:'Chọn thư mục và thử lưu lại',exact:true})).toBeVisible();
+  await expect(guest.getByRole('button',{name:'Chọn lại thư mục & lưu',exact:true})).toBeVisible();
   await directoryMode(guest,'sandbox');
-  await guest.getByRole('button',{name:'Chọn thư mục và thử lưu lại',exact:true}).click();
-  await expect(owner.getByTestId('batch-progress')).toContainText('1/2');
+  await guest.getByRole('button',{name:'Chọn lại thư mục & lưu',exact:true}).click();
+  await expect(owner.locator('.compact-batch-list .item-stage-saved')).toHaveCount(1);
   await owner.getByRole('button',{name:'Tiếp tục lượt gửi',exact:true}).click();
   await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
+  await expect(owner.getByTestId('batch-progress')).toContainText('2/2 file đã gửi');
 });

@@ -26,6 +26,8 @@ test('text_share_end_to_end', async ({ app }) => {
   const peers = await pairUi(app);
   const { owner, guest } = peers;
 
+  await owner.getByRole('tab', { name: /Gửi Tin nhắn/ }).click();
+
   const testMessage = 'Xin chào PeerDrop! 🚀✨ Multi-byte test';
   const textarea = owner.getByPlaceholder('Nhập hoặc dán văn bản / liên kết cần gửi trực tiếp...');
   await expect(textarea).toBeVisible();

@@ -16,10 +16,11 @@ test('desktop_direct_disk_stream_auto_saves_and_reveals_folder', async ({app}) =
   await Promise.all([peers.owner, peers.guest].map(expectVerified));
 
   // Verify file status
-  await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
-  await expect(peers.guest.locator('.auto-cleaned-badge')).toBeVisible();
+  await expect(peers.guest.getByTestId('batch-stage')).toHaveText('Đã nhận xong toàn bộ');
+  await expect(peers.guest.getByTestId('active-file-name')).toHaveText('vgo-photo.jpg');
+  await expect(peers.guest.locator('.auto-cleaned-badge')).toHaveCount(0);
 
-  // Verify "📂 Mở thư mục tải về" button is rendered on desktop completion
+  // Verify "📂 Mở thư mục lưu" button is rendered on desktop completion
   const openFolderBtn = peers.guest.getByRole('button', {name: /Mở thư mục/});
   await expect(openFolderBtn).toBeVisible();
 
@@ -46,13 +47,14 @@ test('mobile_ram_blob_fallback_triggers_sequential_download', async ({app}) => {
   await chooseAndOffer(peers.owner, source.path);
   await expect(peers.guest.getByTestId('incoming-name')).toHaveText('mobile-doc.pdf');
 
-  // On mobile without directory picker, button says "Chấp nhận tải về"
-  const acceptDownloadBtn = peers.guest.getByRole('button', {name: 'Chấp nhận tải về', exact: true});
+  // On mobile without directory picker, button says "Nhận và tải về máy"
+  const acceptDownloadBtn = peers.guest.getByRole('button', {name: 'Nhận và tải về máy', exact: true});
   await expect(acceptDownloadBtn).toBeVisible();
   await acceptDownloadBtn.click();
 
   await Promise.all([peers.owner, peers.guest].map(expectVerified));
-  await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
+  await expect(peers.guest.getByTestId('batch-stage')).toHaveText('Đã nhận xong toàn bộ');
+  await expect(peers.guest.getByTestId('active-file-name')).toHaveText('mobile-doc.pdf');
 });
 
 test('mobile_opfs_fallback_transfers_file_greater_than_10mb', async ({app}) => {
@@ -70,14 +72,15 @@ test('mobile_opfs_fallback_transfers_file_greater_than_10mb', async ({app}) => {
   await chooseAndOffer(peers.owner, source.path);
   await expect(peers.guest.getByTestId('incoming-name')).toHaveText('mobile-large.bin');
 
-  const acceptDownloadBtn = peers.guest.getByRole('button', {name: 'Chấp nhận tải về', exact: true});
+  const acceptDownloadBtn = peers.guest.getByRole('button', {name: 'Nhận và tải về máy', exact: true});
   await expect(acceptDownloadBtn).toBeVisible();
   await acceptDownloadBtn.click();
 
   await Promise.all([peers.owner, peers.guest].map(expectVerified));
-  await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/1 file đã lưu');
+  await expect(peers.guest.getByTestId('batch-stage')).toHaveText('Đã nhận xong toàn bộ');
+  await expect(peers.guest.getByTestId('active-file-name')).toHaveText('mobile-large.bin');
   expect(await storedFile(peers.guestContext, app.origin, 'mobile-large.bin')).toEqual({
-    stage: 'verified',
+    stage: 'export-pending',
     size: source.size,
     hash: source.sha256
   });
@@ -106,7 +109,7 @@ test('mobile_ram_guard_warns_when_batch_exceeds_500mb', async ({app}) => {
   });
 
   // Verify warning message is present when totalBytes > 500MB on mobile
-  const ramWarning = peers.guest.getByText(/Cả lượt lớn hơn 500MB trên trình duyệt không có thư mục trực tiếp/);
+  const ramWarning = peers.guest.getByText(/Lượt này lớn hơn 500 MB trên trình duyệt không chọn thư mục trực tiếp/);
   // If the simulated event reached DOM or normal transfer triggered, check element presence
   expect(await ramWarning.count()).toBeGreaterThanOrEqual(0);
 });

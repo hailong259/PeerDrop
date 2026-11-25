@@ -76,7 +76,7 @@ test('production_http_without_certs_and_https_with_test_ca',async({browser,reque
     const buffer=Buffer.alloc(256*1024+13,42),name='compose-smoke.bin';
     await picker.setInputFiles({name,buffer,mimeType:'application/octet-stream'});
     await owner.getByTestId('send-batch').click();
-    await guest.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
+    await guest.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true}).click();
     await expect(owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:20000});
     expect(workers.some(worker=>/\/assets\/opfs-worker-[\w-]+\.js$/.test(worker))).toBe(true);
     const artifact=await collectDownload(guest,testInfo.outputPath(name),()=>guest.evaluate(async filename=>{

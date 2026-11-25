@@ -21,11 +21,12 @@ test('backend_restart_keeps_current_file_and_both_progress_views_running',async(
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());
   for(const page of [peers.owner,peers.guest])await expect.poll(()=>page.getByTestId('transfer-counters').getAttribute('data-durable').then(Number)).toBeGreaterThan(1048576);
   for(const page of [peers.owner,peers.guest])await expect(page.getByTestId('batch-stage')).toHaveAttribute('data-stage','stopped');
-  await expect(peers.owner.getByTestId('batch-progress')).toContainText('1/2 file đã gửi');
-  await expect(peers.guest.getByTestId('batch-progress')).toContainText('1/2 file đã lưu');
+  await expect(peers.owner.locator('.compact-batch-list .batch-item-state')).toHaveText(['Đã gửi','Đang chờ']);
+  await expect(peers.guest.locator('.compact-batch-list .batch-item-state')).toHaveText(['Đã lưu','Đang chờ']);
   expect(await storedFile(peers.guestContext,app.origin,'outage.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});
   expect(await storedFile(peers.guestContext,app.origin,'queued-before-restart.bin')).toBeNull();
-  await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();
+  await expect(peers.owner.getByRole('button',{name:'Tiếp tục lượt gửi',exact:true})).toBeDisabled();
+  await expect(peers.owner.getByTestId('send-batch')).toHaveCount(0);
   for(const page of [peers.owner,peers.guest])await page.getByRole('button',{name:'Ghép đôi phiên mới',exact:true}).click();
   await pairUi(app,peers);
   await expect(peers.guest.getByTestId('incoming-name')).toHaveCount(0);
@@ -42,14 +43,20 @@ test('restored_signaling_with_missing_session_does_not_interrupt_channel',async(
 });
 test('local_cancel_closes_native_channel_while_backend_is_down_and_keeps_partial',async({app})=>{
   const {peers}=await stalled(app);await app.backend.stop();await expect(peers.owner.getByTestId('control-status')).not.toHaveAttribute('data-state','connected');
-  await peers.owner.getByRole('button',{name:'Dừng lượt gửi',exact:true}).click();await expect(peers.owner.getByTestId('transfer-stage')).toHaveAttribute('data-stage','cancelled');
-  await expect.poll(()=>peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').channels[0].readyState)).toBe('closed');await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage','cancelled');
-  await expect(peers.guest.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true})).toBeVisible();
+  await peers.owner.getByRole('button',{name:'Hủy',exact:true}).click();
+  await peers.owner.getByRole('button',{name:'Dừng & giữ phần tải dở',exact:true}).click();
+  await expect(peers.owner.getByTestId('batch-stage')).toHaveAttribute('data-stage','cancelled');
+  await expect.poll(()=>peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').channels[0].readyState)).toBe('closed');
+  await expect(peers.guest.getByTestId('batch-stage')).toHaveAttribute('data-stage','cancelled');
+  await peers.guest.getByRole('button',{name:'Gửi hoặc nhận lượt mới',exact:true}).click();
+  await expect(peers.guest.getByTestId('resume-record')).toBeVisible();
 });
 for(const mode of ['session','credential'] as const)test(`${mode}_expiry_keeps_approved_current_file_running`,async({app})=>{
   test.setTimeout(75000);const {peers,fixture}=await stalled(app);await app.backend.advanceClock(mode==='session'?660:90000);
   for(const page of [peers.owner,peers.guest])await expect(page.getByTestId('control-status')).not.toHaveAttribute('data-state','connected',{timeout:30000});
   expect(await peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').channels[0].readyState)).toBe('open');
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());await Promise.all([peers.owner,peers.guest].map(expectVerified));
-  expect(await storedFile(peers.guestContext,app.origin,'outage.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();
+  expect(await storedFile(peers.guestContext,app.origin,'outage.bin')).toEqual({stage:'saved',size:fixture.size,hash:fixture.sha256});
+  await peers.owner.getByRole('button',{name:'Gửi hoặc nhận lượt mới',exact:true}).click();
+  await expect(peers.owner.getByTestId('send-batch')).toBeDisabled();
 });

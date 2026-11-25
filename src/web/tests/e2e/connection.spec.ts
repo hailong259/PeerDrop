@@ -9,8 +9,8 @@ test('paired_browsers_open_direct_datachannel',async({app})=>{
   await joinViaInvitation(peers.owner,peers.guest);await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state','connected',{timeout:25000});
   await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state','connected',{timeout:25000});
-  await expect(peers.owner.getByTestId('route-badge')).toHaveText('Wi-Fi/LAN');
-  await expect(peers.guest.getByTestId('route-badge')).toHaveText('Wi-Fi/LAN');
+  await expect(peers.owner.getByTestId('route-badge')).toHaveText('Wi-Fi cùng mạng');
+  await expect(peers.guest.getByTestId('route-badge')).toHaveText('Wi-Fi cùng mạng');
 });
 
 test('no_candidate_pair_returns_error_without_upload_fallback',async({app})=>{
@@ -32,8 +32,9 @@ test('no_candidate_pair_returns_error_without_upload_fallback',async({app})=>{
   const unexpected=posts.filter(({origin,pathname})=>origin!==app.origin||
     !(pathname==='/api/actor'||pathname==='/hubs/peer/negotiate'||/^\/api\/(sessions|join-requests)(\/|$)/.test(pathname)));
   expect(unexpected.map(({origin,pathname})=>origin+pathname)).toEqual([]);
-  const details=peers.owner.getByText('Chi tiết lỗi',{exact:true});
-  const information=peers.owner.getByTestId('connection-diagnostics');
+  const peerCard=peers.owner.getByRole('region',{name:'Kết nối trực tiếp',exact:true});
+  const details=peerCard.getByText('Chi tiết lỗi',{exact:true});
+  const information=peerCard.getByTestId('connection-diagnostics');
   await expect(details).toBeVisible();
   await expect(information).toHaveCount(0);
   await peers.owner.clock.install();
@@ -42,7 +43,7 @@ test('no_candidate_pair_returns_error_without_upload_fallback',async({app})=>{
   const reads=()=>peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_STATS_READS__')());
   await expect.poll(reads).toBeGreaterThan(0);
   const artifact=await collectDownload(peers.owner,path.join(app.artifactRoot,'diagnostics.json'),()=>
-    peers.owner.getByRole('button',{name:'Tải diagnostics',exact:true}).click());
+    peerCard.getByRole('button',{name:'Tải diagnostics',exact:true}).click());
   const value=JSON.parse(await readFile(artifact.path,'utf8'));
   expect(value).toMatchObject({stage:'idle',scopeViolation:false,localCandidateType:null,remoteCandidateType:null});
   expect(Object.keys(value).sort()).toEqual(['bytesQueued','bytesReceived','connectionDurationMs','connectionState','durableOffset','engineBufferBytes','iceState','localCandidateType','outstandingBytes','protocol','remoteCandidateType','rttSeconds','scopeViolation','stage','stageDurationMs','storageWriteMs','totalBytes'].sort());

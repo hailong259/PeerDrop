@@ -13,6 +13,8 @@ export async function pairUi(app:LocalApp,existing?:PeerPair){
   return peers;
 }
 export async function chooseAndOffer(page:Page,filename:string){
+  const startNew=page.getByRole('button',{name:'Gửi hoặc nhận lượt mới',exact:true});
+  if(await startNew.isVisible())await startNew.click();
   const picker=page.getByLabel('Chọn file gửi',{exact:true});
   await expect(picker).toBeEnabled();
   await picker.setInputFiles(filename);
@@ -23,12 +25,10 @@ export async function chooseSandboxDirectory(page:Page){
 }
 export async function acceptBatch(page:Page){
   await chooseSandboxDirectory(page);
-  await page.getByRole('button',{name:'Chấp nhận và chọn thư mục',exact:true}).click();
+  await page.getByRole('button',{name:'Chọn thư mục lưu & Nhận',exact:true}).click();
 }
 export async function openRecovery(page:Page){
-  const toggle=page.getByRole('button',{name:'Tiếp tục file chưa hoàn tất',exact:true});
-  await expect(toggle).toBeVisible();
-  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+  await expect(page.getByTestId('resume-banner-region')).toBeVisible();
 }
 export async function openLocalFiles(page:Page){
   const toggle=page.getByText('Quản lý dữ liệu cục bộ',{exact:true});
@@ -39,7 +39,8 @@ export async function openLocalFiles(page:Page){
 export async function expectVerified(page:Page){
   if(await page.getByTestId('batch-stage').count())
     await expect(page.getByTestId('batch-stage')).toHaveAttribute('data-stage','done',{timeout:30000});
-  await expect(page.getByTestId('transfer-stage')).toHaveAttribute('data-stage',/^(verified|saved)$/,{timeout:30000});
+  else
+    await expect(page.getByTestId('transfer-stage')).toHaveAttribute('data-stage',/^(verified|saved)$/,{timeout:30000});
 }
 export async function downloadDirectoryFile(page:Page,name:string){
   return page.evaluate(async name=>{
