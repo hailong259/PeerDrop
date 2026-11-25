@@ -669,3 +669,26 @@ it('onResumeOffer_clears_holdQueue_so_next_file_starts_after_resumed_file_saves'
   f.controller.dispose();
 });
 
+it('receiver_BATCH_CONTINUE_stops_batch_if_onContinueInterrupted_rejects',async()=>{
+  const f=fixture();
+  const err=new Error('Permission denied');
+  err.name='NotAllowedError';
+  f.deps.onContinueInterrupted=vi.fn(async()=>{throw err;});
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),transferId=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId,name:'a.bin',size:1024}]});
+  await controller.accept();
+  controller.onFileProgress({
+    transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  expect(controller.snapshot?.stage).toBe('stopped');
+
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  await vi.waitFor(()=>expect(controller.snapshot).toMatchObject({stage:'stopped',reason:'DIRECTORY_PERMISSION_DENIED'}));
+  expect(f.send).toHaveBeenCalledWith({type:'BATCH_STOP',epoch,batchId,index:0,code:'DIRECTORY_PERMISSION_DENIED'});
+  controller.dispose();
+});
+
+

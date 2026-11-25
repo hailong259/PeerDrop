@@ -29,7 +29,7 @@ interface SessionDependencies {
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
   onResumeAvailable?:(files:ResumeAvailableEntry[])=>void;
-  onContinueInterrupted?:(transferId:string)=>void;
+  onContinueInterrupted?:(transferId:string)=>void|Promise<void>;
 }
 
 export function createBatchTransferSession(deps:SessionDependencies){

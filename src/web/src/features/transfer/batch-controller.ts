@@ -41,7 +41,7 @@ export interface BatchDependencies {
   onState?:(snapshot:BatchSnapshot)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
-  onContinueInterrupted?:(transferId:string)=>void;
+  onContinueInterrupted?:(transferId:string)=>void|Promise<void>;
   getRoute?:()=>'LAN'|'P2P'|'TURN';
   allowMobileFallback?:boolean;
   file?:BatchFilePort;
@@ -211,7 +211,17 @@ export class BatchController {
         this.publish(batch);
         const currentEntry=batch.view.entries[batch.view.currentIndex];
         if(currentEntry?.progress&&currentEntry.progress.durableOffset>0&&currentEntry.progress.stage!=='verified'){
-          this.deps.onContinueInterrupted?.(currentEntry.transferId);
+          try{
+            void Promise.resolve(this.deps.onContinueInterrupted?.(currentEntry.transferId)).catch(error=>{
+              if(this.current(batch,'transferring')&&batch.view.entries[batch.view.currentIndex]?.transferId===currentEntry.transferId){
+                this.stop(batch,failureCode(error,'RESUME_FAILED'));
+              }
+            });
+          }catch(error){
+            if(this.current(batch,'transferring')&&batch.view.entries[batch.view.currentIndex]?.transferId===currentEntry.transferId){
+              this.stop(batch,failureCode(error,'RESUME_FAILED'));
+            }
+          }
         }
       }
     }

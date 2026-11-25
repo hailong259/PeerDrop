@@ -5,22 +5,18 @@ import {PairingPanel, labelKey, savedLabel} from './features/pairing/PairingPane
 import {PeerConnectionController} from './features/connection/peer-connection';
 import {candidateFaultBoundary} from './features/connection/connection-signaling';
 import type {ConnectionState} from './features/connection/connection-types';
-import type {SessionView} from './features/pairing/session-types';
-import type {BatchOfferPermit,TransferPermit} from './features/pairing/session-types';
+import type {BatchOfferPermit,SessionView,TransferPermit} from './features/pairing/session-types';
 import type {TransferController} from './features/transfer/transfer-controller';
 import {createBatchTransferSession} from './features/transfer/batch-transfer-session';
-import {BatchTransferPanel} from './features/transfer/BatchTransferPanel';
 import type {BatchController} from './features/transfer/batch-controller';
-import type {BatchSnapshot} from './features/transfer/batch-types';
+import {BATCH_MAX_FILES,type BatchItem,type BatchSnapshot} from './features/transfer/batch-types';
 import {batchKvStore} from './features/storage/batch-kv';
 import {canChooseReceiveDirectory,chooseReceiveDirectory} from './features/storage/directory-destination';
-import {TransferPanel} from './features/transfer/TransferPanel';
 import {UiProgressCoalescer} from './features/transfer/progress';
-import type {TransferProgress} from './features/transfer/protocol-types';
+import type {ResumeAvailableEntry,TransferProgress} from './features/transfer/protocol-types';
 import {OpfsClient} from './features/storage/opfs-client';
 import {detectStorageCapabilities,requireStorageCapabilities} from './features/storage/capabilities';
 import type {TransferRecord} from './features/storage/storage-types';
-import {HistoryPanel} from './features/storage/HistoryPanel';
 import {isTransferActive} from './features/transfer/transfer-state';
 import {DiagnosticsPanel} from './features/connection/DiagnosticsPanel';
 import {ConnectedPeerCard} from './features/dashboard/ConnectedPeerCard';
@@ -29,9 +25,17 @@ import {inspectConnectionRoute, type ConnectionRouteType} from './features/conne
 import {WakeLockManager} from './features/device/wake-lock';
 import {InAppBrowserBanner} from './features/device/InAppBrowserBanner';
 import {TextTransferController} from './features/transfer/text-controller';
-import {TextShareCard} from './features/transfer/TextShareCard';
+import {TransferWorkspace} from './features/transfer/TransferWorkspace';
+import {SessionFileCache} from './features/transfer/session-file-cache';
+import {clampedResumePercent} from './features/transfer/resume-errors';
+import {MediaPreviewModal} from './features/storage/MediaPreviewModal';
 import './styles/theme.css';
 import './app.css';
+
+function mapTransferErrorCode(error:unknown,fallback:string):string{
+  if((error as {name?:string}|null)?.name==='NotAllowedError')return 'DIRECTORY_PERMISSION_DENIED';
+  return error instanceof Error&&error.message?error.message:fallback;
+}
 export default function App(){
   const [services]=useState(()=>{const api=new SessionClient();return {api,signaling:new SignalingClient(api)};});
   const controller=useRef<PeerConnectionController|null>(null);const cohort=useRef('');const generation=useRef(0);
@@ -43,8 +47,62 @@ export default function App(){
   const [batch,setBatch]=useState<BatchController|null>(null),[batchSnapshot,setBatchSnapshot]=useState<BatchSnapshot|null>(null);
   const [lastSaved,setLastSaved]=useState<string|null>(null);
   const [resumeRequest,setResumeRequest]=useState<TransferRecord|null>(null),[historyStorage,setHistoryStorage]=useState<OpfsClient|null>(null);
-  const [storageError,setStorageError]=useState(''),[storageLoading,setStorageLoading]=useState(false),[canOffer,setCanOffer]=useState(false);
+  const [storageError,setStorageError]=useState(''),[canOffer,setCanOffer]=useState(false);
   const [pair,setPair]=useState<{session:SessionView;actorId:string}|null>(null);
+  const sessionFileCache=useRef(new SessionFileCache());
+  const prevSessionIdRef=useRef('');
+  const [pendingFiles,setPendingFiles]=useState<File[]>([]);
+  const [unfinishedRecords,setUnfinishedRecords]=useState<TransferRecord[]>([]);
+  const [remoteResumeFiles,setRemoteResumeFiles]=useState<ResumeAvailableEntry[]>([]);
+  const [autoResumedNotice,setAutoResumedNotice]=useState<string|null>(null);
+  const [resumeError,setResumeError]=useState('');
+  const [wrongFileName,setWrongFileName]=useState<string|undefined>(undefined);
+  const [preview,setPreview]=useState<{file:Blob|File;name:string;mimeType:string}|null>(null);
+  const refreshUnfinished=useCallback(async(client:OpfsClient|null)=>{
+    if(!client){setUnfinishedRecords([]);return;}
+    try{
+      const rows=await client.list();
+      setUnfinishedRecords(rows.filter(r=>!['verified','saved','export-pending'].includes(r.stage)));
+    }catch{}
+  },[]);
+  useEffect(()=>{
+    void refreshUnfinished(historyStorage);
+  },[historyStorage,refreshUnfinished,pair?.session.sessionId,progress?.stage,batchSnapshot?.stage,lastSaved]);
+  useEffect(()=>{
+    const sid=pair?.session.sessionId??'';
+    const isPaired=!!sid&&pair?.session.state==='paired';
+    if(!isPaired){
+      sessionFileCache.current.clearSession();
+      setPendingFiles([]);
+      setRemoteResumeFiles([]);
+      setAutoResumedNotice(null);
+      if(prevSessionIdRef.current){
+        prevSessionIdRef.current='';
+        setBatchSnapshot(null);
+        setProgress(null);
+        setLastSaved(null);
+        setResumeRequest(null);
+        setResumeError('');
+        setWrongFileName(undefined);
+        setLastReceivedText(null);
+      }
+      return;
+    }
+    if(prevSessionIdRef.current&&prevSessionIdRef.current!==sid){
+      sessionFileCache.current.clearSession(prevSessionIdRef.current);
+      setPendingFiles([]);
+      setRemoteResumeFiles([]);
+      setAutoResumedNotice(null);
+      setBatchSnapshot(null);
+      setProgress(null);
+      setLastSaved(null);
+      setResumeRequest(null);
+      setResumeError('');
+      setWrongFileName(undefined);
+      setLastReceivedText(null);
+    }
+    prevSessionIdRef.current=sid;
+  },[pair?.session.sessionId,pair?.session.state]);
   const wakeLock=useRef<WakeLockManager>(new WakeLockManager());
   useEffect(()=>()=>wakeLock.current.dispose(),[]);
   const textController=useRef<TextTransferController|null>(null);
@@ -165,18 +223,22 @@ export default function App(){
     if(!transport)return;
     let active=true,engine:TransferController|undefined,adapter:ReturnType<typeof createBatchTransferSession>|undefined,client:OpfsClient|undefined;
     const permits:TransferPermit[]=[],batchPermits:BatchOfferPermit[]=[];
+    const sessionId=transport.session.sessionId;
+    let lastReceiveState:{transferId:string;durableOffset:number;stage:TransferProgress['stage']}|null=null;
+    let batchTerminal=false;
     const ui=new UiProgressCoalescer(value=>{if(active){setProgress(value);if(!isTransferActive(value))setResumeRequest(null);}});
     const off=services.signaling.on('FileOfferAuthorized',permit=>{if(engine)engine.onPermit(permit);else if(permits.length<2)permits.push(permit);});
     const offBatch=services.signaling.on('BatchOfferAuthorized',permit=>{
       if(adapter)adapter.batch.onPermit(permit);else if(batchPermits.length<2)batchPermits.push(permit);
     });
-    setTransfer(null);setBatch(null);setBatchSnapshot(null);setProgress(null);setLastSaved(null);setResumeRequest(null);setStorageError('');setStorageLoading(true);
+    setTransfer(null);setBatch(null);setBatchSnapshot(null);setProgress(null);setLastSaved(null);setResumeRequest(null);
+    setRemoteResumeFiles([]);setAutoResumedNotice(null);setStorageError('');setResumeError('');setWrongFileName(undefined);
     void(async()=>{
       try{
         const capabilities=await detectStorageCapabilities();requireStorageCapabilities(capabilities);if(!active)return;
         client=import.meta.env.MODE==='test'?(await import('../tests/harness/app-storage-boundary')).createApplicationStorage():new OpfsClient();
         if(!active){client.dispose();return;}
-        const owner=transport.actorId===transport.session.ownerId,sessionId=transport.session.sessionId;
+        const owner=transport.actorId===transport.session.ownerId;
         const canAuthorize=()=>services.signaling.canSignal&&currentPair.current?.session.sessionId===sessionId
           &&currentPair.current?.actorId===transport.actorId;
         const textCtrl=new TextTransferController({
@@ -192,21 +254,161 @@ export default function App(){
           authorizeFile:id=>services.signaling.authorizeFileOffer(sessionId,id),
           authorizeBatch:id=>services.signaling.authorizeBatchOffer(sessionId,id),
           canChooseDirectory:canChooseReceiveDirectory,chooseDirectory:chooseReceiveDirectory,
-          onBatchState:snapshot=>{if(active)setBatchSnapshot(snapshot);},
-          onResumeOffer:record=>{if(active)setResumeRequest(record);},onProgress:value=>ui.publish(value),
+          onBatchState:snapshot=>{
+            if(!active)return;
+            if(snapshot.stage==='authorizing'||snapshot.stage==='awaiting-consent'){
+              setProgress(null);
+              setStorageError('');
+              setResumeError('');
+              setWrongFileName(undefined);
+              setAutoResumedNotice(null);
+              batchTerminal=false;
+              if(snapshot.direction==='send')lastReceiveState=null;
+            }
+            if(snapshot.direction==='send'&&snapshot.stage==='authorizing'){
+              setPendingFiles([]);
+            }
+            setBatchSnapshot(snapshot);
+            if(snapshot.direction==='send'&&snapshot.stage==='transferring'){
+              const files=snapshot.entries
+                .map(e=>adapter?.batch.getFile(e.transferId))
+                .filter((f):f is File=>!!f);
+              if(files.length===snapshot.entries.length){
+                sessionFileCache.current.rememberFiles(sessionId,snapshot.entries,files);
+              }
+            }
+            if(snapshot.direction==='receive'){
+              if(['done','cancelled','rejected'].includes(snapshot.stage)){
+                batchTerminal=true;
+                lastReceiveState=null;
+                sessionFileCache.current.setInterrupted(sessionId,null);
+              }else{
+                batchTerminal=false;
+                const cur=snapshot.entries[snapshot.currentIndex];
+                if(cur&&(cur.progress?.durableOffset??0)>0&&!['verified','saving','saved'].includes(cur.stage)){
+                  lastReceiveState={transferId:cur.transferId,durableOffset:cur.progress!.durableOffset,stage:cur.progress!.stage};
+                }
+                if(snapshot.stage==='stopped'&&cur&&(cur.progress?.durableOffset??0)>0){
+                  sessionFileCache.current.setInterrupted(sessionId,cur.transferId);
+                }
+              }
+            }
+          },
+          onContinueInterrupted:async transferId=>{
+            if(!active||!client||!adapter)return;
+            try{
+              const rec=await client.recover(transferId);
+              if(active)await adapter.batch.resumeRecord(rec);
+            }catch(err){
+              if(active)setResumeError(mapTransferErrorCode(err,'RESUME_FAILED'));
+              throw err;
+            }
+          },
+          onResumeAvailable:files=>{if(active)setRemoteResumeFiles(files);},
+          onResumeOffer:record=>{
+            if(!active)return;
+            const cached=sessionFileCache.current.getFile(sessionId,record.manifest.transferId);
+            if(cached&&engine){
+              const pct=clampedResumePercent(record.checkpoint.durableOffset,record.manifest.size);
+              setResumeError('');
+              setWrongFileName(undefined);
+              setAutoResumedNotice(`Kết nối đã khôi phục — tự động tải tiếp từ ${pct}%`);
+              void engine.resume(cached,record).catch(err=>{
+                if(!active)return;
+                setAutoResumedNotice(null);
+                const code=mapTransferErrorCode(err,'RESUME_FAILED');
+                if(code==='SOURCE_MISMATCH')setWrongFileName(cached.name);
+                setResumeError(code);
+                setResumeRequest(record);
+              });
+            }else{
+              setAutoResumedNotice(null);
+              setResumeError('');
+              setWrongFileName(undefined);
+              setResumeRequest(record);
+            }
+          },
+          onProgress:value=>{
+            if(!active)return;
+            const batchDir=adapter?.batch.snapshot?.direction;
+            const batchStage=adapter?.batch.snapshot?.stage;
+            const dir=batchDir??adapter?.engine.currentFile?.direction;
+            if(value.stage==='saved'||value.stage==='verified'){
+              setRemoteResumeFiles(curr=>curr.some(f=>f.transferId===value.transferId)
+                ?curr.filter(f=>f.transferId!==value.transferId):curr);
+            }
+            if(dir==='receive'){
+              if(['verified','saved','export-pending'].includes(value.stage)
+                ||(value.stage==='cancelled'&&batchStage!=='stopped')){
+                lastReceiveState=null;
+                sessionFileCache.current.setInterrupted(sessionId,null);
+              }else if(value.durableOffset>0&&value.stage!=='cancelled'){
+                lastReceiveState={transferId:value.transferId,durableOffset:value.durableOffset,stage:value.stage};
+              }
+            }
+            ui.publish(value);
+          },
           getRoute:()=>currentRoute.current,
           onTextMessage:msg=>textCtrl.handleMessage(msg),
           onProtocolUnavailable:()=>{if(active)setStorageError('PROTOCOL_UNSUPPORTED');},
-          onResumeSaveError:code=>{if(active)setStorageError(code);},
-          onResumeSaved:id=>{if(active)setLastSaved(id);}
+          onResumeSaveError:code=>{if(active)setResumeError(code);},
+          onResumeSaved:id=>{
+            if(!active)return;
+            setLastSaved(id);
+            setRemoteResumeFiles(curr=>curr.some(f=>f.transferId===id)?curr.filter(f=>f.transferId!==id):curr);
+          }
         });
         engine=adapter.engine;batchRef.current=adapter.batch;setBatch(adapter.batch);
         batchPermits.forEach(permit=>adapter!.batch.onPermit(permit));batchPermits.length=0;
         permits.forEach(permit=>engine!.onPermit(permit));permits.length=0;transferRef.current=engine;setTransfer(engine);
-      }catch(error){if(active)setStorageError(error instanceof Error?error.message:'STORAGE_UNSUPPORTED');}
-      finally{if(active)setStorageLoading(false);}
+
+        // Tier-1 receiver auto-resume or Tier-2 RESUME_AVAILABLE broadcast once protocol is ready
+        void(async()=>{
+          try{
+            await engine!.waitForProtocol();
+            if(!active||!client||!adapter)return;
+            const interruptedId=sessionFileCache.current.consumeInterrupted(sessionId);
+            if(interruptedId&&active&&client&&adapter){
+              try{
+                const recovered=await client.recover(interruptedId);
+                if(active){
+                  await adapter.batch.resumeRecord(recovered);
+                  if(adapter.engine.progress?.transferId===interruptedId)return;
+                }
+              }catch{
+                // Fall through to RESUME_AVAILABLE broadcast if recovery/resumeRecord fails
+              }
+            }
+            if(!active)return;
+            const rows=await client.list();
+            if(!active)return;
+            const unfinished=rows
+              .filter(r=>!['verified','saved','export-pending'].includes(r.stage))
+              .slice(0,16)
+              .map(r=>({
+                transferId:r.manifest.transferId,
+                name:r.manifest.name,
+                size:r.manifest.size,
+                durableOffset:r.checkpoint.durableOffset
+              }));
+            if(unfinished.length>0){
+              engine!.sendResumeAvailable(unfinished);
+            }
+          }catch{}
+        })();
+      }catch(error){if(active)setStorageError(mapTransferErrorCode(error,'STORAGE_UNSUPPORTED'));}
     })();
-    return()=>{active=false;off();offBatch();ui.stop();adapter?.dispose();client?.dispose();if(transferRef.current===engine)transferRef.current=null;if(batchRef.current===adapter?.batch)batchRef.current=null;setTransfer(null);setBatch(null);};
+    return()=>{
+      active=false;off();offBatch();ui.stop();
+      if(!batchTerminal&&lastReceiveState&&lastReceiveState.durableOffset>0
+        &&currentPair.current?.session.sessionId===sessionId&&currentPair.current?.session.state==='paired'){
+        sessionFileCache.current.setInterrupted(sessionId,lastReceiveState.transferId);
+      }
+      adapter?.dispose();client?.dispose();
+      if(transferRef.current===engine)transferRef.current=null;
+      if(batchRef.current===adapter?.batch)batchRef.current=null;
+      setTransfer(null);setBatch(null);
+    };
   },[transport,services]);
   const dataOpen=connection.state==='connected'&&transport?.channel.readyState==='open';
   const authorizedTransport=canOffer&&pair?.session.sessionId===transport?.session.sessionId&&pair?.actorId===transport?.actorId;
@@ -230,7 +432,6 @@ export default function App(){
   const currentFile=transfer?.currentFile;
   const displayedFile=currentFile&&currentFile.transferId===progress?.transferId?currentFile:undefined;
   const currentProgress=batchWorking&&!partOfBatch?null:displayProgress;
-  const stateText:Record<ConnectionState,string>={idle:'Đang chuẩn bị kết nối',negotiating:'Đang kết nối',connected:'Đã kết nối',recovering:'Đang khôi phục kết nối',failed:'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',closed:'Kết nối đã đóng'};
   return <main><InAppBrowserBanner /><header>
     <div className="header-brand">
       <div className="header-logo-icon">⚡</div>
@@ -261,29 +462,19 @@ export default function App(){
     </div>
   </header><PairingPanel {...services} onSessionChange={sessionChanged} onUserClose={closeConnection} onControlReset={()=>setPair(null)} canResetControl={(!isTransferActive(progress)&&!batchRunning)||!dataOpen} onRequestCloseRef={closeSessionRef}/>
     {pair?.session.state==='paired' ? (
-      <>
-        <ConnectedPeerCard
-          peerName={peerLabel}
-          connectionState={connection.state}
-          stateReason={connection.reason}
-          isTransferring={batchRunning || fileActive}
-          isOwner={pair.actorId === pair.session.ownerId}
-          canOffer={canOffer}
-          routeType={routeType}
-          onDisconnect={handleDisconnect}
-          onRetry={() => { void controller.current?.connect().catch(() => {}); }}
-        >
-          <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
-        </ConnectedPeerCard>
-        <TextShareCard
-          onSend={async text => {
-            if (!textController.current) throw new Error('NOT_READY');
-            await textController.current.sendText(text);
-          }}
-          lastReceivedText={lastReceivedText}
-          ready={!!authorizedTransport && !!dataOpen}
-        />
-      </>
+      <ConnectedPeerCard
+        peerName={peerLabel}
+        connectionState={connection.state}
+        stateReason={connection.reason}
+        isTransferring={batchRunning || fileActive}
+        isOwner={pair.actorId === pair.session.ownerId}
+        canOffer={canOffer}
+        routeType={routeType}
+        onDisconnect={handleDisconnect}
+        onRetry={() => { void controller.current?.connect().catch(() => {}); }}
+      >
+        <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
+      </ConnectedPeerCard>
     ) : (
       <div className="standby-zone card">
         <div className="standby-icon">📂</div>
@@ -297,21 +488,167 @@ export default function App(){
         </div>
       </div>
     )}
-    <BatchTransferPanel controller={batch} snapshot={visibleBatch} showTransfer={showTransfer}
-      showPicker={hasTransport&&!resumeRequest&&(!fileActive||partOfBatch)} fileActive={fileActive&&partOfBatch} direction={displayedFile?.direction}
-      readiness={{canOffer:!!authorizedTransport&&!!dataOpen&&!fileActive,canChooseDirectory:canChooseReceiveDirectory()}}>
-      {showTransfer&&<TransferPanel key={resumeRequest?.manifest.transferId} controller={transfer} resumeRequest={resumeRequest}
-        progress={currentProgress} fileName={partOfBatch?undefined:displayedFile?.name} direction={visibleBatch?.direction??displayedFile?.direction} canOffer={!!authorizedTransport} dataOpen={!!dataOpen}
-        storageError={storageError} loading={storageLoading} onCancel={async keep=>{
-          const current=batchSnapshot?.entries[batchSnapshot.currentIndex];
-          if(batch&&current?.transferId===progress?.transferId)await batch.cancel(keep);
-          else await transfer?.cancel(keep);
-        }}/>}
-      {historyStorage&&<HistoryPanel storage={historyStorage} progress={showTransfer?displayProgress:null} working={batchWorking}
-        refreshKey={`${batchSnapshot?.batchId??''}:${batchSnapshot?.currentIndex??0}:${lastSaved??''}`}
-        canResume={!!authorizedTransport&&!!dataOpen&&!!batch}
-        onResume={async record=>{if(batch)await batch.resumeRecord(record);}}
-        onStageChange={(id,stage)=>setProgress(current=>current?.transferId===id?{...current,stage,updatedAt:Date.now()}:current)}/>}
-    </BatchTransferPanel>
-    <footer>Giữ trang này hiển thị trong lúc truyền. File được gửi trực tiếp giữa hai thiết bị; kết nối không thành công sẽ được báo rõ.</footer></main>;
+    <TransferWorkspace
+      paired={pair?.session.state === 'paired'}
+      peerName={peerLabel}
+      canOffer={!!authorizedTransport && !!dataOpen && !fileActive}
+      canSelect={!!batch && !batchWorking}
+      dataOpen={!!dataOpen}
+      canChooseDirectory={canChooseReceiveDirectory()}
+      pendingFiles={pendingFiles}
+      onFilesSelected={selection => {
+        if (!selection) return;
+        const added = Array.from(selection);
+        if (pendingFiles.length + added.length > BATCH_MAX_FILES) {
+          setStorageError('BATCH_FILE_LIMIT');
+          return;
+        }
+        setStorageError('');
+        setPendingFiles(curr => [...curr, ...added]);
+      }}
+      onRemovePendingFile={index => setPendingFiles(curr => curr.filter((_, i) => i !== index))}
+      onClearPendingFiles={() => setPendingFiles([])}
+      onSendBatch={async () => {
+        if (!batch || pendingFiles.length === 0) return;
+        setStorageError('');
+        const filesToSend = pendingFiles;
+        try {
+          await batch.offer(filesToSend);
+          setPendingFiles([]);
+        } catch (err) {
+          setStorageError(mapTransferErrorCode(err, 'BATCH_OFFER_FAILED'));
+        }
+      }}
+      onSendText={async text => {
+        if (!textController.current) throw new Error('NOT_READY');
+        await textController.current.sendText(text);
+      }}
+      lastReceivedText={lastReceivedText}
+      snapshot={visibleBatch}
+      progress={currentProgress}
+      fileName={partOfBatch ? undefined : displayedFile?.name}
+      direction={visibleBatch?.direction ?? displayedFile?.direction}
+      resumeRequest={resumeRequest}
+      unfinishedRecords={unfinishedRecords}
+      remoteResumeFiles={remoteResumeFiles}
+      isPaused={!!batch?.isPaused || currentProgress?.stage === 'paused'}
+      autoResumedNotice={autoResumedNotice}
+      onAcceptBatch={async () => {
+        if (!batch) return;
+        setStorageError('');
+        try {
+          await batch.accept();
+        } catch (err) {
+          setStorageError(mapTransferErrorCode(err, 'BATCH_FAILED'));
+        }
+      }}
+      onRejectBatch={() => batch?.reject()}
+      onPause={() => transfer?.pause()}
+      onContinue={() => transfer?.continueCurrent()}
+      onCancel={async keep => {
+        const batchBusy = !!batch && !!visibleBatch && !['done', 'cancelled', 'rejected'].includes(visibleBatch.stage);
+        if (batchBusy) await batch.cancel(keep);
+        else await transfer?.cancel(keep);
+        if (!keep) {
+          setBatchSnapshot(null);
+          setProgress(null);
+        }
+      }}
+      onPreview={async (entry: BatchItem) => {
+        try {
+          const incoming = visibleBatch?.direction === 'receive';
+          if (incoming) {
+            const dir = batch?.currentDirectory;
+            if (dir) {
+              const handle = await dir.getFileHandle(entry.savedFileName ?? entry.name);
+              const file = await handle.getFile();
+              setPreview({ file, name: entry.savedFileName ?? entry.name, mimeType: file.type || '' });
+            }
+          } else {
+            const file = batch?.getFile(entry.transferId);
+            if (file) setPreview({ file, name: file.name, mimeType: file.type || '' });
+          }
+        } catch {}
+      }}
+      onOpenFolder={async () => {
+        try {
+          if ('showOpenFilePicker' in window) {
+            await (window as unknown as { showOpenFilePicker: () => Promise<unknown> }).showOpenFilePicker();
+          }
+        } catch {}
+      }}
+      onRetrySave={() => batch?.retrySave()}
+      onResumeQueue={() => batch?.resumeQueue()}
+      onStartNew={() => {
+        setBatchSnapshot(null);
+        setProgress(null);
+        setAutoResumedNotice(null);
+        setStorageError('');
+        setResumeError('');
+        setWrongFileName(undefined);
+      }}
+      onResumeRecord={async record => {
+        if (!batch) return;
+        setResumeError('');
+        try {
+          await batch.resumeRecord(record);
+        } catch (err) {
+          setResumeError(mapTransferErrorCode(err, 'RESUME_FAILED'));
+        }
+      }}
+      onDiscardRecord={async transferId => {
+        if (!historyStorage) return;
+        setResumeError('');
+        try {
+          await historyStorage.discard(transferId);
+          await refreshUnfinished(historyStorage);
+        } catch (err) {
+          setResumeError(mapTransferErrorCode(err, 'RESUME_FAILED'));
+        }
+      }}
+      onSelectAndResume={async file => {
+        if (!transfer || !resumeRequest) return;
+        setResumeError('');
+        setWrongFileName(undefined);
+        try {
+          await transfer.resume(file, resumeRequest);
+        } catch (err) {
+          setWrongFileName(file.name);
+          setResumeError(mapTransferErrorCode(err, 'TRANSFER_FAILED'));
+        }
+      }}
+      onRejectResume={() => {
+        try {
+          if (resumeRequest) transfer?.reject(resumeRequest.manifest.transferId);
+        } catch {}
+        setResumeRequest(null);
+        setResumeError('');
+        setWrongFileName(undefined);
+      }}
+      resumeError={resumeError}
+      wrongFileName={wrongFileName}
+      workspaceError={storageError}
+      onDismissResumeError={() => {
+        setResumeError('');
+        setWrongFileName(undefined);
+      }}
+      onDismissWorkspaceError={() => setStorageError('')}
+    />
+    {preview && (
+      <MediaPreviewModal
+        file={preview.file}
+        fileName={preview.name}
+        mimeType={preview.mimeType}
+        onClose={() => setPreview(null)}
+      />
+    )}
+    <footer>
+      <span>Giữ màn hình mở khi đang truyền file · Gửi trực tiếp không qua máy chủ</span>
+      {pair?.session.state === 'paired' && (
+        <details className="footer-diagnostics">
+          <summary>Chi tiết kết nối</summary>
+          <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
+        </details>
+      )}
+    </footer></main>;
 }
