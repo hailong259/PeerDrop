@@ -52,7 +52,7 @@ test('local_cancel_closes_native_channel_while_backend_is_down_and_keeps_partial
   await expect(peers.guest.getByTestId('resume-record')).toBeVisible();
 });
 for(const mode of ['session','credential'] as const)test(`${mode}_expiry_keeps_approved_current_file_running`,async({app})=>{
-  test.setTimeout(75000);const {peers,fixture}=await stalled(app);await app.backend.advanceClock(mode==='session'?660:90000);
+  test.setTimeout(75000);const {peers,fixture}=await stalled(app);await app.backend.advanceClock(mode==='session'?7260:90000);
   for(const page of [peers.owner,peers.guest])await expect(page.getByTestId('control-status')).not.toHaveAttribute('data-state','connected',{timeout:30000});
   expect(await peers.owner.evaluate(()=>Reflect.get(window,'__PEERDROP_OBSERVED__').channels[0].readyState)).toBe('open');
   await peers.guest.evaluate(()=>Reflect.get(window,'__PEERDROP_TEST_STORAGE_RELEASE__')());await Promise.all([peers.owner,peers.guest].map(expectVerified));

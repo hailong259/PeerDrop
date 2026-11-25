@@ -233,7 +233,8 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         var now = clock.GetUtcNow();
         foreach (var entry in sessions.Values.ToArray())
         {
-            if (now - entry.LastActivity >= options.IdleTtl) { Remove(entry); continue; }
+            var ttl = entry.View.State == "paired" ? options.PairedIdleTtl : options.IdleTtl;
+            if (now - entry.LastActivity >= ttl) { Remove(entry); continue; }
             if (entry.Invitation.ExpiresAt <= now) RetireInvitation(entry);
             foreach (var id in entry.Pending.Where(p => p.Value.ExpiresAt <= now).Select(p => p.Key).ToArray()) entry.Pending.Remove(id);
         }

@@ -182,6 +182,37 @@ export default function App(){
       closeConnection(true);
     }
   }, [closeConnection]);
+  const startPeerConnection=useCallback((session:SessionView,actorId:string)=>{
+    const key=session.sessionId+':'+actorId;
+    closeConnection(false);cohort.current=key;const ticket=++generation.current;
+    if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
+    isConnecting.current=true;
+    void (async()=>{
+      try{
+        const configuration=await services.api.connectionConfig(true);if(ticket!==generation.current)return;
+        const faults=import.meta.env.MODE==='test'?Reflect.get(window,'__PEERDROP_TEST_FAULTS__') as {dropCandidates?:boolean}|undefined:undefined;
+        const signaling=faults?.dropCandidates?candidateFaultBoundary(services.signaling):services.signaling;
+        controller.current=new PeerConnectionController({signaling,session:{...session,actorId},iceServers:configuration.iceServers,allowTurn:true,
+          refreshIceServers:async()=>(await services.api.connectionConfig(true)).iceServers,
+          onState:(state,reason)=>{if(ticket===generation.current)setConnection({state,reason});},
+          onChannel:(channel,epoch)=>{if(ticket===generation.current){activeChannel.current={channel,epoch};setTransport({channel,epoch,session,actorId});}}
+        });
+        await controller.current.connect();
+      }catch(error){if(ticket===generation.current)setConnection({state:'failed',reason:error instanceof Error?error.message:'CONNECTION_ERROR'});}
+      finally{if(ticket===generation.current)isConnecting.current=false;}
+    })();
+  },[services,closeConnection]);
+  const retryPeerConnection=useCallback(async()=>{
+    const current=currentPair.current;
+    if(!current||current.session.state!=='paired'||!services.signaling.canSignal||isConnecting.current)return;
+    if(current.actorId===current.session.ownerId){
+      startPeerConnection(current.session,current.actorId);
+      return;
+    }
+    try{
+      await services.signaling.observe(current.session.sessionId);
+    }catch{}
+  },[services,startPeerConnection]);
   const sessionChanged=useCallback((session:SessionView|null,actorId:string,isReconnect=false)=>{
     if(!session){setPair(null);closeConnection(true);return;}
     setPair({session,actorId});if(session.state!=='paired')return;
@@ -193,23 +224,44 @@ export default function App(){
       const channelOpen=activeChannel.current?.channel.readyState==='open';
       if(channelOpen&&currentState!=='failed'&&currentState!=='closed')return;
     }
-    closeConnection(false);cohort.current=key;const ticket=++generation.current;
-    if(typeof RTCPeerConnection!=='function'){setConnection({state:'failed',reason:'UNSUPPORTED_BROWSER'});return;}
-    isConnecting.current=true;
-    void (async()=>{
-      try{
-        const configuration=await services.api.connectionConfig(true);if(ticket!==generation.current)return;
-        const faults=import.meta.env.MODE==='test'?Reflect.get(window,'__PEERDROP_TEST_FAULTS__') as {dropCandidates?:boolean}|undefined:undefined;
-        const signaling=faults?.dropCandidates?candidateFaultBoundary(services.signaling):services.signaling;
-        controller.current=new PeerConnectionController({signaling,session:{...session,actorId},iceServers:configuration.iceServers,allowTurn:true,
-          onState:(state,reason)=>{if(ticket===generation.current)setConnection({state,reason});},
-          onChannel:(channel,epoch)=>{if(ticket===generation.current){activeChannel.current={channel,epoch};setTransport({channel,epoch,session,actorId});}}
-        });
-        await controller.current.connect();
-      }catch(error){if(ticket===generation.current)setConnection({state:'failed',reason:error instanceof Error?error.message:'CONNECTION_ERROR'});}
-      finally{if(ticket===generation.current)isConnecting.current=false;}
-    })();
-  },[services,closeConnection]);
+    startPeerConnection(session,actorId);
+  },[closeConnection,startPeerConnection]);
+  const peerRetryCountRef=useRef(0);
+  useEffect(()=>{
+    if(connection.state==='connected')peerRetryCountRef.current=0;
+  },[connection.state]);
+  useEffect(()=>{
+    if(pair?.session.state!=='paired'||!hadTransport||connection.state!=='failed'||!canOffer)return;
+    let active=true;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const delays=[8000,15000,30000];
+    const schedule=()=>{
+      if(!active)return;
+      if(timer!==undefined)clearTimeout(timer);
+      const delay=delays[Math.min(peerRetryCountRef.current,delays.length-1)];
+      timer=setTimeout(()=>{
+        timer=undefined;
+        if(!active)return;
+        peerRetryCountRef.current++;
+        void retryPeerConnection().finally(()=>{if(active)schedule();});
+      },delay);
+    };
+    const triggerNow=()=>{
+      if(!active||(typeof document!=='undefined'&&document.visibilityState==='hidden'))return;
+      peerRetryCountRef.current=0;
+      if(timer!==undefined){clearTimeout(timer);timer=undefined;}
+      void retryPeerConnection().finally(()=>{if(active)schedule();});
+    };
+    schedule();
+    window.addEventListener('online',triggerNow);
+    document.addEventListener('visibilitychange',triggerNow);
+    return()=>{
+      active=false;
+      if(timer!==undefined)clearTimeout(timer);
+      window.removeEventListener('online',triggerNow);
+      document.removeEventListener('visibilitychange',triggerNow);
+    };
+  },[pair?.session.state,pair?.session.sessionId,hadTransport,connection.state,canOffer,retryPeerConnection]);
   useEffect(()=>()=>closeConnection(true),[closeConnection]);
   useEffect(()=>{
     let active=true,client:OpfsClient|undefined;
@@ -687,7 +739,7 @@ export default function App(){
           canOffer={canOffer}
           routeType={routeType}
           onDisconnect={handleDisconnect}
-          onRetry={() => { void controller.current?.connect().catch(() => {}); }}
+          onRetry={() => { void retryPeerConnection(); }}
         >
           <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
         </ConnectedPeerCard>
@@ -717,10 +769,13 @@ export default function App(){
     <footer>
       <span>Giữ màn hình mở khi đang truyền file · Gửi trực tiếp không qua máy chủ</span>
       {isPaired && (
-        <details className="footer-diagnostics">
-          <summary>Chi tiết kết nối</summary>
-          <DiagnosticsPanel pc={controller.current?.peerConnection ?? null} transfer={transfer} progress={displayProgress} />
-        </details>
+        <DiagnosticsPanel
+          pc={controller.current?.peerConnection ?? null}
+          transfer={transfer}
+          progress={displayProgress}
+          summaryLabel="Chi tiết kết nối"
+          className="footer-diagnostics"
+        />
       )}
     </footer></main>;
 }

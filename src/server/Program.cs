@@ -22,7 +22,8 @@ builder.Services.AddSingleton<TimeProvider>(services =>
     return new FileOffsetTimeProvider(file);
 });
 builder.Services.AddSingleton<ActorRegistry>();
-builder.Services.AddSingleton<PeerDrop.Server.Features.Sessions.SessionOptions>();
+builder.Services.Configure<PeerDrop.Server.Features.Sessions.SessionOptions>(builder.Configuration.GetSection("PeerDrop:Sessions"));
+builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<PeerDrop.Server.Features.Sessions.SessionOptions>>().Value);
 builder.Services.AddSingleton<PairingCodeGenerator>();
 builder.Services.AddSingleton<SessionRegistry>();
 builder.Services.AddHostedService<SessionCleanupService>();
@@ -49,6 +50,8 @@ builder.Services.AddSignalR(options =>
 {
     options.MaximumReceiveMessageSize = 96 * 1024;
     options.MaximumParallelInvocationsPerClient = 1;
+    options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+    options.ClientTimeoutInterval = TimeSpan.FromSeconds(90);
     options.AddFilter<PeerHubErrors>();
 });
 builder.Services.AddSingleton<SignalingOptions>();

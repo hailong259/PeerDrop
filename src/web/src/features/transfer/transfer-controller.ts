@@ -16,6 +16,8 @@ import type {BatchMessage} from './batch-types';
 import type {TextMessage} from './text-protocol';
 import {createBackgroundStreamingHasher,createStreamingHasher,type AsyncStreamingHasher,type StreamingHasher} from './streaming-hasher';
 const MAX_PENDING_COMMITS=4;
+const KEEPALIVE_INTERVAL_MS=15_000;
+const KEEPALIVE_TIMEOUT_MS=45_000;
 export const RELAY_MAX_BYTES = 314_572_800;
 export interface TransferMetrics {engineBufferBytes:number;maxEngineBufferBytes:number;outstandingBytes:number;maxOutstandingBytes:number;bufferWaits:number;binaryFramesSent:number;maxHashBufferBytes:number;maxStorageBufferBytes:number}
 export interface TransferDependencies {
@@ -107,6 +109,8 @@ class Controller implements TransferController {
   private waiting?:{offer:PermitMessage;timer:ReturnType<typeof setTimeout>};
   private protocolTimer:ReturnType<typeof setTimeout>;
   private protocolRetry:ReturnType<typeof setInterval>;
+  private keepaliveTimer?:ReturnType<typeof setInterval>;
+  private lastInboundAt=0;
   private unsubscribeBuffer?:()=>void;
   private progressPublisher:ProgressPublisher;private rates=new ProgressRateEstimator();
   constructor(private deps:TransferDependencies){
@@ -134,6 +138,22 @@ class Controller implements TransferController {
     return file&&name?{transferId:file.id,name,direction:file.mode}:null;
   }
   private clearProtocolTimers(){clearTimeout(this.protocolTimer);clearInterval(this.protocolRetry);}
+  private startKeepalive(){
+    if(this.keepaliveTimer!==undefined||this.disposed||this.deps.channel.readyState!=='open')return;
+    this.lastInboundAt=Date.now();
+    this.keepaliveTimer=setInterval(()=>{
+      if(this.disposed||this.deps.channel.readyState!=='open'){this.stopKeepalive();return;}
+      if(Date.now()-this.lastInboundAt>=KEEPALIVE_TIMEOUT_MS){
+        this.stopKeepalive();
+        this.deps.channel.close();
+        return;
+      }
+      if(this.deps.channel.bufferedAmount<=HIGH_WATER){
+        try{this.control({type:'PING',epoch:this.deps.epoch});}catch{}
+      }
+    },KEEPALIVE_INTERVAL_MS);
+  }
+  private stopKeepalive(){if(this.keepaliveTimer!==undefined){clearInterval(this.keepaliveTimer);this.keepaliveTimer=undefined;}}
   get protocolMessageLimit(){return this.maxMessage;}
   async waitForProtocol(signal:AbortSignal=this.lifetime.signal){
     await waitForChange(()=>this.protocolReady||this.protocolUnavailable,this.changes,signal);
@@ -290,6 +310,13 @@ class Controller implements TransferController {
     let parsed:ControlMessage|undefined;
     if(typeof value==='string'){
       try{parsed=parseControl(value,this.maxMessage);}catch(error){this.fail(this.code(error));return;}
+      if(parsed.epoch===this.deps.epoch){
+        this.lastInboundAt=Date.now();
+        if((this.protocolReady||this.peerHelloAccepted)&&(parsed.type==='PING'||parsed.type==='PONG')){
+          if(parsed.type==='PING')try{this.control({type:'PONG',epoch:this.deps.epoch});}catch{}
+          return;
+        }
+      }
       const a=this.active;
       // File control must remain responsive while a worker write/flush is
       // awaiting completion. It never advances bytes or durable credit.
@@ -297,6 +324,8 @@ class Controller implements TransferController {
         if(parsed.type==='PAUSE'&&a.accepted){this.applyPause(a,parsed.paused);return;}
         if(parsed.type==='CANCEL'){void this.cancelLocal(parsed.keepPartial,false).catch(()=>{});return;}
       }
+    }else{
+      this.lastInboundAt=Date.now();
     }
     this.queuedMessages++;this.queuedBytes+=length;this.setMemory('queue',this.queuedBytes);
     this.chain=this.chain.then(async()=>{
@@ -314,9 +343,11 @@ class Controller implements TransferController {
       if(message.type==='HELLO'){
         this.control({type:'ACCEPT_PROTOCOL',epoch:this.deps.epoch,protocolVersion:2,maxMessageBytes:this.maxMessage,integrityBlockSize:BLOCK_BYTES});
         this.peerHelloAccepted=true;
+        this.startKeepalive();
       }else{
         this.protocolReady=true;
         this.clearProtocolTimers();
+        this.startKeepalive();
         this.changed();
       }
       return;
@@ -493,10 +524,12 @@ class Controller implements TransferController {
       this.publish();if(a.stored)void this.deps.storage.setStage(a.id,'failed').then(()=>this.deps.storage.close(a.id)).catch(()=>{});
     }
     this.lifetime.abort(new Error(code));this.changed();
+    this.stopKeepalive();
     this.progressPublisher.stop();
     this.deps.channel.close();
   }
   private closed=()=>{
+    this.stopKeepalive();
     this.progressPublisher.stop();
     if(!this.protocolReady&&!this.protocolUnavailable){
       this.protocolUnavailable=true;
@@ -510,7 +543,7 @@ class Controller implements TransferController {
     a.paused=true;a.stage='paused';a.abort.abort(new Error('CHANNEL_CLOSED'));this.publish();this.changed();if(a.stored)void this.deps.storage.close(a.id).catch(()=>{});
   };
   dispose(){
-    if(this.disposed)return;this.disposed=true;this.clearProtocolTimers();if(this.waiting)clearTimeout(this.waiting.timer);this.waiting=undefined;
+    if(this.disposed)return;this.disposed=true;this.clearProtocolTimers();this.stopKeepalive();if(this.waiting)clearTimeout(this.waiting.timer);this.waiting=undefined;
     this.active?.senderHasher?.destroy();this.active?.receiverHasher?.destroy();
     this.active?.abort.abort(new Error('TRANSFER_DISPOSED'));this.lifetime.abort();this.changed();
     this.progressPublisher.stop();

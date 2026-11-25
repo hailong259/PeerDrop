@@ -91,7 +91,7 @@ export class PeerConnectionController {
     if(this.owner||this.state==='closed'||attempt.sessionId!==this.options.session.sessionId)return;
     if(this.current&&attempt.generation<=this.current.generation)return;
     if(this.pc?.connectionState==='closed'||(this.state==='failed'&&this.channel?.readyState!=='open'))this.resetAssociation();
-    this.ensurePc();this.current=attempt;this.epoch=attempt.attemptId;
+    this.ensurePc();this.clearSignalWait();this.current=attempt;this.epoch=attempt.attemptId;
     this.remoteReady=false;this.candidates=[];
     this.setState(this.opened?'recovering':'negotiating');this.setDeadline(this.opened?RESTART_TIMEOUT:INITIAL_ICE_TIMEOUT);
   }
@@ -186,7 +186,16 @@ export class PeerConnectionController {
           this.clearSignalWait();
           if(this.state==='recovering'&&!this.restartUsed)void this.restartIce().catch(()=>{});
         });
-      }else this.setDeadline(RESTART_TIMEOUT);
+      }else if(this.options.signaling.canSignal){
+        this.setDeadline(RESTART_TIMEOUT);
+      }else{
+        this.clearSignalWait();
+        this.waitSignalRestart=this.options.signaling.on('ConnectionState',value=>{
+          if(value.state!=='connected'||!this.options.signaling.canSignal)return;
+          this.clearSignalWait();
+          if(this.state==='recovering'&&this.deadline===undefined)this.setDeadline(RESTART_TIMEOUT);
+        });
+      }
     },DISCONNECT_GRACE);
   }
   async restartIce(){
@@ -196,10 +205,22 @@ export class PeerConnectionController {
       const healthy=this.pc?.connectionState==='connected'&&['connected','completed'].includes(this.pc.iceConnectionState)&&this.channel?.readyState==='open';
       if(!healthy)this.fail('CONTROL_UNAVAILABLE');throw new ApiError('CONTROL_UNAVAILABLE',0);
     }
+    const pc=this.pc;
     this.restartUsed=true;this.setState('recovering');this.setDeadline(RESTART_TIMEOUT);
-    try{await this.offer(true);}catch(error){
+    try{
+      if(this.options.refreshIceServers&&pc){
+        try{
+          const refreshed=directIceServers(await this.options.refreshIceServers(),this.options.allowTurn??false);
+          if(!this.isCurrent(pc)||this.state==='failed'||this.state==='closed')return;
+          this.configuration={...this.configuration,iceServers:refreshed};
+          pc.setConfiguration?.(this.configuration);
+        }catch{}
+      }
+      if(pc&&(!this.isCurrent(pc)||this.state==='failed'||this.state==='closed'))return;
+      await this.offer(true);
+    }catch(error){
       const code=this.code(error);
-      if((code==='PEER_OFFLINE'||code==='PEER_UNAVAILABLE')&&this.opened&&this.channel?.readyState==='open'){
+      if((code==='PEER_OFFLINE'||code==='PEER_UNAVAILABLE')&&this.opened){
         this.restartUsed=false;
         this.clearSignalWait();
         this.waitPeerRestart=this.options.signaling.on('SessionChanged',session=>{

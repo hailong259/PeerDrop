@@ -93,7 +93,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
   useEffect(()=>{
     let active=true;
     const unsubscribers=[
-      signaling.on('ConnectionState',value=>{if(active){setControl(value.state);setReady(value.state==='connected');if(value.state==='connected')setError(current=>current==='SIGNALING_UNAVAILABLE'||current==='NETWORK_ERROR'?'':current);}}),
+      signaling.on('ConnectionState',value=>{if(active){setControl(value.state);setReady(value.state==='connected');if(value.state==='connected')setError(current=>['SIGNALING_UNAVAILABLE','NETWORK_ERROR','SIGNALING_ERROR','HEARTBEAT_TIMEOUT','CREDENTIAL_ROTATED'].includes(current)?'':current);}}),
       signaling.on('JoinRequested',request=>{
         if(sessionRef.current?.sessionId===request.sessionId&&sessionRef.current.state==='inviting')
           setRequests(current=>[...current.filter(item=>item.requestId!==request.requestId),request].slice(-3));
@@ -120,9 +120,23 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
       })
     ];
     setReady(false);
+    let renewTimer:ReturnType<typeof setTimeout>|undefined;
+    const scheduleRenew=(expiresAt:string)=>{
+      if(renewTimer!==undefined)clearTimeout(renewTimer);
+      const remaining=Date.parse(expiresAt)-Date.now();
+      if(!Number.isFinite(remaining))return;
+      const delay=Math.max(60_000,Math.min(12*3600_000,Math.floor(remaining/2)));
+      renewTimer=setTimeout(()=>{
+        if(!active)return;
+        void api.renew().then(reply=>{if(active)scheduleRenew(reply.expiresAt);}).catch(failure=>{
+          if(active&&codeOf(failure)!=='UNAUTHENTICATED')renewTimer=setTimeout(()=>{if(active)scheduleRenew(expiresAt);},60_000);
+        });
+      },delay);
+    };
     void (async()=>{
       try{
         const actor=await api.bootstrap();if(!active)return;actorRef.current=actor.actorId;setActorId(actor.actorId);
+        scheduleRenew(actor.expiresAt);
         await signaling.start();if(active){setReady(true);setError('');}
         const savedSessionId=(()=>{try{return sessionStorage.getItem(sessionStoreKey);}catch{return null;}})();
         if(savedSessionId&&active){
@@ -141,7 +155,7 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
         }
       }catch(failure){if(active){setError(codeOf(failure));setReady(false);}}
     })();
-    return()=>{active=false;unsubscribers.forEach(unsubscribe=>unsubscribe());void signaling.stop();};
+    return()=>{active=false;if(renewTimer!==undefined)clearTimeout(renewTimer);unsubscribers.forEach(unsubscribe=>unsubscribe());void signaling.stop();};
   },[api,signaling,retry]);
   useEffect(()=>{
     if(!pending)return;
@@ -152,10 +166,11 @@ export function PairingPanel({api,signaling,onSessionChange,onUserClose,onContro
     if(!session||!ready)return;
     const timer=setInterval(()=>{
       if(!signaling.canSignal)return;
-      void signaling.heartbeat(session.sessionId).catch(failure=>{
+      void signaling.probeHeartbeat(session.sessionId).catch(failure=>{
         const code=codeOf(failure);
-        if(code==='SIGNALING_UNAVAILABLE'&&!signaling.canSignal)return;
-        setError(code);setReady(false);
+        if(code==='SESSION_EXPIRED'||code==='UNAUTHENTICATED'){
+          setError(code);setReady(false);
+        }
       });
     },20000);
     return()=>clearInterval(timer);

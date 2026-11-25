@@ -48,6 +48,14 @@ it('ConnectedPeerCard renders transferring status, simplified route badges, and 
   }));
   expect(failedHtml).toContain('Thử lại kết nối trực tiếp');
   expect(failedHtml).not.toContain('status-transferring');
+
+  const guestFailedHtml = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'failed',
+    isOwner: false,
+    canOffer: true,
+    onRetry: () => {},
+  }));
+  expect(guestFailedHtml).toContain('Thử lại kết nối trực tiếp');
 });
 
 it('ConnectedPeerCard renders reconnecting countdown when recovering', () => {

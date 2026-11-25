@@ -10,6 +10,9 @@ export interface SignalingEvents {
   ConnectionState:{state:'connecting'|'connected'|'reconnecting'|'disconnected'};
 }
 const VISIBILITY_HEARTBEAT_TIMEOUT_MS=4000;
+const RECONNECT_BACKOFF_MS=[2000,5000,10000,20000,30000];
+const SIGNALR_KEEPALIVE_MS=15000;
+const SIGNALR_CLIENT_TIMEOUT_MS=90000;
 
 export class SignalingClient {
   private connection?:HubConnection;
@@ -25,58 +28,131 @@ export class SignalingClient {
   private unsubscribeRenew:()=>void;
   private intentionallyStopped=false;
   private invalidated=false;
+  private sessionExpired=false;
   private visibilityBound=false;
+  private windowBound=false;
+  private reconnectTimer?:ReturnType<typeof setTimeout>;
+  private reconnectAttempt=0;
   constructor(private api:SessionClient){
     this.unsubscribeRenew=api.onRenewed(async()=>{await this.stop();await this.start();});
   }
   get canSignal(){return this.connection?.state===HubConnectionState.Connected&&this.authorityValid;}
   get observedSessionId(){return this.observed;}
-  private handleVisibilityChange=()=>{
-    if(typeof document==='undefined'||document.visibilityState!=='visible')return;
-    if(this.intentionallyStopped||this.invalidated)return;
+  private clearReconnectTimer(){
+    if(this.reconnectTimer!==undefined){
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer=undefined;
+    }
+  }
+  private canAutoReconnect(){
+    return !this.intentionallyStopped&&!this.invalidated&&!this.sessionExpired;
+  }
+  private scheduleReconnect(){
+    if(!this.canAutoReconnect()||this.reconnectTimer!==undefined)return;
+    const delay=RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt,RECONNECT_BACKOFF_MS.length-1)];
+    this.reconnectAttempt++;
+    this.reconnectTimer=setTimeout(()=>{
+      this.reconnectTimer=undefined;
+      if(!this.canAutoReconnect())return;
+      if(this.connection?.state===HubConnectionState.Connected&&this.authorityValid)return;
+      void this.start().catch(()=>{
+        if(this.canAutoReconnect())this.scheduleReconnect();
+      });
+    },delay);
+  }
+  private checkAndRecover=()=>{
+    if(!this.canAutoReconnect())return;
+    this.reconnectAttempt=0;
     const state=this.connection?.state;
     if(!this.connection||state===HubConnectionState.Disconnected){
-      void this.start().catch(()=>{});
+      this.clearReconnectTimer();
+      void this.start().catch(()=>{
+        if(this.canAutoReconnect())this.scheduleReconnect();
+      });
       return;
     }
     if(state===HubConnectionState.Reconnecting){
-      void this.restartFromStale().catch(()=>{});
+      void this.restartFromStale().catch(()=>{
+        if(this.canAutoReconnect())this.scheduleReconnect();
+      });
       return;
     }
     if(state===HubConnectionState.Connected&&this.observed){
-      let timer:ReturnType<typeof setTimeout>|undefined;
-      const probeTimeout=new Promise<never>((_,reject)=>{
-        timer=setTimeout(()=>reject(new Error('HEARTBEAT_TIMEOUT')),VISIBILITY_HEARTBEAT_TIMEOUT_MS);
-      });
-      void Promise.race([this.heartbeat(this.observed),probeTimeout]).catch(()=>{
-        if(this.intentionallyStopped||this.invalidated)return;
-        const current=this.connection?.state;
-        if(current===HubConnectionState.Connected||current===HubConnectionState.Reconnecting){
-          void this.restartFromStale().catch(()=>{});
-        }else if(!this.connection||current===HubConnectionState.Disconnected){
-          void this.start().catch(()=>{});
-        }
-      }).finally(()=>{if(timer!==undefined)clearTimeout(timer);});
+      void this.probeHeartbeat(this.observed).catch(()=>{});
     }
   };
+  private handleVisibilityChange=()=>{
+    if(typeof document==='undefined'||document.visibilityState!=='visible')return;
+    this.checkAndRecover();
+  };
+  private handleOnline=()=>{
+    this.checkAndRecover();
+  };
+  private handlePageShow=()=>{
+    if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;
+    this.checkAndRecover();
+  };
   private bindVisibility(){
-    if(this.visibilityBound||typeof document==='undefined'||typeof document.addEventListener!=='function')return;
-    document.addEventListener('visibilitychange',this.handleVisibilityChange);
-    this.visibilityBound=true;
+    if(!this.visibilityBound&&typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+      document.addEventListener('visibilitychange',this.handleVisibilityChange);
+      this.visibilityBound=true;
+    }
+    if(!this.windowBound&&typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+      window.addEventListener('online',this.handleOnline);
+      window.addEventListener('pageshow',this.handlePageShow);
+      this.windowBound=true;
+    }
   }
   private unbindVisibility(){
-    if(!this.visibilityBound||typeof document==='undefined'||typeof document.removeEventListener!=='function')return;
-    document.removeEventListener('visibilitychange',this.handleVisibilityChange);
-    this.visibilityBound=false;
+    if(this.visibilityBound&&typeof document!=='undefined'&&typeof document.removeEventListener==='function'){
+      document.removeEventListener('visibilitychange',this.handleVisibilityChange);
+      this.visibilityBound=false;
+    }
+    if(this.windowBound&&typeof window!=='undefined'&&typeof window.removeEventListener==='function'){
+      window.removeEventListener('online',this.handleOnline);
+      window.removeEventListener('pageshow',this.handlePageShow);
+      this.windowBound=false;
+    }
   }
   private restartFromStale(){
     if(this.starting)return this.starting;
     return this.restarting??=(async()=>{
+      this.clearReconnectTimer();
       this.authorityValid=false;
-      try{await this.connection?.stop();}catch{}
-      if(this.intentionallyStopped||this.invalidated)return;
+      const previous=this.connection;
+      if(previous){
+        this.connection=undefined;
+        try{await previous.stop();}catch{}
+      }
+      if(!this.canAutoReconnect())return;
       await this.start();
     })().finally(()=>{this.restarting=undefined;});
+  }
+  async probeHeartbeat(sessionId:string):Promise<void>{
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const probeTimeout=new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(new ApiError('HEARTBEAT_TIMEOUT',0)),VISIBILITY_HEARTBEAT_TIMEOUT_MS);
+    });
+    try{
+      await Promise.race([this.heartbeat(sessionId),probeTimeout]);
+    }catch(error){
+      const code=error instanceof ApiError?error.code:'SIGNALING_ERROR';
+      if(this.canAutoReconnect()&&['HEARTBEAT_TIMEOUT','SIGNALING_ERROR','SIGNALING_UNAVAILABLE'].includes(code)){
+        const current=this.connection?.state;
+        if(current===HubConnectionState.Connected||current===HubConnectionState.Reconnecting){
+          void this.restartFromStale().catch(()=>{
+            if(this.canAutoReconnect())this.scheduleReconnect();
+          });
+        }else if(!this.connection||current===HubConnectionState.Disconnected){
+          void this.start().catch(()=>{
+            if(this.canAutoReconnect())this.scheduleReconnect();
+          });
+        }
+      }
+      throw error;
+    }finally{
+      if(timer!==undefined)clearTimeout(timer);
+    }
   }
   on<K extends keyof SignalingEvents>(name:K,listener:(value:SignalingEvents[K])=>void){
     let active=true;
@@ -93,16 +169,23 @@ export class SignalingClient {
   start():Promise<void>{
     this.intentionallyStopped=false;
     this.invalidated=false;
+    this.sessionExpired=false;
+    this.clearReconnectTimer();
     this.bindVisibility();
     if(this.connection?.state===HubConnectionState.Connected)return Promise.resolve();
     return this.starting??=this.connect().finally(()=>{this.starting=undefined;});
   }
   private async connect(){
     if(!this.api.csrfToken)throw new ApiError('AUTH_NOT_READY',401);
-    await this.connection?.stop();this.state('connecting');
+    const previous=this.connection;
+    this.connection=undefined;
+    await previous?.stop();
+    this.state('connecting');
     const connection=new HubConnectionBuilder().withUrl('/hubs/peer',{
       transport:HttpTransportType.WebSockets,headers:{'X-CSRF-TOKEN':this.api.csrfToken},withCredentials:true
     }).withAutomaticReconnect([0,1000,2000,5000,10000,15000]).configureLogging(LogLevel.Warning).build();
+    connection.keepAliveIntervalInMilliseconds=SIGNALR_KEEPALIVE_MS;
+    connection.serverTimeoutInMilliseconds=SIGNALR_CLIENT_TIMEOUT_MS;
     this.connection=connection;
     const receive=<K extends keyof SignalingEvents>(name:K,handler:(value:SignalingEvents[K])=>void)=>connection.on(name,value=>{if(this.connection===connection)handler(value);});
     receive('JoinRequested',value=>this.emit('JoinRequested',value));
@@ -120,20 +203,29 @@ export class SignalingClient {
     receive('FileOfferAuthorized',value=>this.emit('FileOfferAuthorized',value));
     receive('BatchOfferAuthorized',value=>this.emit('BatchOfferAuthorized',value));
     connection.on('ControlSessionExpired',(sessionId:string,reason:string)=>{
-      if(this.connection!==connection)return;this.authorityValid=false;this.emit('ControlSessionExpired',{sessionId,reason});
+      if(this.connection!==connection)return;this.sessionExpired=true;this.clearReconnectTimer();this.authorityValid=false;this.emit('ControlSessionExpired',{sessionId,reason});
     });
     connection.on('UserClosedSession',(sessionId:string)=>{if(this.connection===connection)this.emit('UserClosedSession',{sessionId});});
     connection.on('CredentialInvalidated',(reason:string)=>{
-      if(this.connection!==connection)return;this.invalidated=true;this.authorityValid=false;this.emit('CredentialInvalidated',{reason});void this.stop();
+      if(this.connection!==connection)return;this.invalidated=true;this.clearReconnectTimer();this.authorityValid=false;this.emit('CredentialInvalidated',{reason});void this.stop();
     });
-    connection.onreconnecting(()=>{if(this.connection===connection){this.authorityValid=false;this.state('reconnecting');}});
-    connection.onreconnected(()=>{if(this.connection===connection)void this.restoreObservation().catch(()=>{this.authorityValid=false;this.state('disconnected');});});
-    connection.onclose(()=>{if(this.connection===connection){this.authorityValid=false;this.state('disconnected');}});
+    connection.onreconnecting(()=>{if(this.connection===connection){this.clearReconnectTimer();this.authorityValid=false;this.state('reconnecting');}});
+    connection.onreconnected(()=>{if(this.connection===connection)void this.restoreObservation().catch(error=>{
+      this.authorityValid=false;this.state('disconnected');
+      if(this.canAutoReconnect()&&!(error instanceof ApiError&&error.code==='UNAUTHENTICATED'))this.scheduleReconnect();
+    });});
+    connection.onclose(()=>{
+      if(this.connection===connection){
+        this.authorityValid=false;this.state('disconnected');
+        if(this.canAutoReconnect())this.scheduleReconnect();
+      }
+    });
     try{await connection.start();await this.restoreObservation();}
     catch{this.authorityValid=false;this.state('disconnected');throw new ApiError('SIGNALING_UNAVAILABLE',0);}
   }
   private async restoreObservation(){
     if(this.observed)await this.observe(this.observed);
+    this.reconnectAttempt=0;this.clearReconnectTimer();
     this.authorityValid=true;this.state('connected');
   }
   private backlogFailed(sessionId:string){
@@ -141,7 +233,7 @@ export class SignalingClient {
     this.emit('ControlSessionExpired',{sessionId,reason:'SIGNALING_BACKLOG_LIMIT'});
   }
   async observe(sessionId:string){
-    const previous=this.observed;this.observed=sessionId;
+    const previous=this.observed;this.observed=sessionId;this.sessionExpired=false;
     try{await this.invoke<void>('ObserveSession',sessionId);this.authorityValid=true;}
     catch(error){this.observed=previous;throw error;}
   }
@@ -156,11 +248,11 @@ export class SignalingClient {
     try{return await this.connection.invoke<T>(method,...args);}
     catch(error){
       const code=error instanceof Error?error.message.match(/\b([A-Z][A-Z0-9_]{2,63})\s*$/)?.[1]:undefined;
-      if(code==='SESSION_EXPIRED'&&this.observed){this.authorityValid=false;this.emit('ControlSessionExpired',{sessionId:this.observed,reason:code});}
+      if(code==='SESSION_EXPIRED'&&this.observed){this.sessionExpired=true;this.clearReconnectTimer();this.authorityValid=false;this.emit('ControlSessionExpired',{sessionId:this.observed,reason:code});}
       throw new ApiError(code??'SIGNALING_ERROR',0);
     }
   }
-  async stop(){this.intentionallyStopped=true;this.unbindVisibility();this.authorityValid=false;await this.connection?.stop();this.state('disconnected');}
-  async resetControl(){await this.stop();this.observed=undefined;this.latestAttempt=undefined;this.earlySdp=[];this.earlyIce=[];}
+  async stop(){this.intentionallyStopped=true;this.clearReconnectTimer();this.unbindVisibility();this.authorityValid=false;await this.connection?.stop();this.state('disconnected');}
+  async resetControl(){await this.stop();this.sessionExpired=false;this.invalidated=false;this.reconnectAttempt=0;this.observed=undefined;this.latestAttempt=undefined;this.earlySdp=[];this.earlyIce=[];}
   async dispose(){this.unsubscribeRenew();await this.stop();}
 }

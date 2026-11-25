@@ -211,3 +211,22 @@ it('releases_pending_commit_memory_even_when_storage_detaches_buffer',async()=>{
   expect(f.receiver.metrics.maxEngineBufferBytes).toBeLessThan(8*1048576);
 });
 
+it('sends_PING_keepalive_when_idle_and_replies_with_PONG',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
+  const f=fixture();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(f.a.controls.some(c=>JSON.parse(c).type==='PING')).toBe(false);
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(f.a.controls.some(c=>JSON.parse(c).type==='PING')).toBe(true);
+  expect(f.b.controls.some(c=>JSON.parse(c).type==='PONG')).toBe(true);
+});
+
+it('closes_unresponsive_datachannel_after_keepalive_timeout',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
+  const f=fixture();
+  await vi.advanceTimersByTimeAsync(10);
+  f.b.dropMessages=true;
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(f.a.readyState).toBe('closed');
+});
+

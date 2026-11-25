@@ -1,5 +1,8 @@
 import {it,expect,vi} from 'vitest';
+import React from 'react';
+import {renderToString} from 'react-dom/server';
 import {readConnectionDiagnostics,redactDiagnostics} from './diagnostics';
+import {DiagnosticsPanel} from './DiagnosticsPanel';
 function pc(rows:Record<string,unknown>[]){return {connectionState:'connected',iceConnectionState:'completed',getStats:vi.fn(async()=>new Map(rows.map((row,index)=>[String(row.id??index),row])))} as unknown as RTCPeerConnection;}
 it('missing_stats_fields_are_displayed_as_unknown',async()=>{
   expect(await readConnectionDiagnostics(pc([]))).toEqual({connectionState:'connected',iceState:'completed',localCandidateType:null,remoteCandidateType:null,protocol:null,rttSeconds:null,scopeViolation:false});
@@ -25,4 +28,14 @@ it('diagnostic_export_excludes_credentials_codes_sdp_ice_and_filenames',()=>{
 it('invalid_scalars_and_getters_cannot_smuggle_sensitive_values',()=>{
   const value={connectionState:'secret-file-name',localCandidateType:'sdp',protocol:'credential',stage:'secret',rttSeconds:Infinity,bytesReceived:-1,get bytesQueued(){throw new Error('must not invoke');}};
   expect(redactDiagnostics(value)).toEqual({});expect(redactDiagnostics(null)).toEqual({});
+});
+it('diagnostics_panel_renders_default_error_summary_and_custom_footer_summary_without_nesting',()=>{
+  const defaultHtml=renderToString(React.createElement(DiagnosticsPanel,{pc:null,transfer:null,progress:null}));
+  expect(defaultHtml).toContain('class="connection-diagnostics"');
+  expect(defaultHtml).toContain('<summary>Chi tiết lỗi</summary>');
+
+  const footerHtml=renderToString(React.createElement(DiagnosticsPanel,{pc:null,transfer:null,progress:null,summaryLabel:'Chi tiết kết nối',className:'footer-diagnostics'}));
+  expect(footerHtml).toContain('class="connection-diagnostics footer-diagnostics"');
+  expect(footerHtml).toContain('<summary>Chi tiết kết nối</summary>');
+  expect(footerHtml).not.toContain('Chi tiết lỗi');
 });

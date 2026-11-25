@@ -28,6 +28,7 @@ class RtcBoundary extends EventTarget {
   setLocalDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.localDescription=value;});
   setRemoteDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.remoteDescription=value;});
   addIceCandidate=vi.fn(async(_value?:RTCIceCandidateInit|null)=>{});
+  setConfiguration=vi.fn((_config?:RTCConfiguration)=>{});
   restartIce=vi.fn();close=vi.fn(()=>{this.connectionState='closed';});
   state(value:string){this.connectionState=value;this.dispatchEvent(new Event('connectionstatechange'));}
 }
@@ -167,5 +168,56 @@ describe('direct connection policy',()=>{
     f.signaling.emit('SessionChanged',{...session,guestId:'guest'});
     await Promise.resolve();
     expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(3);
+  });
+  it('waits_for_SessionChanged_on_peer_offline_even_when_channel_is_not_open',async()=>{
+    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.rtc.channel.readyState='closing';
+    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE',409));
+    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.resolve();
+    expect(f.states.at(-1)).toBe('recovering');
+    expect(f.failures).toEqual([]);
+
+    f.signaling.emit('SessionChanged',{...session,guestId:'guest'});
+    await Promise.resolve();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(3);
+  });
+  it('refreshes_ice_servers_before_ice_restart_when_provider_supplied',async()=>{
+    const signaling=new SignalBoundary();const rtc=new RtcBoundary();
+    const freshServers:RTCIceServer[]=[{urls:['turn:fresh.invalid:3478'],username:'u2',credential:'p2'}];
+    const refreshIceServers=vi.fn(async()=>freshServers);
+    const controller=new PeerConnectionController({
+      signaling,session:{...session,actorId:'owner'},
+      iceServers:[{urls:['turn:old.invalid:3478'],username:'u1',credential:'p1'}],
+      allowTurn:true,refreshIceServers,
+      createPeerConnection:()=>rtc as unknown as RTCPeerConnection,
+      onState:()=>{},onChannel:()=>{}
+    });
+    await controller.connect();rtc.channel.open();rtc.iceConnectionState='connected';rtc.state('connected');
+    rtc.iceConnectionState='disconnected';rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(()=>expect(rtc.restartIce).toHaveBeenCalledOnce());
+    expect(refreshIceServers).toHaveBeenCalledOnce();
+    expect(rtc.setConfiguration).toHaveBeenCalledWith(expect.objectContaining({iceServers:freshServers}));
+  });
+  it('guest_waits_for_signaling_recovery_before_starting_restart_deadline',async()=>{
+    const f=fixture(true);await f.controller.connect();
+    f.signaling.emit('AttemptStarted',attempt);
+    f.rtc.dispatchEvent(Object.assign(new Event('datachannel'),{channel:f.rtc.channel}));
+    f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
+    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(f.states.at(-1)).toBe('recovering');
+    expect(f.failures).toEqual([]);
+
+    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    await vi.advanceTimersByTimeAsync(19999);
+    expect(f.states.at(-1)).toBe('recovering');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.states.at(-1)).toBe('failed');
+    expect(f.failures).toEqual(['ICE_TIMEOUT']);
   });
 });

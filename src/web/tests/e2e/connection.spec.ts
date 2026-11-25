@@ -53,3 +53,27 @@ test('no_candidate_pair_returns_error_without_upload_fallback',async({app})=>{
   await peers.owner.clock.fastForward(3500);
   expect(await reads()).toBe(atClose);
 });
+
+test('footer_connection_details_opens_diagnostics_directly_without_nested_error_details',async({app})=>{
+  const peers=await app.createPeers();await peers.owner.getByRole('button',{name:'Tạo phiên'}).click();
+  await joinViaInvitation(peers.owner,peers.guest);await peers.owner.getByTestId('approve-peer').click();
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state','connected',{timeout:25000});
+
+  const footer=peers.owner.locator('footer');
+  const summary=footer.getByText('Chi tiết kết nối',{exact:true});
+  const diagnostics=footer.getByTestId('connection-diagnostics');
+
+  await expect(summary).toBeVisible();
+  await expect(footer.locator('details')).toHaveCount(1);
+  await expect(footer.getByText('Chi tiết lỗi',{exact:true})).toHaveCount(0);
+  await expect(diagnostics).toHaveCount(0);
+
+  await summary.click();
+  await expect(diagnostics).toBeVisible();
+  await expect(footer.locator('details')).toHaveCount(1);
+  await expect(footer.getByText('Chi tiết lỗi',{exact:true})).toHaveCount(0);
+  await expect(footer.getByRole('button',{name:'Tải diagnostics',exact:true})).toBeVisible();
+
+  await summary.click();
+  await expect(diagnostics).toHaveCount(0);
+});

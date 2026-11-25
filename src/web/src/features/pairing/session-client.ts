@@ -56,9 +56,10 @@ export class SessionClient {
     }
     return configuration;
   }
-  async renew(){
+  async renew():Promise<ActorReply>{
     const reply=await this.post<ActorReply>('/api/actor/renew');this.token=reply.csrfToken;
     for(const listener of this.renewalListeners)await listener();
+    return reply;
   }
   onRenewed(listener:()=>Promise<void>){this.renewalListeners.add(listener);return()=>{this.renewalListeners.delete(listener);};}
   private async post<T>(url:string,body:unknown={},bootstrap=false):Promise<T>{

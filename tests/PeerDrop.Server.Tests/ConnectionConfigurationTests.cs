@@ -1,11 +1,27 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using PeerDrop.Server.Features.Sessions;
 
 namespace PeerDrop.Server.Tests;
 [Trait("Layer","Integration")]
 public sealed class ConnectionConfigurationTests
 {
+    [Fact]
+    public async Task Signalr_and_session_timeouts_support_long_lived_connections_and_config_overrides()
+    {
+        await using var app = new ServerFixture();
+        app.ConfigurationOverrides["PeerDrop:Sessions:PairedIdleTtl"] = "04:00:00";
+        var hubOptions = app.Services.GetRequiredService<IOptions<HubOptions>>().Value;
+        var sessionOptions = app.Services.GetRequiredService<SessionOptions>();
+        Assert.Equal(TimeSpan.FromSeconds(15), hubOptions.KeepAliveInterval);
+        Assert.Equal(TimeSpan.FromSeconds(90), hubOptions.ClientTimeoutInterval);
+        Assert.Equal(TimeSpan.FromHours(4), sessionOptions.PairedIdleTtl);
+    }
+
     [Fact]
     public async Task Connection_configuration_is_authenticated_and_stun_only()
     {

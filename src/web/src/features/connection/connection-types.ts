@@ -12,6 +12,7 @@ export interface PeerConnectionOptions {
   session:SessionView&{actorId:string};
   iceServers:RTCIceServer[];
   allowTurn?:boolean;
+  refreshIceServers?:()=>Promise<RTCIceServer[]>;
   clock?:ConnectionClock;
   createPeerConnection?:(configuration:RTCConfiguration)=>RTCPeerConnection;
   onState:(state:ConnectionState,reason?:string)=>void;

@@ -195,4 +195,28 @@ public sealed class PairingPolicyTests
         Assert.Null(registry.FindActive(owner));
         Assert.Null(registry.FindActive(guest));
     }
+
+    [Fact]
+    public void Paired_session_survives_unpaired_idle_ttl_and_expires_at_paired_idle_ttl()
+    {
+        var options = new SessionOptions();
+        var registry = new SessionRegistry(clock, new PairingCodeGenerator(), options);
+        var owner = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+        var unpaired = registry.Create(owner);
+        var pairedCreated = registry.Create(owner);
+        var request = registry.RequestJoin(guest, pairedCreated.Invitation.Code);
+        registry.Approve(owner, pairedCreated.Session.SessionId, request.RequestId);
+
+        clock.Advance(options.IdleTtl);
+        registry.SweepExpired();
+
+        Assert.Throws<DomainException>(() => registry.RequireMember(owner, unpaired.Session.SessionId));
+        Assert.Equal("paired", registry.RequirePaired(owner, pairedCreated.Session.SessionId).State);
+
+        clock.Advance(options.PairedIdleTtl - options.IdleTtl);
+        registry.SweepExpired();
+
+        Assert.Throws<DomainException>(() => registry.RequirePaired(owner, pairedCreated.Session.SessionId));
+    }
 }

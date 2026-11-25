@@ -166,7 +166,7 @@ public sealed class HubSecurityTests
         Assert.Equal(transferId, permit.TransferId); Assert.Equal(app.Clock.GetUtcNow() + app.Services.GetRequiredService<SignalingOptions>().PermitTtl, permit.ExpiresAt);
         await guest.PermitArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
         Assert.Contains(guest.Permits, item => item.PermitId == permit.PermitId);
-        app.Clock.Advance(TimeSpan.FromMinutes(10));
+        app.Clock.Advance(TimeSpan.FromHours(2));
         await Denied(() => owner.Connection.InvokeAsync<TransferPermit>("AuthorizeFileOffer", pair.Request.SessionId, Guid.NewGuid(), Token), "SESSION_EXPIRED");
     }
 
@@ -188,7 +188,7 @@ public sealed class HubSecurityTests
         }
         else
         {
-            app.Clock.Advance(TimeSpan.FromMinutes(10));
+            app.Clock.Advance(TimeSpan.FromHours(2));
             await app.Services.GetRequiredService<SignalRConnections>().SweepAsync();
             Assert.Equal(pair.Request.SessionId, await guest.Expired.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
             Assert.Empty(guest.UserClosedSessions);

@@ -63,9 +63,12 @@ describe('SignalingClient mobile visibility resilience', () => {
 
   beforeEach(() => {
     mockState.hubState = 0;
-    mockState.startImpl.mockClear();
-    mockState.stopImpl.mockClear();
-    mockState.invokeImpl.mockClear();
+    mockState.startImpl.mockReset();
+    mockState.startImpl.mockImplementation(async () => { mockState.hubState = 2; });
+    mockState.stopImpl.mockReset();
+    mockState.stopImpl.mockImplementation(async () => { mockState.hubState = 0; });
+    mockState.invokeImpl.mockReset();
+    mockState.invokeImpl.mockImplementation(async () => {});
     mockState.handlers.clear();
     fakeDoc = new FakeDocument();
     originalDocument = Reflect.get(globalThis, 'document');
@@ -73,6 +76,7 @@ describe('SignalingClient mobile visibility resilience', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     Reflect.set(globalThis, 'document', originalDocument);
   });
 
@@ -83,6 +87,85 @@ describe('SignalingClient mobile visibility resilience', () => {
     } as unknown as SessionClient;
     return new SignalingClient(api);
   }
+
+  it('configures keepAlive and serverTimeout intervals to match server', async () => {
+    const client = makeClient();
+    await client.start();
+    const conn = Reflect.get(client, 'connection') as { keepAliveIntervalInMilliseconds?: number; serverTimeoutInMilliseconds?: number };
+    expect(conn.keepAliveIntervalInMilliseconds).toBe(15000);
+    expect(conn.serverTimeoutInMilliseconds).toBe(90000);
+    await client.dispose();
+  });
+
+  it('automatically retries in background after onclose and stops when session expires', async () => {
+    vi.useFakeTimers();
+    const client = makeClient();
+    await client.start();
+    await client.observe('11111111-1111-4111-8111-111111111111');
+    mockState.startImpl.mockClear();
+
+    mockState.hubState = 0;
+    mockState.startImpl.mockRejectedValueOnce(new Error('offline'));
+    mockState.oncloseCb?.();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mockState.startImpl).toHaveBeenCalledTimes(1);
+
+    mockState.startImpl.mockImplementationOnce(async () => { mockState.hubState = 2; });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mockState.startImpl).toHaveBeenCalledTimes(2);
+
+    // When ControlSessionExpired fires, background reconnect after close must stop
+    mockState.handlers.get('ControlSessionExpired')?.('11111111-1111-4111-8111-111111111111', 'SESSION_EXPIRED');
+    mockState.startImpl.mockClear();
+    mockState.hubState = 0;
+    mockState.oncloseCb?.();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(mockState.startImpl).not.toHaveBeenCalled();
+
+    await client.dispose();
+    vi.useRealTimers();
+  });
+
+  it('reconnects immediately when window online event fires', async () => {
+    const fakeWin = new EventTarget();
+    const originalWindow = Reflect.get(globalThis, 'window');
+    Reflect.set(globalThis, 'window', fakeWin);
+    try {
+      const client = makeClient();
+      await client.start();
+      mockState.startImpl.mockClear();
+
+      mockState.hubState = 0;
+      mockState.oncloseCb?.();
+      fakeWin.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(mockState.startImpl).toHaveBeenCalledTimes(1));
+      await client.dispose();
+    } finally {
+      Reflect.set(globalThis, 'window', originalWindow);
+    }
+  });
+
+  it('probeHeartbeat restarts stale connection when heartbeat times out', async () => {
+    vi.useFakeTimers();
+    const client = makeClient();
+    await client.start();
+    await client.observe('11111111-1111-4111-8111-111111111111');
+    mockState.startImpl.mockClear();
+    mockState.stopImpl.mockClear();
+    mockState.invokeImpl.mockImplementation((method: string) => {
+      if (method === 'Heartbeat') return new Promise(() => {});
+      return Promise.resolve();
+    });
+
+    const expectation = expect(client.probeHeartbeat('11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ code: 'HEARTBEAT_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(4000);
+    await expectation;
+    await vi.waitFor(() => expect(mockState.startImpl).toHaveBeenCalledTimes(1));
+    expect(mockState.stopImpl).toHaveBeenCalled();
+    await client.dispose();
+    vi.useRealTimers();
+  });
 
   it('automatically reconnects when returning to visible if socket disconnected in background', async () => {
     const client = makeClient();

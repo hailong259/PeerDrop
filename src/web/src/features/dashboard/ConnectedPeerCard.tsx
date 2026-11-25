@@ -105,7 +105,7 @@ export function ConnectedPeerCard({
 
       {connectionState === 'failed' && (
         <div className="peer-card-error">
-          {isOwner && onRetry && (
+          {onRetry && (
             <button
               type="button"
               disabled={!canOffer}

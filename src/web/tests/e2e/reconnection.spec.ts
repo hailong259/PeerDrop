@@ -265,5 +265,35 @@ test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
   expect(await storedFile(peers.guestContext, app.origin, 'auto-resume.bin')).toEqual({ stage: 'saved', size: fixture.size, hash: fixture.sha256 });
 });
 
+test('recovers_automatically_from_failed_datachannel_without_manual_retry', async ({ app }) => {
+  test.setTimeout(60000);
+  app.beforePeerLoad = async page => {
+    await observeNativeSends(page);
+  };
+  const peers = await pairUi(app);
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
+  await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
+
+  // Drop DataChannel abruptly while idle -> both enter failed briefly
+  await peers.owner.evaluate(() => Reflect.get(window, '__PEERDROP_OBSERVED__').channels[0].close());
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'failed');
+  await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'failed');
+
+  // Without any user click, App's background recovery re-establishes the connection
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected', { timeout: 25000 });
+  await expect(peers.guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected', { timeout: 25000 });
+
+  // Verify recovered channel works end-to-end
+  const fixture = await createFileFixture(app.artifactRoot, 262144, 'auto-recovered.bin');
+  await chooseAndOffer(peers.owner, fixture.path);
+  await acceptBatch(peers.guest);
+  await Promise.all([peers.owner, peers.guest].map(expectVerified));
+  expect(await storedFile(peers.guestContext, app.origin, 'auto-recovered.bin')).toEqual({
+    stage: 'saved',
+    size: fixture.size,
+    hash: fixture.sha256
+  });
+});
+
 
 

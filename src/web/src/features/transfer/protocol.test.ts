@@ -155,4 +155,13 @@ describe('bounded control and manifest',()=>{
     expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'x'.repeat(1025),size:10,durableOffset:0}]}))).toThrow();
     expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'é'.repeat(513),size:10,durableOffset:0}]}))).toThrow();
   });
+  it('validates_PING_and_PONG_keepalive_messages',()=>{
+    const ping={type:'PING' as const,epoch};
+    const pong={type:'PONG' as const,epoch};
+    expect(parseControl(serializeControl(ping))).toEqual(ping);
+    expect(parseControl(serializeControl(pong))).toEqual(pong);
+    expect(()=>parseControl(JSON.stringify({...ping,extra:1}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({...pong,transferId}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'PING',epoch:'invalid'}))).toThrow();
+  });
 });
