@@ -1,0 +1,273 @@
+import { describe, it, expect } from 'vitest';
+import { renderToString } from 'react-dom/server';
+import React from 'react';
+import { ActiveTransferCard } from './ActiveTransferCard';
+import type { BatchSnapshot } from './batch-types';
+import type { TransferProgress } from './protocol-types';
+
+const singleProgress: TransferProgress = {
+  transferId: 't1',
+  stage: 'transferring',
+  bytesQueued: 524288,
+  bytesReceived: 524288,
+  durableOffset: 524288,
+  totalBytes: 1048576,
+  bytesPerSecond: 262144,
+  etaSeconds: 2,
+  updatedAt: Date.now()
+};
+
+describe('ActiveTransferCard', () => {
+  it('renders exactly 1 progress element for a 1-file transfer with KB/MB units and no batch list', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b1',
+        direction: 'send',
+        stage: 'transferring',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'video.mp4', size: 1048576, stage: 'transferring', progress: singleProgress }]
+      },
+      progress: singleProgress,
+      direction: 'send',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    const progressMatches = html.match(/<progress\b/g) ?? [];
+    expect(progressMatches).toHaveLength(1);
+    expect(html).toContain('video.mp4');
+    expect(html).toContain('512 KB / 1 MB');
+    expect(html).toContain('50%');
+    expect(html).not.toContain('auto-cleaned-badge');
+    expect(html).not.toContain('mini-progress-bar');
+  });
+
+  it('renders exactly 1 overall progress element and collapses long multi-file lists', () => {
+    const entries = Array.from({ length: 6 }, (_, i) => ({
+      transferId: `t${i}`,
+      name: `file-${i + 1}.jpg`,
+      size: 1048576,
+      stage: (i === 0 ? 'saved' : i === 1 ? 'transferring' : 'queued') as 'saved' | 'transferring' | 'queued',
+      progress: i === 1 ? singleProgress : undefined
+    }));
+    const snapshot: BatchSnapshot = {
+      batchId: 'b2',
+      direction: 'receive',
+      stage: 'transferring',
+      currentIndex: 1,
+      entries,
+      folderName: 'Downloads'
+    };
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot,
+      progress: { ...singleProgress, transferId: 't1' },
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    const progressMatches = html.match(/<progress\b/g) ?? [];
+    expect(progressMatches).toHaveLength(1);
+    expect(html).toContain('Xem tất cả 6 file');
+    expect(html).toContain('Lưu tại: Downloads');
+    expect(html).not.toContain('file-6.jpg');
+    expect(html).not.toContain('mini-progress-bar');
+    expect(html).not.toContain('✓ Đã dọn dẹp');
+  });
+
+  it('renders all entries without toggle button when entries count is within collapse threshold', () => {
+    const entries = Array.from({ length: 4 }, (_, i) => ({
+      transferId: `t${i}`,
+      name: `doc-${i + 1}.pdf`,
+      size: 1048576,
+      stage: (i === 0 ? 'saved' : i === 1 ? 'transferring' : 'queued') as 'saved' | 'transferring' | 'queued',
+      progress: i === 1 ? singleProgress : undefined
+    }));
+    const snapshot: BatchSnapshot = {
+      batchId: 'b3',
+      direction: 'send',
+      stage: 'transferring',
+      currentIndex: 1,
+      entries
+    };
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot,
+      progress: { ...singleProgress, transferId: 't1' },
+      direction: 'send',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('doc-1.pdf');
+    expect(html).toContain('doc-4.pdf');
+    expect(html).not.toContain('Xem tất cả');
+    expect(html).not.toContain('Thu gọn danh sách');
+  });
+
+  it('renders plain consumer waiting state when receiver is waiting for sender to pick file on resume', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'awaiting-consent' },
+      fileName: 'video.mp4',
+      direction: 'receive',
+      peerName: 'Laptop của Long',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('Đang chờ Laptop của Long chọn lại file');
+    expect(html).toContain('50%');
+    expect(html).toContain('Hủy tải tiếp');
+  });
+
+  it('renders batch completed summary for send and receive and start-new button', () => {
+    const entries = [
+      { transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'saved' as const },
+      { transferId: 't2', name: 'b.jpg', size: 1048576, stage: 'saved' as const }
+    ];
+    const sendHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: { batchId: 'b4', direction: 'send', stage: 'done', currentIndex: 1, entries },
+      progress: { ...singleProgress, stage: 'saved', bytesReceived: 1048576 },
+      direction: 'send',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onStartNew: () => {}
+    }));
+    expect(sendHtml).toContain('2/2 file đã gửi · 2 MB');
+    expect(sendHtml).toContain('100%');
+    expect(sendHtml).toContain('Gửi hoặc nhận lượt mới');
+
+    const receiveHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: { batchId: 'b5', direction: 'receive', stage: 'done', currentIndex: 1, entries, folderName: 'Photos' },
+      progress: { ...singleProgress, stage: 'saved', bytesReceived: 1048576 },
+      direction: 'receive',
+      isPaused: false,
+      canChooseDirectory: true,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onOpenFolder: () => {},
+      onStartNew: () => {}
+    }));
+    expect(receiveHtml).toContain('2/2 file đã nhận · 2 MB');
+    expect(receiveHtml).toContain('📂 Mở thư mục lưu');
+    expect(receiveHtml).toContain('Gửi hoặc nhận lượt mới');
+  });
+
+  it('renders retry save for stopped receiver with verified entry and resume queue for stopped sender', () => {
+    const verifiedProgress: TransferProgress = { ...singleProgress, stage: 'verified', bytesReceived: 1048576 };
+    const receiverHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b6',
+        direction: 'receive',
+        stage: 'stopped',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'photo.png', size: 1048576, stage: 'verified', progress: verifiedProgress }]
+      },
+      progress: verifiedProgress,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onRetrySave: () => {}
+    }));
+    expect(receiverHtml).toContain('Chọn lại thư mục &amp; lưu');
+
+    const senderHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b7',
+        direction: 'send',
+        stage: 'stopped',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'photo.png', size: 1048576, stage: 'failed', progress: { ...singleProgress, stage: 'failed' } }]
+      },
+      progress: { ...singleProgress, stage: 'failed' },
+      direction: 'send',
+      isPaused: false,
+      canOffer: true,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onResumeQueue: () => {}
+    }));
+    expect(senderHtml).toContain('Tiếp tục lượt gửi');
+  });
+
+  it('renders autoResumedNotice and friendly error message for errorCode', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: singleProgress,
+      fileName: 'clip.mp4',
+      direction: 'receive',
+      isPaused: false,
+      autoResumedNotice: 'Đã tự động kết nối lại và truyền tiếp',
+      errorCode: 'CHANNEL_CLOSED',
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('✓ Đã tự động kết nối lại và truyền tiếp');
+    expect(html).toContain('data-error-code="CHANNEL_CLOSED"');
+    expect(html).toContain('Kết nối giữa hai thiết bị tạm thời bị ngắt.');
+  });
+
+  it('renders resume button and dashed speed when isPaused is true', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'paused', bytesPerSecond: 0, etaSeconds: null },
+      fileName: 'archive.zip',
+      direction: 'send',
+      isPaused: true,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('▶ Tiếp tục');
+    expect(html).toContain('Tốc độ: —');
+    expect(html).toContain('Đang tạm dừng');
+  });
+
+  it('also renders resume button and dashed speed when isPaused is true even if progress stage is transferring', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: singleProgress,
+      fileName: 'archive.zip',
+      direction: 'send',
+      isPaused: true,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('▶ Tiếp tục');
+    expect(html).toContain('Tốc độ: —');
+  });
+
+  it('clamps percentages safely when totals are zero or non-finite', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: {
+        ...singleProgress,
+        bytesReceived: Number.NaN,
+        totalBytes: 0,
+        bytesPerSecond: Number.NaN,
+        etaSeconds: Number.POSITIVE_INFINITY
+      },
+      fileName: 'empty.bin',
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).toContain('0%');
+    expect(html).toContain('0 B / 0 B');
+    expect(html).not.toContain('NaN');
+  });
+});
