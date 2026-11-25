@@ -13,21 +13,36 @@ describe('batch-ui-helpers', () => {
   });
   it('getBatchStageLabel uses plain consumer Vietnamese labels', () => {
     expect(getBatchStageLabel('authorizing', true)).toBe('Đang chuẩn bị file...');
+    expect(getBatchStageLabel('authorizing', false)).toBe('Đang chuẩn bị nhận...');
     expect(getBatchStageLabel('awaiting-consent', true)).toBe('Đang chờ máy kia xác nhận...');
     expect(getBatchStageLabel('awaiting-consent', false)).toBe('Đang chờ chọn nơi lưu...');
+    expect(getBatchStageLabel('choosing-directory', true)).toBe('Đang chờ máy kia xác nhận...');
+    expect(getBatchStageLabel('choosing-directory', false)).toBe('Đang chọn nơi lưu...');
     expect(getBatchStageLabel('transferring', true)).toBe('Đang gửi');
     expect(getBatchStageLabel('transferring', false)).toBe('Đang nhận');
+    expect(getBatchStageLabel('stopped', true)).toBe('Đang tạm dừng');
+    expect(getBatchStageLabel('stopped', false)).toBe('Đang tạm dừng');
     expect(getBatchStageLabel('done', true)).toBe('Đã gửi xong toàn bộ');
     expect(getBatchStageLabel('done', false)).toBe('Đã nhận xong toàn bộ');
+    expect(getBatchStageLabel('cancelled', true)).toBe('Đã hủy');
+    expect(getBatchStageLabel('cancelled', false)).toBe('Đã hủy');
+    expect(getBatchStageLabel('rejected', true)).toBe('Lượt truyền đã kết thúc');
+    expect(getBatchStageLabel('rejected', false)).toBe('Lượt truyền đã kết thúc');
   });
 
   it('getBatchItemLabel returns sender-specific and receiver-specific labels', () => {
-    expect(getBatchItemLabel('saved', true)).toBe('Đã gửi');
-    expect(getBatchItemLabel('saved', false)).toBe('Đã lưu');
-    expect(getBatchItemLabel('transferring', true)).toBe('Đang gửi');
-    expect(getBatchItemLabel('transferring', false)).toBe('Đang nhận');
     expect(getBatchItemLabel('queued', true)).toBe('Đang chờ');
     expect(getBatchItemLabel('queued', false)).toBe('Đang chờ');
+    expect(getBatchItemLabel('transferring', true)).toBe('Đang gửi');
+    expect(getBatchItemLabel('transferring', false)).toBe('Đang nhận');
+    expect(getBatchItemLabel('verified', true)).toBe('Đã gửi');
+    expect(getBatchItemLabel('verified', false)).toBe('Đang hoàn tất...');
+    expect(getBatchItemLabel('saving', true)).toBe('Đã gửi');
+    expect(getBatchItemLabel('saving', false)).toBe('Đang lưu...');
+    expect(getBatchItemLabel('saved', true)).toBe('Đã gửi');
+    expect(getBatchItemLabel('saved', false)).toBe('Đã lưu');
+    expect(getBatchItemLabel('failed', true)).toBe('Gián đoạn');
+    expect(getBatchItemLabel('failed', false)).toBe('Gián đoạn');
   });
 
   it('calculateBatchEtaSeconds computes overall batch ETA and handles zero/null speed', () => {
