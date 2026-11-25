@@ -1,11 +1,11 @@
 import {afterEach,it,expect,vi} from 'vitest';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {validateResumeSource,validateResumeCheckpoint,sameManifest} from './resume';
 import {computeFastFingerprint} from './fingerprint';
 import {hashBlobInChunks} from './hash-core';
+import type {FileManifest,ResumeAvailableEntry} from './protocol-types';
 import type {TransferRecord} from '../storage/storage-types';
-import {createTransferController} from './transfer-controller';
-import {Channel,fixture,file,cleanupTransfers,sessionId,epoch} from '../../../tests/unit/transfer-fixture';
+import {fixture,file,cleanupTransfers,sessionId,epoch} from '../../../tests/unit/transfer-fixture';
 afterEach(()=>{cleanupTransfers();vi.clearAllTimers();vi.useRealTimers();});
 const id='550e8400-e29b-41d4-a716-446655440000';
 const bytes=new Uint8Array(1048576+17).fill(31);
@@ -165,30 +165,52 @@ it('closing_session_after_verification_retains_verified_partial',async()=>{
   f.receiver.handleControlEvent({type:'user-closed',sessionId});await Promise.resolve();expect(f.b.readyState).toBe('closed');expect(f.target.record?.stage).toBe('verified');expect(f.receiver.progress?.stage).toBe('verified');
 });
 it('delivers_RESUME_AVAILABLE_summary_over_ready_protocol_channel',async()=>{
-  const a=new Channel(),b=new Channel();a.peer=b;b.peer=a;
-  const f=fixture();
-  const received:unknown[]=[];
-  const sender=createTransferController({
-    channel:a as unknown as RTCDataChannel,epoch,storage:f.source.api,
-    authorization:{sessionId,localActorId:'850e8400-e29b-41d4-a716-446655440003',remoteActorId:'950e8400-e29b-41d4-a716-446655440004'},
-    authorizeOffer:async transferId=>({permitId:'11111111-1111-4111-8111-111111111111',sessionId,senderId:'850e8400-e29b-41d4-a716-446655440003',receiverId:'950e8400-e29b-41d4-a716-446655440004',transferId,expiresAt:new Date(Date.now()+10000).toISOString()}),
-    onOffer:()=>{},onProgress:()=>{}
-  });
-  const receiver=createTransferController({
-    channel:b as unknown as RTCDataChannel,epoch,storage:f.target.api,
-    authorization:{sessionId,localActorId:'950e8400-e29b-41d4-a716-446655440004',remoteActorId:'850e8400-e29b-41d4-a716-446655440003'},
-    authorizeOffer:async transferId=>({permitId:'22222222-2222-4222-8222-222222222222',sessionId,senderId:'950e8400-e29b-41d4-a716-446655440004',receiverId:'850e8400-e29b-41d4-a716-446655440003',transferId,expiresAt:new Date(Date.now()+10000).toISOString()}),
-    onOffer:()=>{},onProgress:()=>{},
-    onResumeAvailable:files=>received.push(files)
-  });
-  try{
-    await sender.waitForProtocol();
-    sender.sendResumeAvailable([]);
-    expect(a.controls.some(c=>c.includes('RESUME_AVAILABLE'))).toBe(false);
-    sender.sendResumeAvailable([{transferId:id,name:'demo.mp4',size:2048,durableOffset:1024}]);
-    await vi.waitFor(()=>expect(received).toHaveLength(1));
-    expect(received[0]).toEqual([{transferId:id,name:'demo.mp4',size:2048,durableOffset:1024}]);
-  }finally{
-    sender.dispose();receiver.dispose();
-  }
+  const received:ResumeAvailableEntry[][]=[];
+  const f=fixture({onResumeAvailable:files=>received.push(files)});
+  await f.sender.waitForProtocol();
+  f.sender.sendResumeAvailable([]);
+  expect(f.a.controls.some(c=>c.includes('RESUME_AVAILABLE'))).toBe(false);
+  f.sender.sendResumeAvailable([{transferId:id,name:'demo.mp4',size:2048,durableOffset:1024}]);
+  await vi.waitFor(()=>expect(received).toHaveLength(1));
+  expect(received[0]).toEqual([{transferId:id,name:'demo.mp4',size:2048,durableOffset:1024}]);
+});
+it('sendResumeAvailable_truncates_to_16_entries_and_respects_byte_budget',async()=>{
+  const received:ResumeAvailableEntry[][]=[];
+  const f=fixture({onResumeAvailable:files=>received.push(files)});
+  await f.sender.waitForProtocol();
+  const many=Array.from({length:20},(_,i)=>({transferId:randomUUID(),name:`f-${i}.bin`,size:1024,durableOffset:512}));
+  f.sender.sendResumeAvailable(many);
+  await vi.waitFor(()=>expect(received).toHaveLength(1));
+  expect(received[0]).toHaveLength(16);
+  expect(received[0]).toEqual(many.slice(0,16));
+
+  const constrainedReceived:ResumeAvailableEntry[][]=[];
+  const constrained=fixture({maxMessageBytes:400,onResumeAvailable:files=>constrainedReceived.push(files)});
+  await constrained.sender.waitForProtocol();
+  const longEntries=Array.from({length:5},()=>({transferId:randomUUID(),name:'a'.repeat(120),size:1024,durableOffset:0}));
+  constrained.sender.sendResumeAvailable(longEntries);
+  await vi.waitFor(()=>expect(constrainedReceived).toHaveLength(1));
+  expect(constrainedReceived[0].length).toBeGreaterThanOrEqual(1);
+  expect(constrainedReceived[0].length).toBeLessThan(5);
+
+  const oversizedOnly=[{transferId:randomUUID(),name:'b'.repeat(350),size:1024,durableOffset:0}];
+  expect(()=>constrained.sender.sendResumeAvailable(oversizedOnly)).not.toThrow();
+  expect(constrained.a.controls.filter(c=>c.includes('RESUME_AVAILABLE'))).toHaveLength(1);
+});
+it('sendResumeAvailable_is_safe_noop_when_pre_protocol_closed_or_disposed',async()=>{
+  const pre=fixture({noProtocol:true});
+  expect(()=>pre.sender.sendResumeAvailable([{transferId:id,name:'a.bin',size:100,durableOffset:0}])).not.toThrow();
+  expect(pre.a.controls.some(c=>c.includes('RESUME_AVAILABLE'))).toBe(false);
+
+  const closed=fixture();
+  await closed.sender.waitForProtocol();
+  closed.a.close();
+  expect(()=>closed.sender.sendResumeAvailable([{transferId:id,name:'a.bin',size:100,durableOffset:0}])).not.toThrow();
+  expect(closed.a.controls.some(c=>c.includes('RESUME_AVAILABLE'))).toBe(false);
+
+  const disposed=fixture();
+  await disposed.sender.waitForProtocol();
+  disposed.sender.dispose();
+  expect(()=>disposed.sender.sendResumeAvailable([{transferId:id,name:'a.bin',size:100,durableOffset:0}])).not.toThrow();
+  expect(disposed.a.controls.some(c=>c.includes('RESUME_AVAILABLE'))).toBe(false);
 });

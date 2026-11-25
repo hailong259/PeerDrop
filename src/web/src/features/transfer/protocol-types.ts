@@ -44,9 +44,11 @@ export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlM
     keys.push('protocolVersion','maxMessageBytes','integrityBlockSize');
   }else if(value.type==='RESUME_AVAILABLE'){
     requireProtocol(Array.isArray(value.files)&&value.files.length>=1&&value.files.length<=16);
+    const seen=new Set<string>();
     for(const item of value.files){
-      requireProtocol(isObject(item)&&isUuid(item.transferId)&&byteString(item.name,1024)&&isUint(item.size)&&isUint(item.durableOffset)&&item.durableOffset<=item.size);
+      requireProtocol(isObject(item)&&isUuid(item.transferId)&&!seen.has(item.transferId)&&byteString(item.name,1024)&&isUint(item.size)&&Math.ceil(item.size/BLOCK_BYTES)<=0x100000000&&isUint(item.durableOffset)&&item.durableOffset<=item.size);
       exactKeys(item,['transferId','name','size','durableOffset']);
+      seen.add(item.transferId);
     }
     keys.push('files');
   }else if(value.type==='FILE_OFFER'||value.type==='RESUME_OFFER'){

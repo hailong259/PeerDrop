@@ -148,8 +148,18 @@ class Controller implements TransferController {
     this.control(message);
   }
   sendResumeAvailable(files:ResumeAvailableEntry[]){
-    if(this.disposed||(!this.protocolReady&&!this.peerHelloAccepted)||files.length===0)return;
-    this.control({type:'RESUME_AVAILABLE',epoch:this.deps.epoch,files:files.slice(0,16)});
+    if(this.disposed||this.protocolUnavailable||(!this.protocolReady&&!this.peerHelloAccepted)||this.deps.channel.readyState!=='open'||files.length===0)return;
+    const budget=Math.min(CONTROL_BYTES,this.maxMessage);
+    const packed:ResumeAvailableEntry[]=[];
+    const encoder=new TextEncoder();
+    for(const entry of files.slice(0,16)){
+      const candidate=[...packed,entry];
+      const bytes=encoder.encode(JSON.stringify({type:'RESUME_AVAILABLE',epoch:this.deps.epoch,files:candidate})).length;
+      if(bytes>budget)break;
+      packed.push(entry);
+    }
+    if(packed.length===0)return;
+    this.control({type:'RESUME_AVAILABLE',epoch:this.deps.epoch,files:packed});
   }
   private rejectProtocol(){
     if(this.protocolUnavailable)return;
