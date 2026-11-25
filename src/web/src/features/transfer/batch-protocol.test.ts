@@ -38,3 +38,43 @@ it('round trips BATCH_RESUME with completedIndices',()=>{
   expect(parseBatchMessage(raw,8192)).toEqual(message);
 });
 
+it('rejects unbounded or duplicate multipart offer chunks',()=>{
+  const {epoch,batchId,permitId}=offer();
+  expect(()=>parseBatchMessage(JSON.stringify({
+    type:'BATCH_OFFER_START',
+    epoch,
+    batchId,
+    permitId,
+    totalFiles:2,
+    totalBytes:100,
+    partsCount:3
+  }),8192)).toThrow('PROTOCOL_INVALID');
+
+  expect(()=>parseBatchMessage(JSON.stringify({
+    type:'BATCH_OFFER_START',
+    epoch,
+    batchId,
+    permitId,
+    totalFiles:2,
+    totalBytes:100,
+    partsCount:BATCH_MAX_FILES+1
+  }),8192)).toThrow('PROTOCOL_INVALID');
+
+  const dup=entry();
+  expect(()=>parseBatchMessage(JSON.stringify({
+    type:'BATCH_OFFER_PART',
+    epoch,
+    batchId,
+    partIndex:0,
+    entries:[dup,dup]
+  }),8192)).toThrow('PROTOCOL_INVALID');
+
+  expect(()=>parseBatchMessage(JSON.stringify({
+    type:'BATCH_OFFER_PART',
+    epoch,
+    batchId,
+    partIndex:BATCH_MAX_FILES,
+    entries:[entry()]
+  }),8192)).toThrow('PROTOCOL_INVALID');
+});
+

@@ -108,6 +108,7 @@ export class BatchController {
     const batch:Batch={view:{batchId,direction:'send',stage:'authorizing',currentIndex:0,entries},
       files:[...files],announced:false};
     this.batch=batch;
+    this.isPausedState=false;
     this.publish(batch);
     try{
       await this.deps.waitForProtocol();
@@ -150,38 +151,78 @@ export class BatchController {
   onControl(message:BatchMessage):void{
     if(this.closed||message.epoch!==this.deps.epoch)return;
     if(message.type==='BATCH_OFFER_START'){
+      if(!Number.isInteger(message.totalFiles)||message.totalFiles<1||message.totalFiles>BATCH_MAX_FILES
+        ||!Number.isInteger(message.partsCount)||message.partsCount<1||message.partsCount>BATCH_MAX_FILES||message.partsCount>message.totalFiles
+        ||!Number.isSafeInteger(message.totalBytes)||message.totalBytes<0){
+        return;
+      }
       this.pendingMultipart={batchId:message.batchId,permitId:message.permitId,totalFiles:message.totalFiles,totalBytes:message.totalBytes,partsCount:message.partsCount,parts:new Map()};
       return;
     }
     if(message.type==='BATCH_OFFER_PART'){
-      if(this.pendingMultipart?.batchId===message.batchId){
-        this.pendingMultipart.parts.set(message.partIndex,message.entries);
+      const mp=this.pendingMultipart;
+      if(mp?.batchId===message.batchId){
+        if(!Number.isInteger(message.partIndex)||message.partIndex<0||message.partIndex>=mp.partsCount
+          ||mp.parts.has(message.partIndex)||message.entries.length<1){
+          this.pendingMultipart=undefined;
+          return;
+        }
+        let accumulated=message.entries.length;
+        for(const existing of mp.parts.values())accumulated+=existing.length;
+        if(accumulated>mp.totalFiles){
+          this.pendingMultipart=undefined;
+          return;
+        }
+        mp.parts.set(message.partIndex,message.entries);
       }
       return;
     }
     if(message.type==='BATCH_OFFER_COMMIT'){
       if(this.pendingMultipart?.batchId===message.batchId){
         const mp=this.pendingMultipart;this.pendingMultipart=undefined;
+        if(mp.parts.size!==mp.partsCount)return;
         const allEntries:BatchEntry[]=[];
-        for(let i=0;i<mp.partsCount;i++){const part=mp.parts.get(i);if(part)allEntries.push(...part);}
+        const seenIds=new Set<string>();
+        let totalBytes=0;
+        for(let i=0;i<mp.partsCount;i++){
+          const part=mp.parts.get(i);
+          if(!part||part.length===0)return;
+          for(const entry of part){
+            if(seenIds.has(entry.transferId)||!Number.isSafeInteger(entry.size)||entry.size<0)return;
+            seenIds.add(entry.transferId);
+            totalBytes+=entry.size;
+            if(!Number.isSafeInteger(totalBytes))return;
+            allEntries.push(entry);
+          }
+        }
+        if(allEntries.length<1||allEntries.length>BATCH_MAX_FILES||allEntries.length!==mp.totalFiles||totalBytes!==mp.totalBytes)return;
         this.receiveOffer({type:'BATCH_OFFER',epoch:message.epoch,batchId:message.batchId,permitId:mp.permitId,entries:allEntries});
       }
       return;
     }
     if(message.type==='BATCH_OFFER'){this.receiveOffer(message);return;}
-    if(message.type==='BATCH_STOP'&&(message.code==='DISK_BUSY'||message.reason==='DISK_BUSY')){
-      this.isPausedState=true;
-    }
-    if(message.type==='BATCH_CONTINUE'){
-      this.isPausedState=false;
-    }
     const pending=this.pendingPermit;
     if(message.type==='BATCH_CANCEL'&&pending?.offer.batchId===message.batchId){
       this.permits.revoke(pending.offer.permitId);
       this.clearPendingPermit();
     }
     const batch=this.batch;
-    if(!batch||message.batchId!==batch.view.batchId||!this.busy())return;
+    if(!batch){
+      if(message.type==='BATCH_STOP'&&(message.code==='DISK_BUSY'||message.reason==='DISK_BUSY')){
+        this.isPausedState=true;
+      }else if(message.type==='BATCH_CONTINUE'){
+        this.isPausedState=false;
+      }
+      return;
+    }
+    if(message.batchId!==batch.view.batchId||!this.busy())return;
+    const matchesIndex=(index?:number)=>index===undefined||index===batch.view.currentIndex;
+    if(message.type==='BATCH_STOP'&&(message.code==='DISK_BUSY'||message.reason==='DISK_BUSY')&&matchesIndex(message.index)){
+      this.isPausedState=true;
+    }
+    if(message.type==='BATCH_CONTINUE'&&matchesIndex(message.index)){
+      this.isPausedState=false;
+    }
     if(message.type==='BATCH_CANCEL'){
       this.finish(batch,'cancelled','PEER_CANCELLED');
       void this.cancelCurrentFile(batch,true).catch(()=>{});
@@ -208,11 +249,23 @@ export class BatchController {
         }
       }
     }
-    if(message.type==='BATCH_STOP'&&(message.index===undefined||message.index===batch.view.currentIndex))
+    if(message.type==='BATCH_STOP'&&matchesIndex(message.index))
       this.stop(batch,message.code??message.reason??'DISK_BUSY',false);
     if(message.type==='BATCH_CONTINUE'){
-      if(batch.view.direction==='send'&&batch.view.stage==='transferring'){
-        this.startNext(batch);
+      if(batch.view.direction==='send'&&matchesIndex(message.index)){
+        if(batch.view.stage==='stopped'&&batch.view.reason==='DISK_BUSY'){
+          batch.holdQueue=false;
+          batch.view.stage='transferring';
+          delete batch.view.reason;
+          const currentEntry=batch.view.entries[batch.view.currentIndex];
+          if(currentEntry?.stage==='failed'&&(!currentEntry.progress||currentEntry.progress.durableOffset===0)){
+            currentEntry.stage='queued';
+          }
+          this.publish(batch);
+          this.startNext(batch);
+        }else if(batch.view.stage==='transferring'){
+          this.startNext(batch);
+        }
       }
       if(batch.view.direction==='receive'&&batch.view.stage==='stopped'
         &&(message.index===undefined||message.index===batch.view.currentIndex)
@@ -301,6 +354,7 @@ export class BatchController {
     const batch:Batch={view:{batchId:offer.batchId,direction:'receive',stage:'awaiting-consent',currentIndex:0,
       entries:offer.entries.map(entry=>({...entry,stage:'queued'}))},files:[],announced:true};
     this.batch=batch;
+    this.isPausedState=false;
     this.waitForConsent(batch);
   }
 
@@ -481,6 +535,7 @@ export class BatchController {
   handleAuthorityChange(){
     if(this.deps.canAuthorize())return;
     this.clearPendingPermit();
+    this.pendingMultipart=undefined;
     this.permits.clear();
     const batch=this.batch;
     if(!batch||!this.busy())return;
@@ -628,6 +683,8 @@ export class BatchController {
     this.resume?.saving?.abort();
     this.resume=undefined;
     this.clearPendingPermit();
+    this.pendingMultipart=undefined;
+    this.isPausedState=false;
     this.permits.clear();
     this.batch=undefined;
   }
@@ -662,6 +719,7 @@ export class BatchController {
   }
   private finish(batch:Batch,stage:'done'|'rejected'|'cancelled',reason?:string){
     this.clearTimer(batch);
+    this.isPausedState=false;
     if(stage!=='done')batch.saving?.abort();
     batch.view.stage=stage;
     batch.view.reason=reason;

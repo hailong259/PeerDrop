@@ -39,6 +39,7 @@ export interface CardStageInput {
   progress: TransferProgress | null;
   isSend: boolean;
   isPaused: boolean;
+  hasError?: boolean;
 }
 
 export interface CardStageState {
@@ -81,7 +82,7 @@ function mapBatchStageToTransferStage(stage: BatchStage): TransferStage {
 }
 
 /** Derives normalized stage, pause, and action eligibility flags for ActiveTransferCard. */
-export function resolveCardStageState({ snapshot, progress, isSend, isPaused }: CardStageInput): CardStageState {
+export function resolveCardStageState({ snapshot, progress, isSend, isPaused, hasError }: CardStageInput): CardStageState {
   const effectiveStage: TransferStage = progress?.stage
     ?? (snapshot ? mapBatchStageToTransferStage(snapshot.stage) : 'transferring');
 
@@ -107,8 +108,10 @@ export function resolveCardStageState({ snapshot, progress, isSend, isPaused }: 
     && ['transferring', 'paused'].includes(effectiveStage)
     && (!snapshot || snapshot.stage === 'transferring');
 
-  const canCancel = !isDone && !isCancelled && ((!isStopped && effectiveStage !== 'exporting') || (!!snapshot && isStopped));
-  const canStartNew = isDone || isCancelled || (!snapshot && isStopped);
+  const isStandaloneVerified = !snapshot && effectiveStage === 'verified';
+  const canCancel = !isDone && !isCancelled && !isStandaloneVerified
+    && ((!isStopped && effectiveStage !== 'exporting') || (!!snapshot && isStopped));
+  const canStartNew = isDone || isCancelled || (!snapshot && isStopped) || (isStandaloneVerified && !!hasError);
   const cardDataStage = paused ? 'paused' : (snapshot?.stage ?? effectiveStage);
 
   return {
@@ -175,6 +178,10 @@ export function ActiveTransferCard({
   const isBatch = !!snapshot && snapshot.entries.length > 1;
   const effectiveDirection = snapshot?.direction ?? direction ?? 'receive';
   const isSend = effectiveDirection === 'send';
+  const reasonCode = snapshot?.reason === 'USER_CANCELLED' || (!isSend && snapshot?.reason === 'USER_REJECTED')
+    ? undefined
+    : snapshot?.reason;
+  const finalCode = actionError || errorCode || reasonCode;
 
   const {
     isDone,
@@ -188,7 +195,7 @@ export function ActiveTransferCard({
     canCancel,
     canStartNew,
     cardDataStage
-  } = resolveCardStageState({ snapshot, progress, isSend, isPaused });
+  } = resolveCardStageState({ snapshot, progress, isSend, isPaused, hasError: Boolean(finalCode) });
 
   const transferKey = snapshot?.batchId ?? progress?.transferId ?? null;
 
@@ -260,10 +267,6 @@ export function ActiveTransferCard({
   const hasProgress = completedBytes > 0 || (Number.isFinite(progress?.durableOffset) && (progress?.durableOffset ?? 0) > 0);
 
   const displayedEntries = snapshot && isBatch ? visibleSlice(snapshot.entries, snapshot.currentIndex, expanded) : [];
-  const reasonCode = snapshot?.reason === 'USER_CANCELLED' || (!isSend && snapshot?.reason === 'USER_REJECTED')
-    ? undefined
-    : snapshot?.reason;
-  const finalCode = actionError || errorCode || reasonCode;
 
   const runLockedAction = async (
     action: () => void | Promise<void>,

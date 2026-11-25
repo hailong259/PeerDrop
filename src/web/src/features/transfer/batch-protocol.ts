@@ -24,19 +24,24 @@ export function parseBatchValue(value:unknown):BatchMessage {
         value.totalFiles <= BATCH_MAX_FILES &&
         isUint(value.totalBytes) &&
         isUint(value.partsCount) &&
-        value.partsCount >= 1
+        value.partsCount >= 1 &&
+        value.partsCount <= BATCH_MAX_FILES &&
+        value.partsCount <= value.totalFiles
       );
       keys.push('permitId','totalFiles','totalBytes','partsCount');
       break;
     case 'BATCH_OFFER_PART': {
       requireProtocol(
         isUint(value.partIndex) &&
+        value.partIndex < BATCH_MAX_FILES &&
         Array.isArray(value.entries) &&
         value.entries.length >= 1 &&
         value.entries.length <= 50
       );
+      const ids=new Set<string>();
       for(const entry of value.entries){
-        requireProtocol(isObject(entry) && isUuid(entry.transferId));
+        requireProtocol(isObject(entry) && isUuid(entry.transferId) && !ids.has(entry.transferId));
+        ids.add(entry.transferId);
         exactKeys(entry,['transferId','name','size']);
         requireProtocol(byteString(entry.name,1024) && isUint(entry.size) && Math.ceil(entry.size/BLOCK_BYTES) <= 0x100000000);
       }

@@ -328,6 +328,19 @@ describe('ActiveTransferCard', () => {
       isPaused: false
     });
     expect(receiverVerifiedState.isDone).toBe(false);
+    expect(receiverVerifiedState.canCancel).toBe(false);
+    expect(receiverVerifiedState.canStartNew).toBe(false);
+
+    const receiverVerifiedFailedState = resolveCardStageState({
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'verified' },
+      isSend: false,
+      isPaused: false,
+      hasError: true
+    });
+    expect(receiverVerifiedFailedState.isDone).toBe(false);
+    expect(receiverVerifiedFailedState.canCancel).toBe(false);
+    expect(receiverVerifiedFailedState.canStartNew).toBe(true);
 
     const senderVerifiedState = resolveCardStageState({
       snapshot: null,
@@ -587,5 +600,21 @@ describe('ActiveTransferCard', () => {
     }));
     expect(waitingNoticeSuppressedHtml).toContain('Đang chờ Laptop của Long chọn lại file');
     expect(waitingNoticeSuppressedHtml).not.toContain('auto-resumed-banner');
+
+    const receiverVerifiedErrorHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'verified' },
+      fileName: 'resumed.bin',
+      direction: 'receive',
+      isPaused: false,
+      errorCode: 'EXPORT_FAILED',
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onStartNew: () => {}
+    }));
+    expect(receiverVerifiedErrorHtml).toContain('Gửi hoặc nhận lượt mới');
+    expect(receiverVerifiedErrorHtml).not.toContain('>Hủy<');
+    expect(receiverVerifiedErrorHtml).toContain('data-error-code="EXPORT_FAILED"');
   });
 });

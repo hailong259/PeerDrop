@@ -372,7 +372,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           dataOpen={dataOpen}
           canChooseDirectory={canChooseDirectory}
           autoResumedNotice={props.autoResumedNotice}
-          errorCode={props.workspaceError || (!snapshot ? props.resumeError : '') || localError}
+          errorCode={props.workspaceError || (!snapshot || snapshot.stage === 'stopped' ? props.resumeError : '') || localError}
           onPause={props.onPause}
           onContinue={props.onContinue}
           onCancel={props.onCancel}

@@ -782,5 +782,89 @@ it('cancel_sends_BATCH_CANCEL_before_cancelling_current_file',async()=>{
   controller.dispose();
 });
 
+it('ignores out-of-batch DISK_BUSY and recovers sender stopped batch on BATCH_CONTINUE',async()=>{
+  const f=fixture(true);
+  const start=vi.fn(async()=>{});
+  f.deps.file={start,cancel:async()=>{},save:async()=>'',requestResume:async()=>{}};
+  const controller=createBatchController(f.deps);
+  await controller.offer([file(),file()]);
+  const batchId=controller.snapshot!.batchId;
+  controller.onControl({type:'BATCH_ACCEPT',epoch,batchId});
+  expect(start).toHaveBeenCalledTimes(1);
+
+  // Unrelated batchId must not freeze current batch or set isPaused
+  controller.onControl({type:'BATCH_STOP',epoch,batchId:randomUUID(),code:'DISK_BUSY'});
+  expect(controller.isPaused).toBe(false);
+  expect(controller.snapshot?.stage).toBe('transferring');
+
+  // Matching batchId DISK_BUSY stops sender, then BATCH_CONTINUE resumes it cleanly
+  controller.onControl({type:'BATCH_STOP',epoch,batchId,index:0,code:'DISK_BUSY'});
+  expect(controller.isPaused).toBe(true);
+  expect(controller.snapshot?.stage).toBe('stopped');
+  expect(controller.snapshot?.reason).toBe('DISK_BUSY');
+
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.isPaused).toBe(false);
+  expect(controller.snapshot?.stage).toBe('transferring');
+  expect(controller.snapshot?.reason).toBeUndefined();
+  expect(start).toHaveBeenCalledTimes(2);
+  controller.dispose();
+});
+
+it('rejects incomplete, duplicate, or mismatched multipart offers cleanly',()=>{
+  const id1=randomUUID();
+  const e1={transferId:randomUUID(),name:'a.bin',size:3};
+  const e2={transferId:randomUUID(),name:'b.bin',size:4};
+
+  // Missing part before commit
+  const f1=fixture();
+  const bMissing=randomUUID();
+  const pMissing=f1.permit(bMissing);
+  f1.controller.onPermit(pMissing);
+  f1.controller.onControl({type:'BATCH_OFFER_START',epoch,batchId:bMissing,permitId:pMissing.permitId,totalFiles:2,totalBytes:7,partsCount:2});
+  f1.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bMissing,partIndex:0,entries:[e1]});
+  f1.controller.onControl({type:'BATCH_OFFER_COMMIT',epoch,batchId:bMissing});
+  expect(f1.controller.snapshot).toBeNull();
+  f1.controller.dispose();
+
+  // Duplicate transferId across parts / wrong totalBytes
+  const f2=fixture();
+  const bDup=randomUUID();
+  const pDup=f2.permit(bDup);
+  f2.controller.onPermit(pDup);
+  f2.controller.onControl({type:'BATCH_OFFER_START',epoch,batchId:bDup,permitId:pDup.permitId,totalFiles:2,totalBytes:6,partsCount:2});
+  f2.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bDup,partIndex:0,entries:[{transferId:id1,name:'a.bin',size:3}]});
+  f2.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bDup,partIndex:1,entries:[{transferId:id1,name:'b.bin',size:3}]});
+  f2.controller.onControl({type:'BATCH_OFFER_COMMIT',epoch,batchId:bDup});
+  expect(f2.controller.snapshot).toBeNull();
+  f2.controller.dispose();
+
+  // Duplicate partIndex overwrites attempt invalidates assembly
+  const f3=fixture();
+  const bDupPart=randomUUID();
+  const pDupPart=f3.permit(bDupPart);
+  f3.controller.onPermit(pDupPart);
+  f3.controller.onControl({type:'BATCH_OFFER_START',epoch,batchId:bDupPart,permitId:pDupPart.permitId,totalFiles:2,totalBytes:7,partsCount:2});
+  f3.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bDupPart,partIndex:0,entries:[e1]});
+  f3.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bDupPart,partIndex:0,entries:[e2]});
+  f3.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bDupPart,partIndex:1,entries:[e2]});
+  f3.controller.onControl({type:'BATCH_OFFER_COMMIT',epoch,batchId:bDupPart});
+  expect(f3.controller.snapshot).toBeNull();
+  f3.controller.dispose();
+
+  // Valid multipart assembly succeeds
+  const f4=fixture();
+  const bValid=randomUUID();
+  const pValid=f4.permit(bValid);
+  f4.controller.onPermit(pValid);
+  f4.controller.onControl({type:'BATCH_OFFER_START',epoch,batchId:bValid,permitId:pValid.permitId,totalFiles:2,totalBytes:7,partsCount:2});
+  f4.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bValid,partIndex:0,entries:[e1]});
+  f4.controller.onControl({type:'BATCH_OFFER_PART',epoch,batchId:bValid,partIndex:1,entries:[e2]});
+  f4.controller.onControl({type:'BATCH_OFFER_COMMIT',epoch,batchId:bValid});
+  expect(f4.controller.snapshot?.batchId).toBe(bValid);
+  expect(f4.controller.snapshot?.entries).toHaveLength(2);
+  f4.controller.dispose();
+});
+
 
 
