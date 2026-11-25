@@ -113,4 +113,67 @@ describe('batch-ui-helpers', () => {
     expect(result.totalBytes).toBe(4000);
     expect(result.percent).toBe(50);
   });
+
+  it('calculateBatchProgress handles empty done snapshot, NaN entry sizes, verified/saving items, and stopped partial progress', () => {
+    expect(calculateBatchProgress({
+      batchId: 'empty-done',
+      direction: 'receive',
+      stage: 'done',
+      currentIndex: 0,
+      entries: []
+    })).toEqual({ completedBytes: 0, totalBytes: 0, percent: 100 });
+
+    const nanBatch: BatchSnapshot = {
+      batchId: 'nan-batch',
+      direction: 'send',
+      stage: 'transferring',
+      currentIndex: 0,
+      entries: [
+        { transferId: 't1', name: 'a.bin', size: 1000, stage: 'saved' },
+        { transferId: 't2', name: 'bad.bin', size: Number.NaN, stage: 'queued' },
+        { transferId: 't3', name: 'c.bin', size: 1000, stage: 'queued' }
+      ]
+    };
+    expect(calculateBatchProgress(nanBatch)).toEqual({ completedBytes: 1000, totalBytes: 2000, percent: 50 });
+
+    const savingBatch: BatchSnapshot = {
+      batchId: 'saving-batch',
+      direction: 'receive',
+      stage: 'transferring',
+      currentIndex: 1,
+      entries: [
+        { transferId: 't1', name: 'a.bin', size: 1000, stage: 'saved' },
+        { transferId: 't2', name: 'b.bin', size: 1000, stage: 'saving' }
+      ]
+    };
+    expect(calculateBatchProgress(savingBatch)).toEqual({ completedBytes: 2000, totalBytes: 2000, percent: 100 });
+
+    const stoppedBatch: BatchSnapshot = {
+      batchId: 'stopped-batch',
+      direction: 'receive',
+      stage: 'stopped',
+      currentIndex: 1,
+      entries: [
+        { transferId: 't1', name: 'a.bin', size: 1000, stage: 'saved' },
+        {
+          transferId: 't2',
+          name: 'b.bin',
+          size: 1000,
+          stage: 'failed',
+          progress: {
+            transferId: 't2',
+            stage: 'failed',
+            bytesQueued: 500,
+            bytesReceived: 500,
+            durableOffset: 500,
+            totalBytes: 1000,
+            bytesPerSecond: null,
+            etaSeconds: null,
+            updatedAt: 1
+          }
+        }
+      ]
+    };
+    expect(calculateBatchProgress(stoppedBatch)).toEqual({ completedBytes: 1500, totalBytes: 2000, percent: 75 });
+  });
 });

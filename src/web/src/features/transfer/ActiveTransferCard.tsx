@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import type { BatchItem, BatchSnapshot } from './batch-types';
-import type { TransferProgress } from './protocol-types';
+import { useEffect, useRef, useState } from 'react';
+import type { BatchItem, BatchSnapshot, BatchStage } from './batch-types';
+import type { TransferProgress, TransferStage } from './protocol-types';
 import {
   calculateBatchEtaSeconds,
   calculateBatchProgress,
@@ -27,18 +27,120 @@ interface Props {
   onPause: () => void;
   onContinue: () => void;
   onCancel: (keepPartial: boolean) => Promise<void>;
-  onPreview?: (entry: BatchItem) => void;
-  onOpenFolder?: () => void;
-  onRetrySave?: () => void;
-  onResumeQueue?: () => void;
+  onPreview?: (entry: BatchItem) => void | Promise<void>;
+  onOpenFolder?: () => void | Promise<void>;
+  onRetrySave?: () => void | Promise<void>;
+  onResumeQueue?: () => void | Promise<void>;
   onStartNew?: () => void;
 }
 
+export interface CardStageInput {
+  snapshot: BatchSnapshot | null;
+  progress: TransferProgress | null;
+  isSend: boolean;
+  isPaused: boolean;
+}
+
+export interface CardStageState {
+  isDone: boolean;
+  isStopped: boolean;
+  isCancelled: boolean;
+  effectiveStage: TransferStage;
+  waitingForSenderResume: boolean;
+  paused: boolean;
+  activeStage: boolean;
+  canPauseOrResume: boolean;
+  canCancel: boolean;
+  canStartNew: boolean;
+  cardDataStage: string;
+}
+
+export type CancelActionDecision =
+  | { type: 'execute'; keepPartial: boolean }
+  | { type: 'confirm' };
+
 const COLLAPSE_THRESHOLD = 4;
+
+function mapBatchStageToTransferStage(stage: BatchStage): TransferStage {
+  switch (stage) {
+    case 'done':
+      return 'saved';
+    case 'cancelled':
+    case 'rejected':
+      return 'cancelled';
+    case 'stopped':
+      return 'failed';
+    case 'authorizing':
+      return 'preparing';
+    case 'awaiting-consent':
+    case 'choosing-directory':
+      return 'awaiting-consent';
+    case 'transferring':
+      return 'transferring';
+  }
+}
+
+/** Derives normalized stage, pause, and action eligibility flags for ActiveTransferCard. */
+export function resolveCardStageState({ snapshot, progress, isSend, isPaused }: CardStageInput): CardStageState {
+  const effectiveStage: TransferStage = progress?.stage
+    ?? (snapshot ? mapBatchStageToTransferStage(snapshot.stage) : 'transferring');
+
+  const isDone = snapshot
+    ? snapshot.stage === 'done'
+    : (progress?.stage === 'saved' || (isSend && progress?.stage === 'verified'));
+  const isStopped = snapshot
+    ? snapshot.stage === 'stopped'
+    : progress?.stage === 'failed';
+  const isCancelled = snapshot
+    ? (snapshot.stage === 'cancelled' || snapshot.stage === 'rejected')
+    : progress?.stage === 'cancelled';
+
+  const waitingForSenderResume = !isSend
+    && progress?.stage === 'awaiting-consent'
+    && (!snapshot || snapshot.stage === 'transferring');
+
+  const paused = !isDone && !isCancelled && !isStopped && (isPaused || effectiveStage === 'paused');
+  const activeStage = !isDone && !isCancelled && !isStopped && !paused && !waitingForSenderResume
+    && effectiveStage === 'transferring';
+
+  const canPauseOrResume = !isDone && !isCancelled && !isStopped && !waitingForSenderResume
+    && ['transferring', 'paused'].includes(effectiveStage)
+    && (!snapshot || snapshot.stage === 'transferring');
+
+  const canCancel = !isDone && !isCancelled && ((!isStopped && effectiveStage !== 'exporting') || (!!snapshot && isStopped));
+  const canStartNew = isDone || isCancelled || (!snapshot && isStopped);
+  const cardDataStage = paused ? 'paused' : (snapshot?.stage ?? effectiveStage);
+
+  return {
+    isDone,
+    isStopped,
+    isCancelled,
+    effectiveStage,
+    waitingForSenderResume,
+    paused,
+    activeStage,
+    canPauseOrResume,
+    canCancel,
+    canStartNew,
+    cardDataStage
+  };
+}
+
+/** Decides whether clicking Cancel immediately executes (preserving partial when waiting for sender resume) or opens inline confirmation. */
+export function decideCancelAction(waitingForSenderResume: boolean, hasProgress: boolean): CancelActionDecision {
+  if (waitingForSenderResume) {
+    return { type: 'execute', keepPartial: hasProgress };
+  }
+  if (!hasProgress) {
+    return { type: 'execute', keepPartial: false };
+  }
+  return { type: 'confirm' };
+}
 
 function visibleSlice(entries: BatchItem[], currentIndex: number, expanded: boolean): BatchItem[] {
   if (expanded || entries.length <= COLLAPSE_THRESHOLD) return entries;
-  const start = Math.max(0, Math.min(currentIndex - 1, entries.length - COLLAPSE_THRESHOLD));
+  const safeIndex = Number.isFinite(currentIndex) ? currentIndex : 0;
+  const start = Math.max(0, Math.min(safeIndex - 1, entries.length - COLLAPSE_THRESHOLD));
   return entries.slice(start, start + COLLAPSE_THRESHOLD);
 }
 
@@ -66,32 +168,67 @@ export function ActiveTransferCard({
 }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelError, setCancelError] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const actionLockRef = useRef(false);
 
   const isBatch = !!snapshot && snapshot.entries.length > 1;
   const effectiveDirection = snapshot?.direction ?? direction ?? 'receive';
   const isSend = effectiveDirection === 'send';
-  const isDone = snapshot?.stage === 'done' || (!snapshot && (progress?.stage === 'saved' || progress?.stage === 'verified'));
-  const isStopped = snapshot?.stage === 'stopped' || progress?.stage === 'failed';
-  const isCancelled = snapshot?.stage === 'cancelled' || snapshot?.stage === 'rejected' || progress?.stage === 'cancelled';
+
+  const {
+    isDone,
+    isStopped,
+    isCancelled,
+    effectiveStage,
+    waitingForSenderResume,
+    paused,
+    activeStage,
+    canPauseOrResume,
+    canCancel,
+    canStartNew,
+    cardDataStage
+  } = resolveCardStageState({ snapshot, progress, isSend, isPaused });
+
+  const transferKey = snapshot?.batchId ?? progress?.transferId ?? null;
+
+  useEffect(() => {
+    if (!canCancel) {
+      setCancelConfirm(false);
+    }
+  }, [canCancel]);
+
+  useEffect(() => {
+    setCancelConfirm(false);
+    setExpanded(false);
+    setActionError('');
+  }, [transferKey]);
+
+  useEffect(() => {
+    if (isDone) {
+      setActionError('');
+    }
+  }, [isDone]);
 
   const batchCalc = snapshot ? calculateBatchProgress(snapshot) : null;
   const rawTotalBytes = batchCalc ? batchCalc.totalBytes : (progress?.totalBytes ?? 0);
   const totalBytes = Number.isFinite(rawTotalBytes) && rawTotalBytes > 0 ? rawTotalBytes : 0;
   const rawCompletedBytes = batchCalc ? batchCalc.completedBytes : (progress?.bytesReceived ?? 0);
-  const completedBytes = Number.isFinite(rawCompletedBytes) && rawCompletedBytes > 0 ? rawCompletedBytes : 0;
+  const clampedRawCompleted = Number.isFinite(rawCompletedBytes) && rawCompletedBytes > 0 ? rawCompletedBytes : 0;
+  const completedBytes = !batchCalc && totalBytes > 0
+    ? Math.min(totalBytes, clampedRawCompleted)
+    : clampedRawCompleted;
   const rawPercent = batchCalc
     ? batchCalc.percent
-    : (totalBytes > 0 ? Math.round((completedBytes / totalBytes) * 100) : (isDone ? 100 : 0));
+    : (isDone ? 100 : (totalBytes > 0 ? Math.round((completedBytes / totalBytes) * 100) : 0));
   const percent = Number.isFinite(rawPercent) ? Math.max(0, Math.min(100, rawPercent)) : (isDone ? 100 : 0);
 
-  const effectiveStage = progress?.stage ?? (snapshot?.stage === 'done' ? 'saved' : 'transferring');
-  const paused = isPaused || effectiveStage === 'paused';
   const statusStage = paused && effectiveStage === 'transferring' ? 'paused' : effectiveStage;
-  const waitingForSenderResume = !snapshot && !isSend && progress?.stage === 'awaiting-consent';
-  const activeStage = effectiveStage === 'transferring' && !paused;
-  const speedBps = activeStage && progress?.bytesPerSecond !== null && progress?.bytesPerSecond !== undefined && Number.isFinite(progress.bytesPerSecond)
+  const speedBps = activeStage
+    && progress?.bytesPerSecond !== null
+    && progress?.bytesPerSecond !== undefined
+    && Number.isFinite(progress.bytesPerSecond)
+    && progress.bytesPerSecond >= 0
     ? progress.bytesPerSecond
     : null;
   const etaSec = isBatch
@@ -110,45 +247,71 @@ export function ActiveTransferCard({
     : snapshot && (isDone || isStopped || isCancelled || snapshot.stage !== 'transferring')
       ? getBatchStageLabel(snapshot.stage, isSend)
       : isBatch
-        ? `${isSend ? '⬆ Đang gửi' : '⬇ Đang nhận'} · ${doneCount} / ${totalCount} file`
+        ? (paused
+            ? `⏸ Đang tạm dừng · ${doneCount} / ${totalCount} file`
+            : `${isSend ? '⬆ Đang gửi' : '⬇ Đang nhận'} · ${doneCount} / ${totalCount} file`)
         : `${isSend ? '⬆' : '⬇'} ${formatUserStageLabel(statusStage, isSend)}`;
 
-  const currentItem = snapshot?.entries[snapshot.currentIndex];
+  const currentItem = snapshot && Number.isInteger(snapshot.currentIndex)
+    ? snapshot.entries[snapshot.currentIndex]
+    : undefined;
   const receiverRetry = !isSend && snapshot?.stage === 'stopped' && currentItem?.progress?.stage === 'verified';
   const senderResumeQueue = isSend && snapshot?.stage === 'stopped' && currentItem?.progress?.stage !== 'verified';
-  const canPauseOrResume = !isDone && !isCancelled && !isStopped && !waitingForSenderResume
-    && ['transferring', 'paused'].includes(effectiveStage);
-  const canCancel = !isDone && !isCancelled && !isStopped && effectiveStage !== 'exporting';
-  const hasProgress = completedBytes > 0 || (progress?.durableOffset ?? 0) > 0;
+  const hasProgress = completedBytes > 0 || (Number.isFinite(progress?.durableOffset) && (progress?.durableOffset ?? 0) > 0);
 
   const displayedEntries = snapshot && isBatch ? visibleSlice(snapshot.entries, snapshot.currentIndex, expanded) : [];
-  const finalCode = cancelError || errorCode || snapshot?.reason;
+  const reasonCode = snapshot?.reason === 'USER_CANCELLED' ? undefined : snapshot?.reason;
+  const finalCode = actionError || errorCode || reasonCode;
 
-  const runCancel = async (keepPartial: boolean) => {
-    if (cancelling) return;
-    setCancelError('');
-    setCancelling(true);
+  const runLockedAction = async (
+    action: () => void | Promise<void>,
+    fallbackCode = 'BATCH_FAILED',
+    onSuccess?: () => void
+  ) => {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
+    setActionError('');
+    setBusyAction(true);
     try {
-      await onCancel(keepPartial);
-      setCancelConfirm(false);
+      await action();
+      onSuccess?.();
     } catch (failure) {
-      setCancelError(failure instanceof Error && failure.message ? failure.message : 'BATCH_FAILED');
+      const code = (failure as { name?: string } | null)?.name === 'NotAllowedError'
+        ? 'DIRECTORY_PERMISSION_DENIED'
+        : failure instanceof Error && failure.message
+          ? failure.message
+          : fallbackCode;
+      setActionError(code);
     } finally {
-      setCancelling(false);
+      actionLockRef.current = false;
+      setBusyAction(false);
     }
   };
 
+  const runLockedCancel = (keepPartial: boolean) => {
+    void runLockedAction(() => onCancel(keepPartial), 'BATCH_FAILED', () => {
+      setCancelConfirm(false);
+    });
+  };
+
   const handleCancelClick = () => {
-    if (cancelling) return;
-    if (!hasProgress || waitingForSenderResume) {
-      void runCancel(false);
+    if (actionLockRef.current) return;
+    const decision = decideCancelAction(waitingForSenderResume, hasProgress);
+    if (decision.type === 'execute') {
+      runLockedCancel(decision.keepPartial);
       return;
     }
     setCancelConfirm(true);
   };
 
+  const showRetrySaveButton = !!(receiverRetry && onRetrySave);
+  const showResumeQueueButton = !!(senderResumeQueue && onResumeQueue);
+  const showOpenFolderButton = !!(isDone && !isSend && canChooseDirectory && snapshot?.folderName && onOpenFolder);
+  const showStartNewButton = !!(canStartNew && onStartNew);
+  const hasActionButtons = canPauseOrResume || canCancel || showRetrySaveButton || showResumeQueueButton || showOpenFolderButton || showStartNewButton;
+
   return (
-    <section className="card active-transfer-card" data-testid="active-transfer-card" data-stage={snapshot?.stage ?? effectiveStage}>
+    <section className="card active-transfer-card" data-testid="active-transfer-card" data-stage={cardDataStage}>
       {autoResumedNotice && (
         <div className="auto-resumed-banner" role="status">
           {`✓ ${autoResumedNotice}`}
@@ -165,7 +328,7 @@ export function ActiveTransferCard({
       >
         <div className="transfer-card-titles">
           <span
-            className={`transfer-headline stage-${isDone ? 'done' : paused || isStopped ? 'warn' : 'active'}`}
+            className={`transfer-headline stage-${isDone ? 'done' : isCancelled ? 'cancelled' : paused || isStopped ? 'warn' : 'active'}`}
             data-testid={snapshot ? 'batch-stage' : 'transfer-stage'}
             data-stage={snapshot ? snapshot.stage : effectiveStage}
           >
@@ -178,7 +341,7 @@ export function ActiveTransferCard({
           </h2>
           {!isBatch && (
             <p className="transfer-sub-meta">
-              {`${formatBytes(completedBytes)} / ${formatBytes(totalBytes)}${snapshot?.folderName && !isSend ? ` · Lưu tại ${formatFolderName(snapshot.folderName)}` : ''}`}
+              {`${formatBytes(completedBytes)} / ${formatBytes(totalBytes)}${snapshot?.folderName && !isSend ? ` · Lưu tại: ${formatFolderName(snapshot.folderName)}` : ''}`}
             </p>
           )}
           {isBatch && snapshot?.folderName && !isSend && (
@@ -192,7 +355,7 @@ export function ActiveTransferCard({
 
       {/* Single unified progress bar */}
       <progress
-        className={`unified-progress-bar ${isDone ? 'bar-done' : paused || isStopped ? 'bar-paused' : ''}`}
+        className={`unified-progress-bar ${isDone ? 'bar-done' : isCancelled ? 'bar-cancelled' : paused || isStopped ? 'bar-paused' : ''}`}
         data-testid="batch-overall-progress"
         aria-label={isSend ? 'Tiến trình gửi' : 'Tiến trình nhận'}
         value={percent}
@@ -246,7 +409,9 @@ export function ActiveTransferCard({
                         type="button"
                         className="secondary preview-btn"
                         data-testid="preview-button"
-                        onClick={() => onPreview(entry)}
+                        aria-label={`Xem ${entry.name}`}
+                        disabled={busyAction}
+                        onClick={() => void runLockedAction(() => onPreview(entry))}
                       >
                         👁 Xem
                       </button>
@@ -260,6 +425,7 @@ export function ActiveTransferCard({
             <button
               type="button"
               className="text-link-btn"
+              aria-expanded={expanded}
               onClick={() => setExpanded(prev => !prev)}
             >
               {expanded ? 'Thu gọn danh sách ▴' : `Xem tất cả ${snapshot.entries.length} file ▾`}
@@ -275,7 +441,8 @@ export function ActiveTransferCard({
             type="button"
             className="secondary preview-btn"
             data-testid="preview-button"
-            onClick={() => onPreview(singleEntry)}
+            disabled={busyAction}
+            onClick={() => void runLockedAction(() => onPreview(singleEntry))}
           >
             👁 Xem trước
           </button>
@@ -283,63 +450,63 @@ export function ActiveTransferCard({
       )}
 
       {/* Inline smart cancel confirmation */}
-      {cancelConfirm ? (
+      {cancelConfirm && canCancel ? (
         <div className="cancel-confirm-box" role="group" aria-label="Xác nhận hủy">
           <p className="cancel-confirm-title">Dừng truyền giữa chừng?</p>
           <p className="cancel-confirm-desc">
             {`Đã truyền được ${percent}%. Bạn có muốn giữ phần đã nhận để tải tiếp lần sau không?`}
           </p>
           <div className="actions">
-            <button type="button" disabled={cancelling} onClick={() => { void runCancel(true); }}>
+            <button type="button" disabled={busyAction} onClick={() => runLockedCancel(true)}>
               Dừng &amp; giữ phần tải dở
             </button>
-            <button type="button" className="secondary danger-btn" disabled={cancelling} onClick={() => { void runCancel(false); }}>
+            <button type="button" className="secondary danger-btn" disabled={busyAction} onClick={() => runLockedCancel(false)}>
               Hủy và xóa hẳn
             </button>
-            <button type="button" className="secondary" disabled={cancelling} onClick={() => setCancelConfirm(false)}>
+            <button type="button" className="secondary" disabled={busyAction} onClick={() => setCancelConfirm(false)}>
               Quay lại
             </button>
           </div>
         </div>
-      ) : (
+      ) : hasActionButtons ? (
         <div className="actions transfer-card-actions">
           {canPauseOrResume && (
             <button
               type="button"
               className="secondary"
-              disabled={paused && !dataOpen}
+              disabled={!dataOpen || busyAction}
               onClick={paused ? onContinue : onPause}
             >
               {paused ? '▶ Tiếp tục' : '⏸ Tạm dừng'}
             </button>
           )}
           {canCancel && (
-            <button type="button" className="secondary danger-btn" disabled={cancelling} onClick={handleCancelClick}>
+            <button type="button" className="secondary danger-btn" disabled={busyAction} onClick={handleCancelClick}>
               {waitingForSenderResume ? 'Hủy tải tiếp' : 'Hủy'}
             </button>
           )}
-          {receiverRetry && onRetrySave && (
-            <button type="button" onClick={onRetrySave}>
+          {showRetrySaveButton && (
+            <button type="button" disabled={busyAction} onClick={() => void runLockedAction(onRetrySave!, 'DIRECTORY_PICK_FAILED')}>
               Chọn lại thư mục &amp; lưu
             </button>
           )}
-          {senderResumeQueue && onResumeQueue && (
-            <button type="button" disabled={!canOffer} onClick={onResumeQueue}>
+          {showResumeQueueButton && (
+            <button type="button" disabled={!canOffer || busyAction} onClick={() => void runLockedAction(onResumeQueue!)}>
               Tiếp tục lượt gửi
             </button>
           )}
-          {isDone && !isSend && canChooseDirectory && snapshot?.folderName && onOpenFolder && (
-            <button type="button" className="secondary" onClick={onOpenFolder}>
+          {showOpenFolderButton && (
+            <button type="button" className="secondary" disabled={busyAction} onClick={() => void runLockedAction(onOpenFolder!, 'DIRECTORY_PICK_FAILED')}>
               📂 Mở thư mục lưu
             </button>
           )}
-          {(isDone || isCancelled) && onStartNew && (
-            <button type="button" onClick={onStartNew}>
+          {showStartNewButton && (
+            <button type="button" disabled={busyAction} onClick={onStartNew}>
               Gửi hoặc nhận lượt mới
             </button>
           )}
         </div>
-      )}
+      ) : null}
 
       {finalCode && (
         <p className="error" role="alert" data-error-code={finalCode}>

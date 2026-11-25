@@ -58,6 +58,9 @@ describe('Resume UI & friendly errors', () => {
     expect(formatFriendlyError('STORAGE_QUOTA_EXCEEDED')).toContain('hết dung lượng lưu trữ tạm');
     expect(formatFriendlyError('DIRECTORY_PERMISSION_DENIED')).toContain('quyền lưu vào thư mục');
     expect(formatFriendlyError('CHANNEL_CLOSED')).toContain('tạm thời bị ngắt');
+    expect(formatFriendlyError('PEER_CANCELLED')).toContain('đã hủy lượt truyền');
+    expect(formatFriendlyError('DISK_BUSY')).toContain('đang bận');
+    expect(formatFriendlyError('DIRECTORY_PICK_FAILED')).toContain('chọn thư mục lưu');
     expect(formatFriendlyError('toString')).toContain('Không thể hoàn tất thao tác');
     expect(formatFriendlyError('UNKNOWN_CODE_123')).toContain('Không thể hoàn tất thao tác');
 

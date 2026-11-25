@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import React from 'react';
-import { ActiveTransferCard } from './ActiveTransferCard';
+import { ActiveTransferCard, decideCancelAction, resolveCardStageState } from './ActiveTransferCard';
 import type { BatchSnapshot } from './batch-types';
 import type { TransferProgress } from './protocol-types';
 
@@ -269,5 +269,270 @@ describe('ActiveTransferCard', () => {
     expect(html).toContain('0%');
     expect(html).toContain('0 B / 0 B');
     expect(html).not.toContain('NaN');
+  });
+
+  it('decideCancelAction preserves partial data when waiting for sender resume with progress', () => {
+    expect(decideCancelAction(true, true)).toEqual({ type: 'execute', keepPartial: true });
+    expect(decideCancelAction(true, false)).toEqual({ type: 'execute', keepPartial: false });
+    expect(decideCancelAction(false, false)).toEqual({ type: 'execute', keepPartial: false });
+    expect(decideCancelAction(false, true)).toEqual({ type: 'confirm' });
+  });
+
+  it('resolveCardStageState handles stopped batches, standalone failures, stale progress, and receiver verified states', () => {
+    const stoppedBatchState = resolveCardStageState({
+      snapshot: {
+        batchId: 'b-stop',
+        direction: 'receive',
+        stage: 'stopped',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 1000, stage: 'failed' }]
+      },
+      progress: null,
+      isSend: false,
+      isPaused: false
+    });
+    expect(stoppedBatchState.isStopped).toBe(true);
+    expect(stoppedBatchState.canCancel).toBe(true);
+    expect(stoppedBatchState.effectiveStage).toBe('failed');
+
+    const standaloneFailedState = resolveCardStageState({
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'failed' },
+      isSend: false,
+      isPaused: false
+    });
+    expect(standaloneFailedState.isStopped).toBe(true);
+    expect(standaloneFailedState.canStartNew).toBe(true);
+
+    const cancelledOverrideState = resolveCardStageState({
+      snapshot: {
+        batchId: 'b-cancel',
+        direction: 'send',
+        stage: 'cancelled',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 1000, stage: 'failed' }]
+      },
+      progress: { ...singleProgress, stage: 'failed' },
+      isSend: true,
+      isPaused: false
+    });
+    expect(cancelledOverrideState.isCancelled).toBe(true);
+    expect(cancelledOverrideState.isStopped).toBe(false);
+    expect(cancelledOverrideState.canPauseOrResume).toBe(false);
+    expect(cancelledOverrideState.canStartNew).toBe(true);
+
+    const receiverVerifiedState = resolveCardStageState({
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'verified' },
+      isSend: false,
+      isPaused: false
+    });
+    expect(receiverVerifiedState.isDone).toBe(false);
+
+    const senderVerifiedState = resolveCardStageState({
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'verified' },
+      isSend: true,
+      isPaused: false
+    });
+    expect(senderVerifiedState.isDone).toBe(true);
+
+    const withinBatchWaitingState = resolveCardStageState({
+      snapshot: {
+        batchId: 'b-wait',
+        direction: 'receive',
+        stage: 'transferring',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 1000, stage: 'transferring' }]
+      },
+      progress: { ...singleProgress, stage: 'awaiting-consent' },
+      isSend: false,
+      isPaused: false
+    });
+    expect(withinBatchWaitingState.waitingForSenderResume).toBe(true);
+    expect(withinBatchWaitingState.canPauseOrResume).toBe(false);
+    expect(withinBatchWaitingState.activeStage).toBe(false);
+  });
+
+  it('hides pause button when snapshot is awaiting-consent and progress is null', () => {
+    const html = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-consent',
+        direction: 'receive',
+        stage: 'awaiting-consent',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 1000, stage: 'queued' }]
+      },
+      progress: null,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(html).not.toContain('Tạm dừng');
+    expect(html).not.toContain('▶ Tiếp tục');
+  });
+
+  it('renders stopped batch cancel button, standalone failed exit button, and disables pause/resume when dataOpen is false', () => {
+    const stoppedBatchHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-stop-ui',
+        direction: 'receive',
+        stage: 'stopped',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 1000, stage: 'failed' }]
+      },
+      progress: null,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(stoppedBatchHtml).toContain('>Hủy<');
+
+    const failedStandaloneHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, stage: 'failed' },
+      fileName: 'broken.bin',
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onStartNew: () => {}
+    }));
+    expect(failedStandaloneHtml).toContain('Gửi hoặc nhận lượt mới');
+
+    const closedChannelPausedHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: singleProgress,
+      fileName: 'paused.bin',
+      direction: 'send',
+      isPaused: true,
+      dataOpen: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(closedChannelPausedHtml).toContain('data-stage="paused"');
+    expect(closedChannelPausedHtml).toMatch(/<button type="button" class="secondary" disabled="">▶ Tiếp tục<\/button>/);
+
+    const closedChannelActiveHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: singleProgress,
+      fileName: 'active.bin',
+      direction: 'send',
+      isPaused: false,
+      dataOpen: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(closedChannelActiveHtml).toMatch(/<button type="button" class="secondary" disabled="">⏸ Tạm dừng<\/button>/);
+  });
+
+  it('renders paused multi-file headline, consistent folder label, aria attributes, and suppresses USER_CANCELLED alert', () => {
+    const entries = [
+      { transferId: 't1', name: 'pic-1.jpg', size: 1048576, stage: 'saved' as const },
+      { transferId: 't2', name: 'pic-2.jpg', size: 1048576, stage: 'transferring' as const, progress: singleProgress },
+      { transferId: 't3', name: 'pic-3.jpg', size: 1048576, stage: 'queued' as const },
+      { transferId: 't4', name: 'pic-4.jpg', size: 1048576, stage: 'queued' as const },
+      { transferId: 't5', name: 'pic-5.jpg', size: 1048576, stage: 'queued' as const }
+    ];
+    const pausedBatchHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-paused-batch',
+        direction: 'receive',
+        stage: 'transferring',
+        currentIndex: 1,
+        entries,
+        folderName: 'Downloads'
+      },
+      progress: singleProgress,
+      direction: 'receive',
+      isPaused: true,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {},
+      onPreview: () => {}
+    }));
+    expect(pausedBatchHtml).toContain('data-stage="paused"');
+    expect(pausedBatchHtml).toContain('⏸ Đang tạm dừng · 1 / 5 file');
+    expect(pausedBatchHtml).not.toContain('⬇ Đang nhận · 1 / 5 file');
+    expect(pausedBatchHtml).toContain('aria-expanded="false"');
+    expect(pausedBatchHtml).toContain('aria-label="Xem pic-1.jpg"');
+
+    const userCancelledHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-user-cancel',
+        direction: 'send',
+        stage: 'cancelled',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'failed' }],
+        reason: 'USER_CANCELLED'
+      },
+      progress: { ...singleProgress, stage: 'failed' },
+      direction: 'send',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(userCancelledHtml).toContain('stage-cancelled');
+    expect(userCancelledHtml).toContain('bar-cancelled');
+    expect(userCancelledHtml).not.toContain('role="alert"');
+    expect(userCancelledHtml).not.toContain('transfer-card-actions');
+
+    const peerCancelledHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-peer-cancel',
+        direction: 'receive',
+        stage: 'cancelled',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'failed' }],
+        reason: 'PEER_CANCELLED'
+      },
+      progress: null,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(peerCancelledHtml).toContain('data-error-code="PEER_CANCELLED"');
+    expect(peerCancelledHtml).toContain('Thiết bị kia đã hủy lượt truyền.');
+
+    const singleFolderHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-single-folder',
+        direction: 'receive',
+        stage: 'transferring',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'video.mp4', size: 1048576, stage: 'transferring', progress: singleProgress }],
+        folderName: 'Downloads'
+      },
+      progress: singleProgress,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(singleFolderHtml).toContain('512 KB / 1 MB · Lưu tại: Downloads');
+
+    const clampedSingleHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: null,
+      progress: { ...singleProgress, bytesReceived: 2_000_000 },
+      fileName: 'video.mp4',
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(clampedSingleHtml).toContain('1 MB / 1 MB');
+    expect(clampedSingleHtml).toContain('100%');
   });
 });

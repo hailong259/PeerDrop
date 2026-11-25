@@ -47,28 +47,48 @@ export function getBatchItemLabel(stage: BatchItemStage, isSend: boolean): strin
   return dict[stage] ?? stage;
 }
 
+function safePositiveNumber(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
   completedBytes: number;
   totalBytes: number;
   percent: number;
 } {
-  if (!snapshot || !snapshot.entries || snapshot.entries.length === 0) {
+  if (!snapshot) {
     return { completedBytes: 0, totalBytes: 0, percent: 0 };
   }
-  const totalBytes = snapshot.entries.reduce((total, entry) => total + entry.size, 0);
+  if (!snapshot.entries || snapshot.entries.length === 0) {
+    return { completedBytes: 0, totalBytes: 0, percent: snapshot.stage === 'done' ? 100 : 0 };
+  }
+  const totalBytes = snapshot.entries.reduce((total, entry) => total + safePositiveNumber(entry.size), 0);
   if (snapshot.stage === 'done') {
     return { completedBytes: totalBytes, totalBytes, percent: 100 };
   }
 
   const savedBytes = snapshot.entries
     .filter(entry => entry.stage === 'saved')
-    .reduce((total, entry) => total + entry.size, 0);
+    .reduce((total, entry) => total + safePositiveNumber(entry.size), 0);
 
   let activeBytes = 0;
-  const current = snapshot.entries[snapshot.currentIndex];
-  if (current && current.stage === 'transferring') {
-    const received = current.progress?.bytesReceived ?? current.progress?.bytesQueued ?? 0;
-    activeBytes = Math.min(current.size, Math.max(0, received));
+  const current = Number.isInteger(snapshot.currentIndex) ? snapshot.entries[snapshot.currentIndex] : undefined;
+  if (current && current.stage !== 'saved') {
+    const entrySize = safePositiveNumber(current.size);
+    const progressStage = current.progress?.stage;
+    if (
+      current.stage === 'verified' ||
+      current.stage === 'saving' ||
+      progressStage === 'verified' ||
+      progressStage === 'exporting' ||
+      progressStage === 'export-pending' ||
+      progressStage === 'saved'
+    ) {
+      activeBytes = entrySize;
+    } else if (current.stage === 'transferring' || current.progress) {
+      const received = safePositiveNumber(current.progress?.bytesReceived ?? current.progress?.bytesQueued);
+      activeBytes = Math.min(entrySize, received);
+    }
   }
 
   const completedBytes = Math.min(totalBytes, savedBytes + activeBytes);

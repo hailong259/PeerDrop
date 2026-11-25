@@ -50,7 +50,10 @@ const staticMessages: Record<string, string> = {
   BATCH_OFFER_FAILED: 'Không thể gửi yêu cầu truyền file. Hãy kiểm tra kết nối.',
   BATCH_FAILED: 'Quá trình truyền gặp sự cố. Hãy thử lại.',
   PEER_UNAVAILABLE: 'Thiết bị kia không phản hồi. Hãy kiểm tra kết nối.',
-  PROTOCOL_UNSUPPORTED: 'Hai máy đang dùng phiên bản khác nhau. Hãy tải lại trang trên cả hai thiết bị.'
+  PROTOCOL_UNSUPPORTED: 'Hai máy đang dùng phiên bản khác nhau. Hãy tải lại trang trên cả hai thiết bị.',
+  PEER_CANCELLED: 'Thiết bị kia đã hủy lượt truyền.',
+  DISK_BUSY: 'Bộ nhớ hoặc thư mục lưu đang bận xử lý file trước. Hãy thử lại sau giây lát.',
+  DIRECTORY_PICK_FAILED: 'Không thể chọn thư mục lưu. Hãy thử chọn lại thư mục khác.'
 };
 
 export function clampedResumePercent(offset: number, total: number): number {
