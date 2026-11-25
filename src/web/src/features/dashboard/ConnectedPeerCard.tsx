@@ -60,7 +60,7 @@ export function ConnectedPeerCard({
         <div className="peer-info">
           <h2 data-testid="peer-label">{label}</h2>
           <div className="peer-status-row">
-            <span className={`status-dot status-${connectionState}${isTransferring ? ' status-transferring' : ''}`} aria-hidden="true" />
+            <span className={`status-dot status-${connectionState}${isConnected && isTransferring ? ' status-transferring' : ''}`} aria-hidden="true" />
             <p
               data-testid="connection-state"
               data-state={connectionState}

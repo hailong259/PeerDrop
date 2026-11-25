@@ -260,7 +260,9 @@ export function ActiveTransferCard({
   const hasProgress = completedBytes > 0 || (Number.isFinite(progress?.durableOffset) && (progress?.durableOffset ?? 0) > 0);
 
   const displayedEntries = snapshot && isBatch ? visibleSlice(snapshot.entries, snapshot.currentIndex, expanded) : [];
-  const reasonCode = snapshot?.reason === 'USER_CANCELLED' ? undefined : snapshot?.reason;
+  const reasonCode = snapshot?.reason === 'USER_CANCELLED' || (!isSend && snapshot?.reason === 'USER_REJECTED')
+    ? undefined
+    : snapshot?.reason;
   const finalCode = actionError || errorCode || reasonCode;
 
   const runLockedAction = async (

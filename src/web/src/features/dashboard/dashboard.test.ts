@@ -43,9 +43,11 @@ it('ConnectedPeerCard renders transferring status, simplified route badges, and 
     connectionState: 'failed',
     isOwner: true,
     canOffer: true,
+    isTransferring: true,
     onRetry: () => {},
   }));
   expect(failedHtml).toContain('Thử lại kết nối trực tiếp');
+  expect(failedHtml).not.toContain('status-transferring');
 });
 
 it('ConnectedPeerCard renders reconnecting countdown when recovering', () => {
@@ -138,6 +140,18 @@ it('DropZone renders compact staged view, clear/remove actions, and disables inp
   expect(disabledInputHtml).toContain('dropzone-disabled');
   const disabledInputMatch = disabledInputHtml.match(/<input[^>]*type="file"[^>]*>/);
   expect(disabledInputMatch?.[0]).toContain('disabled');
+
+  const dup1 = new File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
+  const dup2 = new File(['abcdef'], 'photo.jpg', { type: 'image/jpeg' });
+  const dupHtml = renderToString(React.createElement(DropZone, {
+    canOffer: true,
+    canSelect: true,
+    onFilesSelected: () => {},
+    pendingFiles: [dup1, dup2],
+  }));
+  expect(dupHtml).toContain('Đã chọn 2 file');
+  expect(dupHtml).toContain('<small>3 B</small>');
+  expect(dupHtml).toContain('<small>6 B</small>');
 });
 
 it('TransferFeed renders batch progress and entries', () => {

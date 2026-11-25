@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type ChangeEvent } from 'react';
+import { useState, type DragEvent, type ChangeEvent } from 'react';
 import { formatBytes } from '../transfer/progress';
 
 interface Props {
@@ -23,7 +23,6 @@ export function DropZone({
   disabled
 }: Props) {
   const [isDragging, setIsDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDragOver = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
@@ -40,7 +39,7 @@ export function DropZone({
   const handleDrop = (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (!disabled && canSelect && e.dataTransfer.files) {
+    if (!disabled && canSelect && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onFilesSelected(e.dataTransfer.files);
     }
   };
@@ -87,7 +86,6 @@ export function DropZone({
           </>
         )}
         <input
-          ref={fileInputRef}
           type="file"
           multiple
           aria-label="Chọn file gửi"

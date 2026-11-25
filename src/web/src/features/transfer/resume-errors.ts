@@ -37,6 +37,7 @@ const staticMessages: Record<string, string> = {
   BATCH_BUSY: 'Đang có một lượt truyền khác chạy. Hãy chờ hoàn tất trước.',
   SIMULTANEOUS_OFFER: 'Đang xử lý lượt gửi từ thiết bị kia.',
   BATCH_FILE_LIMIT: 'Mỗi lượt chỉ gửi tối đa 1.024 file.',
+  BATCH_NO_VALID_FILES: 'Không có file hợp lệ để gửi (file rỗng 0 byte hoặc không thể đọc).',
   CONTROL_TOO_LARGE: 'Danh sách file quá lớn cho một lần gửi. Hãy chia thành nhiều lượt.',
   CHANNEL_CLOSED: 'Kết nối giữa hai thiết bị tạm thời bị ngắt. Phần dữ liệu đã truyền vẫn được giữ an toàn.',
   PEER_OFFLINE: 'Thiết bị kia đã ngắt kết nối hoặc ngoại tuyến.',

@@ -5,6 +5,7 @@ import {
   TransferWorkspace,
   executeLockedWorkspaceAction,
   normalizeWorkspaceError,
+  resolveNextTab,
   resolveWorkspaceState,
   type TransferWorkspaceProps
 } from './TransferWorkspace';
@@ -62,13 +63,19 @@ describe('TransferWorkspace', () => {
     workspaceError: ''
   };
 
-  it('renders only ResumeBanner with dismiss support when unpaired', () => {
+  it('returns null when unpaired with nothing to show and separates resume vs workspace dismissal', () => {
+    const emptyUnpairedHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      paired: false
+    }));
+    expect(emptyUnpairedHtml).toBe('');
+
     const html = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
       paired: false,
       unfinishedRecords: [sampleRecord],
       resumeError: 'CHANNEL_CLOSED',
-      onDismissWorkspaceError: () => {}
+      onDismissResumeError: () => {}
     }));
     expect(html).toContain('transfer-workspace-unpaired');
     expect(html).toContain('data-testid="resume-banner-region"');
@@ -78,6 +85,16 @@ describe('TransferWorkspace', () => {
     expect(html).toContain('Đã hiểu');
     expect(html).not.toContain('Gửi File');
     expect(html).not.toContain('Chọn file gửi');
+
+    const isolatedResumeErrHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      paired: false,
+      unfinishedRecords: [sampleRecord],
+      resumeError: 'CHANNEL_CLOSED',
+      onDismissWorkspaceError: () => {}
+    }));
+    expect(isolatedResumeErrHtml).toContain('data-error-code="CHANNEL_CLOSED"');
+    expect(isolatedResumeErrHtml).not.toContain('Đã hiểu');
 
     const workspaceErrHtml = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
@@ -89,7 +106,7 @@ describe('TransferWorkspace', () => {
     expect(workspaceErrHtml).toContain('Đã hiểu');
   });
 
-  it('shows file/text tabs, DropZone, compact incoming text toast, resume hints, and dismissible workspaceError when idle', () => {
+  it('shows WAI-ARIA file/text tabs, DropZone, compact incoming text toast, resume hints, and dismissible workspaceError when idle', () => {
     const html = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
       unfinishedRecords: [sampleRecord],
@@ -99,6 +116,15 @@ describe('TransferWorkspace', () => {
       workspaceError: 'BATCH_FILE_LIMIT',
       onDismissWorkspaceError: () => {}
     }));
+    expect(html).toContain('id="workspace-tab-file"');
+    expect(html).toContain('id="workspace-tab-text"');
+    expect(html).toContain('aria-controls="workspace-panel-file"');
+    expect(html).toContain('aria-controls="workspace-panel-text"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('tabindex="-1"');
+    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain('id="workspace-panel-file"');
+    expect(html).toContain('aria-labelledby="workspace-tab-file"');
     expect(html).toContain('Gửi File');
     expect(html).toContain('Gửi Tin nhắn');
     expect(html).toContain('Chọn file gửi');
@@ -163,7 +189,7 @@ describe('TransferWorkspace', () => {
     expect(disabledHtml).toMatch(/<input type="file" aria-label="Chọn lại file để gửi tiếp" disabled=""\/>/);
   });
 
-  it('renders incoming offer card with desktop vs mobile button labels, >3 overflow, >500MB warning, choosing-directory disabled state, and errors', () => {
+  it('renders incoming offer card with desktop vs mobile button labels, >3 overflow, >500MB warning, choosing-directory disabled state, and snapshot.reason errors', () => {
     const fiveEntries = Array.from({ length: 5 }, (_, i) => ({
       transferId: `t-${i}`,
       name: `anh-${i + 1}.png`,
@@ -179,7 +205,8 @@ describe('TransferWorkspace', () => {
         direction: 'receive',
         stage: 'awaiting-consent',
         currentIndex: 0,
-        entries: fiveEntries
+        entries: fiveEntries,
+        reason: 'DIRECTORY_PICK_FAILED'
       }
     }));
     expect(desktopHtml).toContain('data-testid="incoming-offer-card"');
@@ -194,6 +221,8 @@ describe('TransferWorkspace', () => {
     expect(desktopHtml).not.toContain('500 MB');
     expect(desktopHtml).not.toContain('Chọn file gửi');
     expect(desktopHtml).not.toContain('Gửi Tin nhắn');
+    expect(desktopHtml).toContain('data-error-code="DIRECTORY_PICK_FAILED"');
+    expect(desktopHtml).toContain('Không thể chọn thư mục lưu');
 
     const mobileBigHtml = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
@@ -213,11 +242,12 @@ describe('TransferWorkspace', () => {
     expect(mobileBigHtml).toContain('Lượt này lớn hơn 500 MB');
     expect(mobileBigHtml).toContain('Nhận và tải về máy');
     expect(mobileBigHtml).toMatch(/<button type="button" disabled="">Nhận và tải về máy<\/button>/);
+    expect(mobileBigHtml).toMatch(/<button type="button" class="secondary" disabled="">Từ chối<\/button>/);
     expect(mobileBigHtml).toContain('data-error-code="DIRECTORY_PERMISSION_DENIED"');
     expect(mobileBigHtml).toContain('Đã hiểu');
   });
 
-  it('renders ActiveTransferCard and hides tabs/DropZone for active, standalone resumed, or finished transfers', () => {
+  it('renders ActiveTransferCard for active/finished transfers, propagates standalone resumeError fallback, and returns receiver pre-accept rejection to idle', () => {
     const activeBatchHtml = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
       snapshot: {
@@ -262,6 +292,40 @@ describe('TransferWorkspace', () => {
     expect(resumedSendingHtml).toContain('data-testid="active-transfer-card"');
     expect(resumedSendingHtml).not.toContain('data-testid="resume-source-request"');
 
+    const standaloneResumeFailHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      resumeRequest: sampleRecord,
+      resumeError: 'CHANNEL_CLOSED',
+      progress: {
+        transferId: sampleRecord.manifest.transferId,
+        stage: 'failed',
+        bytesQueued: 180 * 1024 * 1024,
+        bytesReceived: 180 * 1024 * 1024,
+        durableOffset: 180 * 1024 * 1024,
+        totalBytes: sampleRecord.manifest.size,
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      }
+    }));
+    expect(standaloneResumeFailHtml).toContain('data-testid="active-transfer-card"');
+    expect(standaloneResumeFailHtml).toContain('data-error-code="CHANNEL_CLOSED"');
+
+    const receiverRejectedHtml = renderToString(React.createElement(TransferWorkspace, {
+      ...baseProps,
+      snapshot: {
+        batchId: 'b-rx-reject',
+        direction: 'receive',
+        stage: 'rejected',
+        currentIndex: 0,
+        reason: 'USER_REJECTED',
+        entries: [{ transferId: 't1', name: 'doc.pdf', size: 1024, stage: 'queued' }]
+      }
+    }));
+    expect(receiverRejectedHtml).toContain('Chọn file gửi');
+    expect(receiverRejectedHtml).not.toContain('data-testid="active-transfer-card"');
+    expect(receiverRejectedHtml).not.toContain('Máy kia đã từ chối lượt gửi');
+
     const finishedHtml = renderToString(React.createElement(TransferWorkspace, {
       ...baseProps,
       snapshot: {
@@ -277,47 +341,125 @@ describe('TransferWorkspace', () => {
     expect(finishedHtml).not.toContain('Chọn file gửi');
   });
 
-  it('resolveWorkspaceState, normalizeWorkspaceError, and executeLockedWorkspaceAction guard states and async rejections cleanly', async () => {
-    expect(resolveWorkspaceState({
-      paired: false,
-      snapshot: null,
-      progress: null,
-      resumeRequest: null
-    })).toBe('unpaired');
+  it('resolveWorkspaceState, resolveNextTab, normalizeWorkspaceError, and executeLockedWorkspaceAction cover full matrix and locks', async () => {
+    const mkProgress = (transferId: string, stage: NonNullable<TransferWorkspaceProps['progress']>['stage']) => ({
+      transferId,
+      stage,
+      bytesQueued: 0,
+      bytesReceived: 0,
+      durableOffset: 0,
+      totalBytes: 100,
+      bytesPerSecond: null,
+      etaSeconds: null,
+      updatedAt: 1
+    });
+
+    expect(resolveWorkspaceState({ paired: false, snapshot: null, progress: null, resumeRequest: null })).toBe('unpaired');
+    expect(resolveWorkspaceState({ paired: true, snapshot: null, progress: null, resumeRequest: null })).toBe('idle');
+    expect(resolveWorkspaceState({ paired: true, snapshot: null, progress: mkProgress('x', 'idle'), resumeRequest: null })).toBe('idle');
 
     expect(resolveWorkspaceState({
       paired: true,
       snapshot: null,
-      progress: {
-        transferId: sampleRecord.manifest.transferId,
-        stage: 'awaiting-consent',
-        bytesQueued: 0,
-        bytesReceived: 0,
-        durableOffset: 0,
-        totalBytes: 100,
-        bytesPerSecond: null,
-        etaSeconds: null,
-        updatedAt: 1
-      },
+      progress: mkProgress(sampleRecord.manifest.transferId, 'awaiting-consent'),
       resumeRequest: sampleRecord
     })).toBe('resuming-sender');
 
     expect(resolveWorkspaceState({
       paired: true,
       snapshot: null,
-      progress: {
-        transferId: sampleRecord.manifest.transferId,
-        stage: 'transferring',
-        bytesQueued: 50,
-        bytesReceived: 50,
-        durableOffset: 50,
-        totalBytes: 100,
-        bytesPerSecond: null,
-        etaSeconds: null,
-        updatedAt: 1
-      },
+      progress: mkProgress(sampleRecord.manifest.transferId, 'preparing'),
+      resumeRequest: sampleRecord
+    })).toBe('resuming-sender');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: null,
+      progress: mkProgress('other-transfer-id', 'awaiting-consent'),
       resumeRequest: sampleRecord
     })).toBe('active');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: null,
+      progress: mkProgress(sampleRecord.manifest.transferId, 'transferring'),
+      resumeRequest: sampleRecord
+    })).toBe('active');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: {
+        batchId: 'b-offer',
+        direction: 'receive',
+        stage: 'awaiting-consent',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 10, stage: 'queued' }]
+      },
+      progress: null,
+      resumeRequest: null
+    })).toBe('incoming-offer');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: {
+        batchId: 'b-rx-rejected',
+        direction: 'receive',
+        stage: 'rejected',
+        currentIndex: 0,
+        reason: 'USER_REJECTED',
+        entries: [{ transferId: 't1', name: 'a.bin', size: 10, stage: 'queued' }]
+      },
+      progress: null,
+      resumeRequest: null
+    })).toBe('idle');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: {
+        batchId: 'b-rx-cancelled-pre',
+        direction: 'receive',
+        stage: 'cancelled',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 10, stage: 'queued' }]
+      },
+      progress: mkProgress('t1', 'idle'),
+      resumeRequest: null
+    })).toBe('idle');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: {
+        batchId: 'b-rx-cancelled-post',
+        direction: 'receive',
+        stage: 'cancelled',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.bin', size: 10, stage: 'failed' }]
+      },
+      progress: null,
+      resumeRequest: null
+    })).toBe('active');
+
+    expect(resolveWorkspaceState({
+      paired: true,
+      snapshot: {
+        batchId: 'b-tx-rejected',
+        direction: 'send',
+        stage: 'rejected',
+        currentIndex: 0,
+        reason: 'USER_REJECTED',
+        entries: [{ transferId: 't1', name: 'a.bin', size: 10, stage: 'queued' }]
+      },
+      progress: null,
+      resumeRequest: null
+    })).toBe('active');
+
+    expect(resolveNextTab('file', 'ArrowRight')).toBe('text');
+    expect(resolveNextTab('file', 'ArrowLeft')).toBe('text');
+    expect(resolveNextTab('text', 'ArrowLeft')).toBe('file');
+    expect(resolveNextTab('text', 'ArrowRight')).toBe('file');
+    expect(resolveNextTab('text', 'Home')).toBe('file');
+    expect(resolveNextTab('file', 'End')).toBe('text');
+    expect(resolveNextTab('file', 'Enter')).toBeNull();
 
     const notAllowedErr = new Error('Permission denied');
     notAllowedErr.name = 'NotAllowedError';

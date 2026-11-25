@@ -1,9 +1,13 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import React from 'react';
 import { TextShareCard, copyToClipboard } from './TextShareCard';
 
 describe('TextShareCard clipboard helper and render modes', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('copyToClipboard_uses_navigator_clipboard_when_available', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
@@ -20,6 +24,7 @@ describe('TextShareCard clipboard helper and render modes', () => {
     }));
     expect(html).toContain('text-share-card');
     expect(html).toContain('0 ký tự');
+    expect(html).toContain('aria-label="Nội dung tin nhắn cần gửi"');
     expect(html).toContain('data-testid="send-text-btn"');
     expect(html).toContain('aria-label="Gửi văn bản"');
     expect(html).toContain('data-testid="received-text-container"');

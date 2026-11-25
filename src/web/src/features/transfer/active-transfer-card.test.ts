@@ -504,6 +504,44 @@ describe('ActiveTransferCard', () => {
     expect(peerCancelledHtml).toContain('data-error-code="PEER_CANCELLED"');
     expect(peerCancelledHtml).toContain('Thiết bị kia đã hủy lượt truyền.');
 
+    const receiverRejectedHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-rx-reject',
+        direction: 'receive',
+        stage: 'rejected',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'queued' }],
+        reason: 'USER_REJECTED'
+      },
+      progress: null,
+      direction: 'receive',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(receiverRejectedHtml).not.toContain('role="alert"');
+    expect(receiverRejectedHtml).not.toContain('Máy kia đã từ chối lượt gửi.');
+
+    const senderRejectedHtml = renderToString(React.createElement(ActiveTransferCard, {
+      snapshot: {
+        batchId: 'b-tx-reject',
+        direction: 'send',
+        stage: 'rejected',
+        currentIndex: 0,
+        entries: [{ transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'queued' }],
+        reason: 'USER_REJECTED'
+      },
+      progress: null,
+      direction: 'send',
+      isPaused: false,
+      onPause: () => {},
+      onContinue: () => {},
+      onCancel: async () => {}
+    }));
+    expect(senderRejectedHtml).toContain('data-error-code="USER_REJECTED"');
+    expect(senderRejectedHtml).toContain('Máy kia đã từ chối lượt gửi.');
+
     const singleFolderHtml = renderToString(React.createElement(ActiveTransferCard, {
       snapshot: {
         batchId: 'b-single-folder',

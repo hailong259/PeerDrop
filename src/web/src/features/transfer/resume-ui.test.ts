@@ -61,6 +61,7 @@ describe('Resume UI & friendly errors', () => {
     expect(formatFriendlyError('PEER_CANCELLED')).toContain('đã hủy lượt truyền');
     expect(formatFriendlyError('DISK_BUSY')).toContain('đang bận');
     expect(formatFriendlyError('DIRECTORY_PICK_FAILED')).toContain('chọn thư mục lưu');
+    expect(formatFriendlyError('BATCH_NO_VALID_FILES')).toContain('Không có file hợp lệ để gửi');
     expect(formatFriendlyError('toString')).toContain('Không thể hoàn tất thao tác');
     expect(formatFriendlyError('UNKNOWN_CODE_123')).toContain('Không thể hoàn tất thao tác');
 

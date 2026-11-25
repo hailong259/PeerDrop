@@ -36,6 +36,14 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    setCopied(false);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [lastReceivedText]);
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
@@ -98,11 +106,12 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
     <div className="card text-share-card">
       <div className="text-share-header">
         <h3 className="text-share-title">⚡ Chia sẻ văn bản & Clipboard</h3>
-        <span className="text-share-count">{`${text.length.toLocaleString()} ký tự`}</span>
+        <span className="text-share-count">{`${text.length.toLocaleString('vi-VN')} ký tự`}</span>
       </div>
 
       <textarea
         className="text-share-input"
+        aria-label="Nội dung tin nhắn cần gửi"
         placeholder="Nhập hoặc dán văn bản / liên kết cần gửi trực tiếp..."
         rows={3}
         value={text}
@@ -111,7 +120,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
       />
 
       <div className="text-share-actions">
-        {error && <span className="text-share-error">{error}</span>}
+        {error && <span role="alert" className="text-share-error">{error}</span>}
         <button
           type="button"
           data-testid="send-text-btn"
