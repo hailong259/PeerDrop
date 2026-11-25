@@ -74,7 +74,10 @@ export async function exportVerifiedFile(record:TransferRecord,storage:StoragePo
       setTimeout(()=>{void storage.discard(id).catch(()=>{});receipts(storage).delete(id);revoke(id);},60000);
       return {kind:'saved'};
     }
-    if(!downloads.has(id)&&downloads.size>=4)throw new Error('DOWNLOAD_LEASE_LIMIT');
+    if(!downloads.has(id)&&downloads.size>=4){
+      const oldest=downloads.keys().next().value;
+      if(oldest)revoke(oldest);
+    }
     let url=downloads.get(id);if(!url){url=URL.createObjectURL(file);downloads.set(id,url);}
     const link=document.createElement('a');link.href=url;link.download=safeExportName(record.manifest.name);document.body.append(link);
     try{link.click();}finally{link.remove();}

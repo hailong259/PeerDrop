@@ -389,3 +389,283 @@ it('resumeRecord_falls_back_to_chooseDirectory_when_batch_directory_permission_r
   controller.dispose();
 });
 
+it('saveCurrent_calls_file_save_with_undefined_directory_on_mobile_and_withinBatch_resume',async()=>{
+  const f=fixture();
+  f.deps.canChooseDirectory=()=>false;
+  f.deps.allowMobileFallback=true;
+  const save=vi.fn(async(id:string)=>id?'saved.bin':'');
+  const requestResume=vi.fn(async()=>{});
+  f.deps.file={start:async()=>{},cancel:async()=>{},save,requestResume};
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),id1=randomUUID(),id2=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[
+    {transferId:id1,name:'mobile1.bin',size:3},
+    {transferId:id2,name:'mobile2.bin',size:1024}
+  ]});
+  await controller.accept();
+  controller.onFileProgress(progress(id1,'verified'));
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledWith(id1,undefined,expect.any(AbortSignal)));
+  await vi.waitFor(()=>expect(controller.snapshot).toMatchObject({stage:'transferring',currentIndex:1,entries:[{stage:'saved',savedFileName:'saved.bin'},{stage:'queued'}]}));
+
+  controller.onFileProgress({
+    transferId:id2,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  expect(controller.snapshot?.stage).toBe('stopped');
+
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId:id2,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'mobile2.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${id2}.partial`
+  } as TransferRecord;
+  await controller.resumeRecord(record);
+  expect(requestResume).toHaveBeenCalledExactlyOnceWith(record);
+  controller.onFileProgress({
+    transferId:id2,stage:'verified',bytesQueued:1024,bytesReceived:1024,durableOffset:1024,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledWith(id2,undefined,expect.any(AbortSignal)));
+  await vi.waitFor(()=>expect(controller.snapshot?.stage).toBe('done'));
+  controller.dispose();
+});
+
+it('retrySave_uses_mobile_fallback_without_picker_when_enabled',async()=>{
+  const f=fixture();
+  f.deps.canChooseDirectory=()=>false;
+  f.deps.allowMobileFallback=true;
+  const save=vi.fn(async()=>'mobile-retry.bin');
+  f.deps.file={start:async()=>{},cancel:async()=>{},save,requestResume:async()=>{}};
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),id=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId:id,name:'mobile-retry.bin',size:3}]});
+  await controller.accept();
+  save.mockRejectedValueOnce(new Error('EXPORT_FAILED'));
+  controller.onFileProgress(progress(id,'verified'));
+  await vi.waitFor(()=>expect(controller.snapshot).toMatchObject({stage:'stopped',reason:'EXPORT_FAILED'}));
+
+  save.mockResolvedValueOnce('mobile-retry.bin');
+  await controller.retrySave();
+  expect(f.chooseDirectory).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith(id,undefined,expect.any(AbortSignal));
+  expect(controller.snapshot?.stage).toBe('done');
+  controller.dispose();
+});
+
+it('receiver_BATCH_CONTINUE_supports_mobile_fallback_when_picker_unavailable_and_ignores_desktop_without_directory',async()=>{
+  const f=fixture();
+  let canPick=false;
+  const onContinueInterrupted=vi.fn();
+  f.deps.canChooseDirectory=()=>canPick;
+  f.deps.allowMobileFallback=true;
+  f.deps.onContinueInterrupted=onContinueInterrupted;
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),transferId=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId,name:'m.bin',size:1024}]});
+  await controller.accept();
+
+  controller.onFileProgress({
+    transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  expect(controller.snapshot?.stage).toBe('stopped');
+
+  // Desktop mode (canPick=true) without batch.directory must ignore BATCH_CONTINUE
+  canPick=true;
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.snapshot?.stage).toBe('stopped');
+  expect(onContinueInterrupted).not.toHaveBeenCalled();
+
+  // Mobile mode (canPick=false, allowMobileFallback=true) transitions and invokes onContinueInterrupted
+  canPick=false;
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.snapshot?.stage).toBe('transferring');
+  expect(onContinueInterrupted).toHaveBeenCalledExactlyOnceWith(transferId);
+  controller.dispose();
+});
+
+it('receiver_BATCH_CONTINUE_does_not_invoke_onContinueInterrupted_when_zero_offset_verified_or_wrong_index',async()=>{
+  const f=fixture();
+  const onContinueInterrupted=vi.fn();
+  f.deps.onContinueInterrupted=onContinueInterrupted;
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),id0=randomUUID(),id1=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[
+    {transferId:id0,name:'a.bin',size:1024},{transferId:id1,name:'b.bin',size:1024}
+  ]});
+  await controller.accept();
+
+  // Wrong index ignored while stopped at index 0
+  controller.onFileProgress({
+    transferId:id0,stage:'failed',bytesQueued:0,bytesReceived:0,durableOffset:0,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:1});
+  expect(controller.snapshot?.stage).toBe('stopped');
+  expect(onContinueInterrupted).not.toHaveBeenCalled();
+
+  // Matching index with durableOffset === 0 transitions without calling onContinueInterrupted
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.snapshot?.stage).toBe('transferring');
+  expect(onContinueInterrupted).not.toHaveBeenCalled();
+
+  // Verified item stopped on EXPORT_FAILED must not call onContinueInterrupted
+  f.deps.file={start:async()=>{},cancel:async()=>{},save:async()=>{throw new Error('EXPORT_FAILED');},requestResume:async()=>{}};
+  controller.onFileProgress({
+    transferId:id0,stage:'verified',bytesQueued:1024,bytesReceived:1024,durableOffset:1024,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  await vi.waitFor(()=>expect(controller.snapshot?.stage).toBe('stopped'));
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.snapshot?.stage).toBe('transferring');
+  expect(onContinueInterrupted).not.toHaveBeenCalled();
+  controller.dispose();
+});
+
+it('concurrent_resumeRecord_throws_BATCH_BUSY_without_disrupting_active_withinBatch_resume',async()=>{
+  const f=fixture();
+  let releaseResume!:()=>void;
+  const requestResume=vi.fn(()=>new Promise<void>(resolve=>{releaseResume=resolve;}));
+  f.deps.file={start:async()=>{},cancel:async()=>{},save:async()=>'a.bin',requestResume};
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),transferId=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId,name:'a.bin',size:1024}]});
+  await controller.accept();
+  controller.onFileProgress({
+    transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'a.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${transferId}.partial`
+  } as TransferRecord;
+
+  const first=controller.resumeRecord(record);
+  await vi.waitFor(()=>expect(requestResume).toHaveBeenCalledTimes(1));
+  await expect(controller.resumeRecord(record)).rejects.toThrow('BATCH_BUSY');
+
+  releaseResume();
+  await first;
+  expect(controller.snapshot?.stage).toBe('transferring');
+  controller.onFileProgress({
+    transferId,stage:'verified',bytesQueued:1024,bytesReceived:1024,durableOffset:1024,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  await vi.waitFor(()=>expect(controller.snapshot?.stage).toBe('done'));
+  controller.dispose();
+});
+
+it('resumeRecord_picker_cancel_stops_withinBatch_transferring_batch',async()=>{
+  const f=fixture();
+  const requestResume=vi.fn(async()=>{});
+  const staleDir={kind:'directory',name:'Old',queryPermission:async()=>'prompt' as PermissionState} as unknown as FileSystemDirectoryHandle;
+  f.chooseDirectory.mockResolvedValueOnce(staleDir).mockResolvedValueOnce(null);
+  f.deps.file={start:async()=>{},cancel:async()=>{},save:async()=>'',requestResume};
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),transferId=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId,name:'a.bin',size:1024}]});
+  await controller.accept();
+  controller.onFileProgress({
+    transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+  expect(controller.snapshot?.stage).toBe('transferring');
+
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'a.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${transferId}.partial`
+  } as TransferRecord;
+
+  await controller.resumeRecord(record);
+  expect(requestResume).not.toHaveBeenCalled();
+  expect(controller.snapshot).toMatchObject({stage:'stopped',reason:'DIRECTORY_PERMISSION_DENIED'});
+  expect(f.send).toHaveBeenCalledWith({type:'BATCH_STOP',epoch,batchId,index:0,code:'DIRECTORY_PERMISSION_DENIED'});
+  controller.dispose();
+});
+
+it('resumeRecord_queryPermission_rejection_falls_back_to_chooseDirectory',async()=>{
+  const f=fixture();
+  const requestResume=vi.fn(async()=>{});
+  const badDir={kind:'directory',name:'Bad',queryPermission:async()=>{throw new Error('PERMISSION_CHECK_FAILED');}} as unknown as FileSystemDirectoryHandle;
+  const freshDir={kind:'directory',name:'Fresh'} as unknown as FileSystemDirectoryHandle;
+  f.chooseDirectory.mockResolvedValueOnce(badDir).mockResolvedValueOnce(freshDir);
+  f.deps.file={start:async()=>{},cancel:async()=>{},save:async()=>'',requestResume};
+  const controller=createBatchController(f.deps);
+  const batchId=randomUUID(),allowed=f.permit(batchId),transferId=randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({type:'BATCH_OFFER',epoch,batchId,permitId:allowed.permitId,entries:[{transferId,name:'a.bin',size:1024}]});
+  await controller.accept();
+  controller.onFileProgress({
+    transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  controller.onControl({type:'BATCH_CONTINUE',epoch,batchId,index:0});
+
+  const record={
+    schemaVersion:1,
+    manifest:{protocolVersion:2,transferId,size:1024,fastFingerprint:'a'.repeat(64),integrityBlockSize:1048576,name:'a.bin',mimeType:'',lastModified:1},
+    checkpoint:{durableOffset:512,nextBlockIndex:1},
+    stage:'paused',
+    updatedAt:Date.now(),
+    locator:`${transferId}.partial`
+  } as TransferRecord;
+
+  await controller.resumeRecord(record);
+  expect(f.chooseDirectory).toHaveBeenCalledTimes(2);
+  expect(controller.currentDirectory).toBe(freshDir);
+  expect(requestResume).toHaveBeenCalledExactlyOnceWith(record);
+  controller.dispose();
+});
+
+it('onResumeOffer_clears_holdQueue_so_next_file_starts_after_resumed_file_saves',async()=>{
+  const f=fixture(true);
+  let online=true;
+  f.deps.canAuthorize=()=>online;
+  const start=vi.fn(async()=>{});
+  f.deps.file={start,cancel:async()=>{},save:async()=>'',requestResume:async()=>{}};
+  await f.controller.offer([file(),file()]);
+  const {batchId,entries}=f.controller.snapshot!;
+  f.controller.onControl({type:'BATCH_ACCEPT',epoch,batchId});
+
+  // Trigger holdQueue via authority drop during first file, then fail file
+  online=false;
+  f.controller.handleAuthorityChange();
+  f.controller.onFileProgress({
+    transferId:entries[0].transferId,stage:'failed',bytesQueued:512,bytesReceived:512,durableOffset:512,totalBytes:1024,
+    bytesPerSecond:null,etaSeconds:null,updatedAt:Date.now()
+  });
+  expect(f.controller.snapshot?.stage).toBe('stopped');
+
+  online=true;
+  f.controller.handleAuthorityChange();
+  f.controller.onResumeOffer({manifest:{transferId:entries[0].transferId}} as TransferRecord);
+  expect(f.controller.snapshot?.stage).toBe('transferring');
+
+  f.controller.onFileProgress(progress(entries[0].transferId,'verified'));
+  f.controller.onControl({type:'BATCH_FILE_SAVED',epoch,batchId,index:0,transferId:entries[0].transferId});
+  expect(f.controller.snapshot?.stage).toBe('transferring');
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(start).toHaveBeenLastCalledWith(expect.any(File),entries[1].transferId);
+  f.controller.dispose();
+});
+

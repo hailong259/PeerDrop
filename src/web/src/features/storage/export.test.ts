@@ -91,3 +91,14 @@ it('explicit_deletion_releases_pending_download_url_and_its_lease',async()=>{
   const dom=downloadDom(),f=fixture();await exportVerifiedFile(f.record,f.storage,new AbortController().signal,null);
   expect(dom.revoke).not.toHaveBeenCalled();await discardBrowserCopy(f.record.manifest.transferId,f.storage);expect(f.saved).toBeNull();expect(dom.revoke).toHaveBeenCalledWith('blob:owned-download');
 });
+it('browser_download_evicts_oldest_lease_past_four_files_in_mobile_batch',async()=>{
+  downloadDom();
+  let counter=0;
+  vi.spyOn(URL,'createObjectURL').mockImplementation(()=>`blob:lease-${++counter}`);
+  const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+  for(let i=0;i<5;i++){
+    const f=fixture();
+    expect(await exportVerifiedFile(f.record,f.storage,new AbortController().signal,null)).toEqual({kind:'download-started'});
+  }
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:lease-1');
+});

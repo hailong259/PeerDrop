@@ -35,6 +35,10 @@ interface SessionDependencies {
 export function createBatchTransferSession(deps:SessionDependencies){
   let engine:TransferController;
   let savedBatchId:string|null=null;
+  let kvChain=Promise.resolve();
+  const enqueueKv=(op:()=>Promise<void>)=>{
+    kvChain=kvChain.then(op).catch(()=>{});
+  };
   const batch=createBatchController({
     epoch:deps.epoch,identity:deps.identity,
     send:message=>engine.sendBatch(message),maxMessageBytes:()=>engine.protocolMessageLimit,
@@ -42,9 +46,9 @@ export function createBatchTransferSession(deps:SessionDependencies){
     authorizeBatchOffer:deps.authorizeBatch,
     chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,
     onState:snapshot=>{
-      if(snapshot.stage==='transferring'&&snapshot.currentIndex===0&&savedBatchId!==snapshot.batchId){
+      if(snapshot.stage==='transferring'&&savedBatchId!==snapshot.batchId){
         savedBatchId=snapshot.batchId;
-        void batchKvStore.saveBatchSession({
+        enqueueKv(()=>batchKvStore.saveBatchSession({
           batchId:snapshot.batchId,
           role:snapshot.direction==='send'?'sender':'receiver',
           folderName:snapshot.folderName,
@@ -59,7 +63,9 @@ export function createBatchTransferSession(deps:SessionDependencies){
             status:e.stage==='saved'?'saved':e.stage==='failed'?'failed':e.stage==='transferring'?'transferring':'pending'
           })),
           updatedAt:Date.now()
-        }).catch(()=>{});
+        }));
+      }else if(['done','cancelled','rejected'].includes(snapshot.stage)){
+        enqueueKv(()=>batchKvStore.removeBatchSession(snapshot.batchId));
       }
       deps.onBatchState?.(snapshot);
     },
@@ -79,7 +85,8 @@ export function createBatchTransferSession(deps:SessionDependencies){
         const savedName=(await deps.storage.get(id))?.savedFileName??record.manifest.name;
         const currentBatch=batch.snapshot;
         if(currentBatch&&!['done','cancelled','rejected'].includes(currentBatch.stage)&&currentBatch.entries[currentBatch.currentIndex]?.transferId===id){
-          void batchKvStore.markFileCompleted(currentBatch.batchId,currentBatch.currentIndex).catch(()=>{});
+          const batchId=currentBatch.batchId,fileIndex=currentBatch.currentIndex;
+          enqueueKv(()=>batchKvStore.markFileCompleted(batchId,fileIndex));
         }
         return savedName;
       }
