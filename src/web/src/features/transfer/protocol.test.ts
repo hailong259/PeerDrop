@@ -137,4 +137,15 @@ describe('bounded control and manifest',()=>{
       {type:'FILE_END',epoch,transferId}
     ])expect(()=>parseControl(JSON.stringify(value))).toThrow();
   });
+  it('validates_RESUME_AVAILABLE_bounds_and_fields',()=>{
+    const valid={type:'RESUME_AVAILABLE' as const,epoch,files:[{transferId,name:'video.mp4',size:2048,durableOffset:1024}]};
+    expect(parseControl(JSON.stringify(valid))).toEqual(valid);
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[]}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:Array.from({length:17},()=>({transferId,name:'a',size:10,durableOffset:0}))}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'a',size:10,durableOffset:11}]}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'a',size:10,durableOffset:0,extra:1}]}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId:'not-uuid',name:'a',size:10,durableOffset:0}]}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'a',size:-1,durableOffset:0}]}))).toThrow();
+    expect(()=>parseControl(JSON.stringify({type:'RESUME_AVAILABLE',epoch,files:[{transferId,name:'x'.repeat(1025),size:10,durableOffset:0}]}))).toThrow();
+  });
 });

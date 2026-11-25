@@ -1,4 +1,4 @@
-import type {ControlMessage,FileManifest,TransferProgress,TransferStage} from './protocol-types';
+import type {ControlMessage,FileManifest,ResumeAvailableEntry,TransferProgress,TransferStage} from './protocol-types';
 import {parseControl,serializeControl} from './protocol-types';
 import {prepareManifest} from './manifest';
 import {decodeFrame,encodeFrame,payloadCeiling} from './framing';
@@ -24,6 +24,7 @@ export interface TransferDependencies {
   authorizeOffer:(transferId:string)=>Promise<TransferPermit>;
   onOffer:(manifest:FileManifest)=>void;onProgress:(progress:TransferProgress)=>void;
   onResumeOffer?:(record:TransferRecord)=>void;
+  onResumeAvailable?:(files:ResumeAvailableEntry[])=>void;
   onBatchMessage?:(message:BatchMessage)=>void;
   onTextMessage?:(message:TextMessage)=>void;
   getRoute?:()=>'LAN'|'P2P'|'TURN';
@@ -40,6 +41,7 @@ export interface TransferController {
   waitForProtocol(signal?:AbortSignal):Promise<void>;
   sendBatch(message:BatchMessage):void;
   sendText(message:TextMessage):void;
+  sendResumeAvailable(files:ResumeAvailableEntry[]):void;
   offer(file:File,transferId?:string):Promise<void>;onPermit(permit:TransferPermit):void;accept(id:string):Promise<void>;reject(id:string,code?:string):void;
   requestResume(record:TransferRecord):Promise<void>;resume(file:File,record:TransferRecord):Promise<void>;handleControlEvent(event:ControlEvent):void;
   pause():void;continueCurrent():void;cancel(keepPartial:boolean):Promise<void>;dispose():void;
@@ -144,6 +146,10 @@ class Controller implements TransferController {
   sendText(message:TextMessage){
     if((!this.protocolReady&&!this.peerHelloAccepted)||message.epoch!==this.deps.epoch)throw new Error('PROTOCOL_REQUIRED');
     this.control(message);
+  }
+  sendResumeAvailable(files:ResumeAvailableEntry[]){
+    if(this.disposed||(!this.protocolReady&&!this.peerHelloAccepted)||files.length===0)return;
+    this.control({type:'RESUME_AVAILABLE',epoch:this.deps.epoch,files:files.slice(0,16)});
   }
   private rejectProtocol(){
     if(this.protocolUnavailable)return;
@@ -308,6 +314,7 @@ class Controller implements TransferController {
     if(!this.protocolReady&&!this.peerHelloAccepted)throw new Error('PROTOCOL_REQUIRED');
     if('batchId' in message){this.deps.onBatchMessage?.(message);return;}
     if('textId' in message){this.deps.onTextMessage?.(message as TextMessage);return;}
+    if(message.type==='RESUME_AVAILABLE'){this.deps.onResumeAvailable?.(message.files);return;}
     if(message.type==='FILE_OFFER'||message.type==='RESUME_OFFER'||message.type==='RESUME_ACCEPT'){await this.incomingOffer(message);return;}
     const a=this.active;
     if(!a||!('transferId' in message)||message.transferId!==a.id||terminal(a.stage))return;

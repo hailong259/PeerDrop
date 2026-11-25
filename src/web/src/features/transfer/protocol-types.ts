@@ -10,11 +10,13 @@ export interface FrameLimits {transferId:string;epoch:string;fileSize:number;max
 export type TransferStage='idle'|'preparing'|'awaiting-consent'|'transferring'|'recovering'|'paused'|'verifying'|'verified'|'exporting'|'export-pending'|'saved'|'cancelled'|'failed';
 export const transferStages:readonly TransferStage[]=['idle','preparing','awaiting-consent','transferring','recovering','paused','verifying','verified','exporting','export-pending','saved','cancelled','failed'];
 export interface TransferProgress {transferId:string;stage:TransferStage;bytesQueued:number;bytesReceived:number;durableOffset:number;totalBytes:number;bytesPerSecond:number|null;etaSeconds:number|null;updatedAt:number}
+export interface ResumeAvailableEntry {transferId:string;name:string;size:number;durableOffset:number}
 type FileIdentity={epoch:string;transferId:string};
 export type ControlMessage=
   |BatchMessage
   |TextMessage
   |{type:'HELLO'|'ACCEPT_PROTOCOL';epoch:string;protocolVersion:1|2;maxMessageBytes:number;integrityBlockSize:1048576}
+  |{type:'RESUME_AVAILABLE';epoch:string;files:ResumeAvailableEntry[]}
   |{type:'FILE_OFFER';epoch:string;manifest:FileManifest;permitId:string}
   |{type:'RESUME_OFFER';epoch:string;manifest:FileManifest;permitId:string;durableOffset:number}
   |(FileIdentity&{type:'FILE_ACCEPT';durableOffset:number;creditBytes:number})
@@ -40,6 +42,13 @@ export function parseControl(json:string,maxControlBytes=CONTROL_BYTES):ControlM
   if(value.type==='HELLO'||value.type==='ACCEPT_PROTOCOL'){
     requireProtocol((value.protocolVersion===1||value.protocolVersion===2)&&value.integrityBlockSize===BLOCK_BYTES&&isUint(value.maxMessageBytes)&&value.maxMessageBytes>64&&value.maxMessageBytes<=FRAME_BYTES,'PROTOCOL_UNSUPPORTED');
     keys.push('protocolVersion','maxMessageBytes','integrityBlockSize');
+  }else if(value.type==='RESUME_AVAILABLE'){
+    requireProtocol(Array.isArray(value.files)&&value.files.length>=1&&value.files.length<=16);
+    for(const item of value.files){
+      requireProtocol(isObject(item)&&isUuid(item.transferId)&&byteString(item.name,1024)&&isUint(item.size)&&isUint(item.durableOffset)&&item.durableOffset<=item.size);
+      exactKeys(item,['transferId','name','size','durableOffset']);
+    }
+    keys.push('files');
   }else if(value.type==='FILE_OFFER'||value.type==='RESUME_OFFER'){
     validateManifest(value.manifest);requireProtocol(isUuid(value.permitId));keys.push('manifest','permitId');
     if(value.type==='RESUME_OFFER'){requireProtocol(isUint(value.durableOffset)&&value.durableOffset<=(value.manifest as FileManifest).size);keys.push('durableOffset');}
