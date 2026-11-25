@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -19,20 +19,33 @@ export interface TextShareCardProps {
   onSend: (text: string) => Promise<void>;
   lastReceivedText: string | null;
   ready: boolean;
+  mode?: 'tab' | 'toast';
 }
 
 export const TextShareCard: React.FC<TextShareCardProps> = ({
   onSend,
   lastReceivedText,
-  ready
+  ready,
+  mode = 'tab'
 }) => {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const sendLockRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSend = useCallback(async () => {
-    if (!text.trim() || sending || !ready) return;
+    if (!text.trim() || sending || sendLockRef.current || !ready) return;
+    sendLockRef.current = true;
     setSending(true);
     setError(null);
     try {
@@ -41,6 +54,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gửi văn bản thất bại');
     } finally {
+      sendLockRef.current = false;
       setSending(false);
     }
   }, [text, sending, ready, onSend]);
@@ -50,15 +64,41 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
     const success = await copyToClipboard(lastReceivedText);
     if (success) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
     }
   }, [lastReceivedText]);
+
+  if (mode === 'toast') {
+    if (lastReceivedText === null) return null;
+    return (
+      <div className="text-toast-bar" data-testid="received-text-container">
+        <div className="text-toast-content">
+          <span className="text-toast-badge">Tin mới</span>
+          <span className="text-share-content">{lastReceivedText}</span>
+        </div>
+        <button
+          type="button"
+          className="secondary copy-btn"
+          onClick={handleCopy}
+          data-testid="copy-received-text-btn"
+        >
+          {copied ? 'Đã chép! ✓' : 'Sao chép'}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="card text-share-card">
       <div className="text-share-header">
         <h3 className="text-share-title">⚡ Chia sẻ văn bản & Clipboard</h3>
-        <span className="text-share-count">{text.length.toLocaleString()} ký tự</span>
+        <span className="text-share-count">{`${text.length.toLocaleString()} ký tự`}</span>
       </div>
 
       <textarea

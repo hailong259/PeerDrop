@@ -18,7 +18,7 @@ interface Props {
 const stateText: Record<ConnectionState, string> = {
   idle: 'Đang chuẩn bị kết nối',
   negotiating: 'Đang kết nối',
-  connected: 'Đã kết nối',
+  connected: 'Sẵn sàng',
   recovering: 'Đang khôi phục kết nối',
   failed: 'Không thể kết nối trực tiếp. Hãy kiểm tra mạng rồi thử lại.',
   closed: 'Kết nối đã đóng'
@@ -44,7 +44,7 @@ export function ConnectedPeerCard({
   const statusLabel = isRecovering && reconnectCountdown !== undefined
     ? `Đang chờ kết nối lại... (${reconnectCountdown}s)`
     : isConnected && isTransferring
-      ? 'Đang truyền file...'
+      ? 'Đang truyền dữ liệu'
       : stateText[connectionState];
 
   return (
@@ -82,7 +82,11 @@ export function ConnectedPeerCard({
                   color: routeType === 'LAN' ? '#166534' : routeType === 'P2P' ? '#0369a1' : '#92400e'
                 }}
               >
-                {routeType === 'LAN' ? 'Wi-Fi/LAN' : routeType === 'P2P' ? 'Internet P2P' : 'Máy chủ TURN (Tối đa 300MB)'}
+                {routeType === 'LAN'
+                  ? 'Wi-Fi cùng mạng'
+                  : routeType === 'P2P'
+                    ? 'Internet P2P'
+                    : 'Qua máy chủ trung gian (tối đa 300 MB)'}
               </span>
             )}
           </div>

@@ -1,0 +1,367 @@
+import { useEffect, useRef, useState } from 'react';
+import type { BatchItem, BatchSnapshot } from './batch-types';
+import type { ResumeAvailableEntry, TransferProgress } from './protocol-types';
+import type { TransferRecord } from '../storage/storage-types';
+import { DropZone } from '../dashboard/DropZone';
+import { TextShareCard } from './TextShareCard';
+import { ActiveTransferCard } from './ActiveTransferCard';
+import { ResumeBanner } from './ResumeBanner';
+import { ResumeSourcePrompt } from './ResumeSourcePrompt';
+import { formatBytes } from './progress';
+import { formatFriendlyError } from './resume-errors';
+import { isTransferActive } from './transfer-state';
+
+export type WorkspacePhase = 'unpaired' | 'resuming-sender' | 'incoming-offer' | 'active' | 'idle';
+
+export interface TransferWorkspaceProps {
+  paired: boolean;
+  peerName?: string;
+  canOffer: boolean;
+  canSelect: boolean;
+  dataOpen: boolean;
+  canChooseDirectory: boolean;
+  pendingFiles: File[];
+  onFilesSelected: (files: FileList | null) => void;
+  onRemovePendingFile: (index: number) => void;
+  onClearPendingFiles: () => void;
+  onSendBatch: () => void | Promise<void>;
+  onSendText: (text: string) => Promise<void>;
+  lastReceivedText: string | null;
+  snapshot: BatchSnapshot | null;
+  progress: TransferProgress | null;
+  fileName?: string;
+  direction?: 'send' | 'receive';
+  resumeRequest: TransferRecord | null;
+  unfinishedRecords: TransferRecord[];
+  remoteResumeFiles: ResumeAvailableEntry[];
+  isPaused: boolean;
+  autoResumedNotice?: string | null;
+  onAcceptBatch: () => void | Promise<void>;
+  onRejectBatch: () => void;
+  onPause: () => void;
+  onContinue: () => void;
+  onCancel: (keepPartial: boolean) => Promise<void>;
+  onPreview?: (entry: BatchItem) => void | Promise<void>;
+  onOpenFolder?: () => void | Promise<void>;
+  onRetrySave?: () => void | Promise<void>;
+  onResumeQueue?: () => void | Promise<void>;
+  onStartNew?: () => void;
+  onResumeRecord: (record: TransferRecord) => Promise<void>;
+  onDiscardRecord: (transferId: string) => Promise<void>;
+  onSelectAndResume: (file: File) => Promise<void>;
+  onRejectResume: () => void;
+  resumeError: string;
+  wrongFileName?: string;
+  workspaceError: string;
+  onDismissWorkspaceError?: () => void;
+}
+
+/** Derives the mutually exclusive UI phase for TransferWorkspace from connection and transfer state. */
+export function resolveWorkspaceState({
+  paired,
+  snapshot,
+  progress,
+  resumeRequest
+}: {
+  paired: boolean;
+  snapshot: BatchSnapshot | null;
+  progress: TransferProgress | null;
+  resumeRequest: TransferRecord | null;
+}): WorkspacePhase {
+  if (!paired) return 'unpaired';
+
+  const isResumingSender = !!resumeRequest
+    && progress?.transferId === resumeRequest.manifest.transferId
+    && (progress.stage === 'awaiting-consent' || progress.stage === 'preparing');
+  if (isResumingSender) return 'resuming-sender';
+
+  const isIncomingOffer = !!snapshot
+    && snapshot.direction === 'receive'
+    && ['awaiting-consent', 'choosing-directory'].includes(snapshot.stage);
+  if (isIncomingOffer) return 'incoming-offer';
+
+  const isActiveOrFinished = !!snapshot
+    || isTransferActive(progress)
+    || (!!progress && progress.stage !== 'idle');
+  if (isActiveOrFinished) return 'active';
+
+  return 'idle';
+}
+
+/** Maps caught async failures to canonical friendly error codes. */
+export function normalizeWorkspaceError(failure: unknown, fallbackCode = 'BATCH_FAILED'): string {
+  if ((failure as { name?: string } | null)?.name === 'NotAllowedError') {
+    return 'DIRECTORY_PERMISSION_DENIED';
+  }
+  if (failure instanceof Error && failure.message) {
+    return failure.message;
+  }
+  return fallbackCode;
+}
+
+/** Executes an async workspace action behind a synchronous ref lock and surfaces failures safely. */
+export async function executeLockedWorkspaceAction(
+  lockRef: { current: boolean },
+  action: () => void | Promise<void>,
+  fallbackCode: string,
+  onStart: () => void,
+  onError: (code: string) => void,
+  onFinish?: () => void
+): Promise<void> {
+  if (lockRef.current) return;
+  lockRef.current = true;
+  onStart();
+  try {
+    await action();
+  } catch (failure) {
+    onError(normalizeWorkspaceError(failure, fallbackCode));
+  } finally {
+    lockRef.current = false;
+    onFinish?.();
+  }
+}
+
+/** State-driven transfer workspace orchestrating idle tabs, incoming consent, active progress, and resume flows. */
+export function TransferWorkspace(props: TransferWorkspaceProps) {
+  const [tab, setTab] = useState<'file' | 'text'>('file');
+  const [busyAction, setBusyAction] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const actionLockRef = useRef(false);
+
+  const {
+    paired,
+    peerName,
+    canOffer,
+    canSelect,
+    dataOpen,
+    canChooseDirectory,
+    pendingFiles,
+    snapshot,
+    progress,
+    resumeRequest,
+    unfinishedRecords,
+    remoteResumeFiles
+  } = props;
+
+  const phase = resolveWorkspaceState({ paired, snapshot, progress, resumeRequest });
+
+  useEffect(() => {
+    setLocalError('');
+  }, [paired, snapshot?.batchId, phase]);
+
+  useEffect(() => {
+    if (props.workspaceError) setLocalError('');
+  }, [props.workspaceError]);
+
+  const runLockedAction = (action: () => void | Promise<void>, fallbackCode: string) =>
+    executeLockedWorkspaceAction(
+      actionLockRef,
+      action,
+      fallbackCode,
+      () => {
+        setLocalError('');
+        setBusyAction(true);
+      },
+      code => setLocalError(code),
+      () => setBusyAction(false)
+    );
+
+  const renderWorkspaceError = (errorCode: string) => {
+    if (!errorCode) return null;
+    const canDismiss = Boolean(props.onDismissWorkspaceError || localError);
+    return (
+      <div role="alert" className="error workspace-error-banner" data-error-code={errorCode}>
+        <span>{formatFriendlyError(errorCode)}</span>
+        {canDismiss && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setLocalError('');
+              props.onDismissWorkspaceError?.();
+            }}
+          >
+            Đã hiểu
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  if (phase === 'unpaired') {
+    const bannerError = props.resumeError || props.workspaceError;
+    return (
+      <section className="transfer-workspace-unpaired" aria-label="Khôi phục file tải dở">
+        <ResumeBanner
+          records={unfinishedRecords}
+          paired={false}
+          canResume={false}
+          busy={false}
+          error={bannerError}
+          onResume={props.onResumeRecord}
+          onDiscard={props.onDiscardRecord}
+          onDismissError={props.onDismissWorkspaceError}
+        />
+        {props.workspaceError && props.resumeError && props.workspaceError !== props.resumeError
+          ? renderWorkspaceError(props.workspaceError)
+          : null}
+      </section>
+    );
+  }
+
+  if (phase === 'resuming-sender' && resumeRequest) {
+    return (
+      <section className="transfer-workspace" aria-label="Lượt gửi file">
+        <ResumeSourcePrompt
+          record={resumeRequest}
+          disabled={!canOffer || !dataOpen || progress?.stage !== 'awaiting-consent'}
+          error={props.resumeError}
+          wrongFileName={props.wrongFileName}
+          onSelectAndResume={props.onSelectAndResume}
+          onReject={props.onRejectResume}
+        />
+      </section>
+    );
+  }
+
+  const activeWorkspaceError = localError || props.workspaceError;
+
+  if (phase === 'incoming-offer' && snapshot) {
+    const totalSize = snapshot.entries.reduce((acc, e) => acc + e.size, 0);
+    return (
+      <section className="card incoming-offer-card" data-testid="incoming-offer-card" aria-label="Lượt gửi file">
+        <div className="incoming-offer-header">
+          <span className="incoming-icon" aria-hidden="true">📥</span>
+          <div>
+            <h2>{`${peerName || 'Thiết bị kia'} muốn gửi ${snapshot.entries.length} file`}</h2>
+            <p className="incoming-meta">{`Tổng dung lượng: ${formatBytes(totalSize)}`}</p>
+          </div>
+        </div>
+        <ul className="incoming-preview-list">
+          {snapshot.entries.slice(0, 3).map(entry => (
+            <li key={entry.transferId}>
+              <span className="filename" data-testid="incoming-name">{entry.name}</span>
+              <small>{formatBytes(entry.size)}</small>
+            </li>
+          ))}
+          {snapshot.entries.length > 3 && (
+            <li className="incoming-more">{`+ ${snapshot.entries.length - 3} file khác...`}</li>
+          )}
+        </ul>
+        {!canChooseDirectory && totalSize > 524_288_000 && (
+          <p className="notice warning-notice">
+            ⚠️ Lượt này lớn hơn 500 MB trên trình duyệt không chọn thư mục trực tiếp. Hãy đảm bảo máy còn đủ bộ nhớ trống.
+          </p>
+        )}
+        {renderWorkspaceError(activeWorkspaceError)}
+        <div className="actions">
+          <button
+            type="button"
+            disabled={snapshot.stage === 'choosing-directory' || busyAction}
+            onClick={() => void runLockedAction(props.onAcceptBatch, 'BATCH_FAILED')}
+          >
+            {canChooseDirectory ? 'Chọn thư mục lưu & Nhận' : 'Nhận và tải về máy'}
+          </button>
+          <button type="button" className="secondary" onClick={props.onRejectBatch}>
+            Từ chối
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (phase === 'active') {
+    return (
+      <section className="transfer-workspace" aria-label="Lượt gửi file">
+        <ActiveTransferCard
+          snapshot={snapshot}
+          progress={progress}
+          fileName={props.fileName}
+          direction={props.direction}
+          peerName={peerName}
+          isPaused={props.isPaused}
+          canOffer={canOffer}
+          dataOpen={dataOpen}
+          canChooseDirectory={canChooseDirectory}
+          autoResumedNotice={props.autoResumedNotice}
+          errorCode={props.workspaceError}
+          onPause={props.onPause}
+          onContinue={props.onContinue}
+          onCancel={props.onCancel}
+          onPreview={props.onPreview}
+          onOpenFolder={props.onOpenFolder}
+          onRetrySave={props.onRetrySave}
+          onResumeQueue={props.onResumeQueue}
+          onStartNew={props.onStartNew}
+        />
+      </section>
+    );
+  }
+
+  return (
+    <section className="transfer-workspace" aria-label="Lượt gửi file">
+      <ResumeBanner
+        records={unfinishedRecords}
+        remoteFiles={remoteResumeFiles}
+        paired={true}
+        canResume={canOffer && dataOpen}
+        busy={busyAction}
+        error={props.resumeError}
+        onResume={props.onResumeRecord}
+        onDiscard={props.onDiscardRecord}
+        onDismissError={props.onDismissWorkspaceError}
+      />
+
+      <div className="workspace-tabs" role="tablist" aria-label="Chọn loại nội dung gửi">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'file'}
+          className={`workspace-tab ${tab === 'file' ? 'is-active' : ''}`}
+          onClick={() => setTab('file')}
+        >
+          📁 Gửi File
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'text'}
+          className={`workspace-tab ${tab === 'text' ? 'is-active' : ''}`}
+          onClick={() => setTab('text')}
+        >
+          💬 Gửi Tin nhắn
+        </button>
+      </div>
+
+      {renderWorkspaceError(activeWorkspaceError)}
+
+      {tab === 'file' ? (
+        <div className="card workspace-panel">
+          <DropZone
+            canOffer={canOffer}
+            canSelect={canSelect}
+            disabled={busyAction}
+            onFilesSelected={props.onFilesSelected}
+            pendingFiles={pendingFiles}
+            onRemovePendingFile={props.onRemovePendingFile}
+            onClearPendingFiles={props.onClearPendingFiles}
+            onSendBatch={() => runLockedAction(props.onSendBatch, 'BATCH_OFFER_FAILED')}
+          />
+          <TextShareCard
+            mode="toast"
+            onSend={props.onSendText}
+            lastReceivedText={props.lastReceivedText}
+            ready={canOffer && dataOpen}
+          />
+        </div>
+      ) : (
+        <TextShareCard
+          mode="tab"
+          onSend={props.onSendText}
+          lastReceivedText={props.lastReceivedText}
+          ready={canOffer && dataOpen}
+        />
+      )}
+    </section>
+  );
+}

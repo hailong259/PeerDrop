@@ -14,7 +14,38 @@ it('ConnectedPeerCard renders peer name, avatar, and correct status badge', () =
   expect(html).toContain('Máy của Alice');
   expect(html).toContain('data-testid="peer-label"');
   expect(html).toContain('data-testid="connection-state"');
-  expect(html).toContain('Đã kết nối');
+  expect(html).toContain('Sẵn sàng');
+});
+
+it('ConnectedPeerCard renders transferring status, simplified route badges, and retry button on failure', () => {
+  const transferringHtml = renderToString(React.createElement(ConnectedPeerCard, {
+    peerName: 'Máy của Alice',
+    connectionState: 'connected',
+    isTransferring: true,
+    routeType: 'LAN',
+  }));
+  expect(transferringHtml).toContain('Đang truyền dữ liệu');
+  expect(transferringHtml).toContain('Wi-Fi cùng mạng');
+
+  const p2pHtml = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'connected',
+    routeType: 'P2P',
+  }));
+  expect(p2pHtml).toContain('Internet P2P');
+
+  const turnHtml = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'connected',
+    routeType: 'TURN',
+  }));
+  expect(turnHtml).toContain('Qua máy chủ trung gian (tối đa 300 MB)');
+
+  const failedHtml = renderToString(React.createElement(ConnectedPeerCard, {
+    connectionState: 'failed',
+    isOwner: true,
+    canOffer: true,
+    onRetry: () => {},
+  }));
+  expect(failedHtml).toContain('Thử lại kết nối trực tiếp');
 });
 
 it('ConnectedPeerCard renders reconnecting countdown when recovering', () => {
@@ -73,6 +104,40 @@ it('DropZone keeps file input enabled when canSelect is true even if canOffer is
   expect(inputMatch?.[0]).not.toContain('disabled');
   const buttonMatch = html.match(/<button[^>]*data-testid="send-batch"[^>]*>/);
   expect(buttonMatch?.[0]).toContain('disabled');
+});
+
+it('DropZone renders compact staged view, clear/remove actions, and disables input when canSelect is false', () => {
+  const f1 = new File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
+  const f2 = new File(['abcdef'], 'video.mp4', { type: 'video/mp4' });
+  const stagedHtml = renderToString(React.createElement(DropZone, {
+    canOffer: true,
+    canSelect: true,
+    onFilesSelected: () => {},
+    pendingFiles: [f1, f2],
+    onRemovePendingFile: () => {},
+    onClearPendingFiles: () => {},
+    onSendBatch: async () => {},
+  }));
+  expect(stagedHtml).toContain('dropzone-compact');
+  expect(stagedHtml).toContain('Đã chọn 2 file');
+  expect(stagedHtml).toContain('photo.jpg');
+  expect(stagedHtml).toContain('video.mp4');
+  expect(stagedHtml).toContain('aria-label="Xóa photo.jpg"');
+  expect(stagedHtml).toContain('aria-label="Xóa video.mp4"');
+  expect(stagedHtml).toContain('Xóa danh sách');
+  expect(stagedHtml).toContain('Gửi 2 file ngay');
+  const sendMatch = stagedHtml.match(/<button[^>]*data-testid="send-batch"[^>]*>/);
+  expect(sendMatch?.[0]).not.toContain('disabled');
+
+  const disabledInputHtml = renderToString(React.createElement(DropZone, {
+    canOffer: true,
+    canSelect: false,
+    onFilesSelected: () => {},
+    pendingFiles: [f1],
+  }));
+  expect(disabledInputHtml).toContain('dropzone-disabled');
+  const disabledInputMatch = disabledInputHtml.match(/<input[^>]*type="file"[^>]*>/);
+  expect(disabledInputMatch?.[0]).toContain('disabled');
 });
 
 it('TransferFeed renders batch progress and entries', () => {
