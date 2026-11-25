@@ -5,7 +5,7 @@ import type {StoragePort,TransferRecord} from '../storage/storage-types';
 import {batchKvStore} from '../storage/batch-kv';
 import {createBatchController,type BatchDependencies} from './batch-controller';
 import type {BatchSnapshot} from './batch-types';
-import type {TransferProgress} from './protocol-types';
+import type {ResumeAvailableEntry,TransferProgress} from './protocol-types';
 import type {TextMessage} from './text-protocol';
 import {createTransferController,type TransferController} from './transfer-controller';
 
@@ -28,17 +28,43 @@ interface SessionDependencies {
   onProtocolUnavailable?:(code:string)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
+  onResumeAvailable?:(files:ResumeAvailableEntry[])=>void;
+  onContinueInterrupted?:(transferId:string)=>void;
 }
 
 export function createBatchTransferSession(deps:SessionDependencies){
   let engine:TransferController;
+  let savedBatchId:string|null=null;
   const batch=createBatchController({
     epoch:deps.epoch,identity:deps.identity,
     send:message=>engine.sendBatch(message),maxMessageBytes:()=>engine.protocolMessageLimit,
     waitForProtocol:()=>engine.waitForProtocol(),canAuthorize:deps.canAuthorize,
     authorizeBatchOffer:deps.authorizeBatch,
-    chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,onState:deps.onBatchState,
+    chooseDirectory:deps.chooseDirectory,canChooseDirectory:deps.canChooseDirectory,
+    onState:snapshot=>{
+      if(snapshot.stage==='transferring'&&snapshot.currentIndex===0&&savedBatchId!==snapshot.batchId){
+        savedBatchId=snapshot.batchId;
+        void batchKvStore.saveBatchSession({
+          batchId:snapshot.batchId,
+          role:snapshot.direction==='send'?'sender':'receiver',
+          folderName:snapshot.folderName,
+          completedIndices:snapshot.entries
+            .map((e,idx)=>(e.stage==='saved'?idx:-1))
+            .filter(idx=>idx>=0),
+          files:snapshot.entries.map((e,index)=>({
+            index,
+            transferId:e.transferId,
+            name:e.name,
+            size:e.size,
+            status:e.stage==='saved'?'saved':e.stage==='failed'?'failed':e.stage==='transferring'?'transferring':'pending'
+          })),
+          updatedAt:Date.now()
+        }).catch(()=>{});
+      }
+      deps.onBatchState?.(snapshot);
+    },
     onResumeSaveError:deps.onResumeSaveError,onResumeSaved:deps.onResumeSaved,
+    onContinueInterrupted:deps.onContinueInterrupted,
     getRoute:deps.getRoute,
     allowMobileFallback:true,
     file:{
@@ -48,11 +74,11 @@ export function createBatchTransferSession(deps:SessionDependencies){
       async save(id,directory,signal){
         const record=await deps.storage.get(id);
         if(!record)throw new Error('PARTIAL_FILE_MISSING');
-        const outcome=await exportVerifiedFile(record,deps.storage,signal,directoryDestination(directory));
-        if(outcome.kind!=='saved')throw new Error(outcome.kind==='failed'?outcome.code:'EXPORT_CANCELLED');
+        const outcome=await exportVerifiedFile(record,deps.storage,signal,directory?directoryDestination(directory):null);
+        if(outcome.kind!=='saved'&&outcome.kind!=='download-started')throw new Error(outcome.kind==='failed'?outcome.code:'EXPORT_CANCELLED');
         const savedName=(await deps.storage.get(id))?.savedFileName??record.manifest.name;
         const currentBatch=batch.snapshot;
-        if(currentBatch){
+        if(currentBatch&&!['done','cancelled','rejected'].includes(currentBatch.stage)&&currentBatch.entries[currentBatch.currentIndex]?.transferId===id){
           void batchKvStore.markFileCompleted(currentBatch.batchId,currentBatch.currentIndex).catch(()=>{});
         }
         return savedName;
@@ -84,7 +110,8 @@ export function createBatchTransferSession(deps:SessionDependencies){
       })().catch(()=>{try{engine.reject(manifest.transferId,'DIRECTORY_PERMISSION_DENIED');}catch{}});
     },
     onProgress:progress=>{batch.onFileProgress(progress);deps.onProgress?.(progress);},
-    onResumeOffer:record=>{batch.onResumeOffer(record);deps.onResumeOffer?.(record);}
+    onResumeOffer:record=>{batch.onResumeOffer(record);deps.onResumeOffer?.(record);},
+    onResumeAvailable:deps.onResumeAvailable
   });
   return {batch,engine,dispose:()=>{batch.dispose();engine.dispose();}};
 }

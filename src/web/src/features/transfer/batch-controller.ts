@@ -21,7 +21,7 @@ interface Batch {
 interface BatchFilePort {
   start:(file:File,transferId:string)=>Promise<void>;
   cancel:(transferId:string,keepPartial:boolean)=>Promise<void>;
-  save:(transferId:string,directory:FileSystemDirectoryHandle,signal:AbortSignal)=>Promise<string>;
+  save:(transferId:string,directory:FileSystemDirectoryHandle|undefined,signal:AbortSignal)=>Promise<string>;
   requestResume:(record:TransferRecord)=>Promise<void>;
 }
 
@@ -41,6 +41,7 @@ export interface BatchDependencies {
   onState?:(snapshot:BatchSnapshot)=>void;
   onResumeSaveError?:(code:string)=>void;
   onResumeSaved?:(transferId:string)=>void;
+  onContinueInterrupted?:(transferId:string)=>void;
   getRoute?:()=>'LAN'|'P2P'|'TURN';
   allowMobileFallback?:boolean;
   file?:BatchFilePort;
@@ -64,7 +65,7 @@ export class BatchController {
   private readonly now:()=>number;
   private readonly id:()=>string;
   private pendingPermit?:{offer:Offer;timer:Timer};
-  private resume?:{id:string;directory?:FileSystemDirectoryHandle;saving?:AbortController};
+  private resume?:{id:string;directory?:FileSystemDirectoryHandle;mobileFallback?:boolean;saving?:AbortController};
   private pendingMultipart?:{batchId:string;permitId:string;totalFiles:number;totalBytes:number;partsCount:number;parts:Map<number,BatchEntry[]>};
   private isPausedState = false;
   private pendingExports = 0;
@@ -201,11 +202,15 @@ export class BatchController {
         this.startNext(batch);
       }
       if(batch.view.direction==='receive'&&batch.view.stage==='stopped'
-        &&(message.index===undefined||message.index===batch.view.currentIndex)&&batch.directory&&this.deps.canAuthorize()){
+        &&(message.index===undefined||message.index===batch.view.currentIndex)&&(batch.directory||this.deps.allowMobileFallback)&&this.deps.canAuthorize()){
         batch.holdQueue=false;
         batch.view.stage='transferring';
         delete batch.view.reason;
         this.publish(batch);
+        const currentEntry=batch.view.entries[batch.view.currentIndex];
+        if(currentEntry?.progress&&currentEntry.progress.durableOffset>0&&currentEntry.progress.stage!=='verified'){
+          this.deps.onContinueInterrupted?.(currentEntry.transferId);
+        }
       }
     }
     if(message.type==='BATCH_DONE'&&batch.view.direction==='receive'
@@ -352,7 +357,7 @@ export class BatchController {
 
   onFileProgress(progress:TransferProgress):void{
     const resume=this.resume;
-    if(resume?.id===progress.transferId&&resume.directory){
+    if(resume?.id===progress.transferId&&(resume.directory||resume.mobileFallback)){
       if(progress.stage==='verified'&&!resume.saving)void this.saveResumed(resume);
       else if(progress.stage==='failed'||progress.stage==='cancelled')this.resume=undefined;
       return;
@@ -477,14 +482,17 @@ export class BatchController {
     this.requireAuthority();
     const index=batch.view.currentIndex,entry=batch.view.entries[index];
     if(!entry||entry.progress?.stage==='verified')return;
-    if(entry.progress&&entry.progress.durableOffset>0)throw new Error('CURRENT_FILE_RESUME_REQUIRED');
     this.deps.send({type:'BATCH_CONTINUE',epoch:this.deps.epoch,batchId:batch.view.batchId,index});
     batch.holdQueue=false;
     batch.view.stage='transferring';
-    entry.stage='queued';
     delete batch.view.reason;
-    this.publish(batch);
-    this.startNext(batch);
+    if(!entry.progress||entry.progress.durableOffset===0){
+      entry.stage='queued';
+      this.publish(batch);
+      this.startNext(batch);
+    }else{
+      this.publish(batch);
+    }
   }
 
   async retrySave(){
@@ -502,26 +510,47 @@ export class BatchController {
   async resumeRecord(record:TransferRecord){
     this.requireAuthority();
     if(this.closed||this.resume||!this.deps.file)throw new Error('BATCH_BUSY');
-    if(!this.deps.canChooseDirectory())throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
+    const canPick=this.deps.canChooseDirectory();
+    if(!canPick&&!this.deps.allowMobileFallback)throw new Error('DIRECTORY_PICKER_UNSUPPORTED');
     const batch=this.batch;
-    const withinBatch=!!batch&&batch.view.direction==='receive'&&batch.view.stage==='stopped'
-      &&batch.view.entries[batch.view.currentIndex]?.transferId===record.manifest.transferId;
+    const currentEntry=batch?.view.entries[batch.view.currentIndex];
+    const withinBatch=!!batch&&batch.view.direction==='receive'
+      &&(batch.view.stage==='stopped'||batch.view.stage==='transferring')
+      &&currentEntry?.transferId===record.manifest.transferId
+      &&!['verified','saving','saved'].includes(currentEntry.stage);
     if(this.busy()&&!withinBatch)throw new Error('BATCH_BUSY');
     const resume:NonNullable<BatchController['resume']>={id:record.manifest.transferId};
     this.resume=resume;
     try{
-      const directory=await this.deps.chooseDirectory();
-      if(this.closed||this.resume!==resume||!directory){if(this.resume===resume)this.resume=undefined;return;}
+      let directory:FileSystemDirectoryHandle|null=null;
+      if(withinBatch&&batch.directory&&batch.view.reason!=='DIRECTORY_PERMISSION_DENIED'){
+        const query=Reflect.get(batch.directory,'queryPermission') as ((opts:{mode:'readwrite'})=>Promise<PermissionState>)|undefined;
+        if(!query||(await query.call(batch.directory,{mode:'readwrite'}))==='granted'){
+          directory=batch.directory;
+        }
+      }
+      if(!directory&&canPick){
+        directory=await this.deps.chooseDirectory();
+      }
+      if(this.closed||this.resume!==resume||(canPick&&!directory)){if(this.resume===resume)this.resume=undefined;return;}
       this.requireAuthority();
       if(withinBatch){
-        if(!this.current(batch,'stopped'))throw new Error('BATCH_BUSY');
+        if(!this.current(batch,'stopped')&&!this.current(batch,'transferring'))throw new Error('BATCH_BUSY');
         this.resume=undefined;
-        batch.directory=directory;
-        batch.view.folderName=directory.name;
+        if(directory){
+          batch.directory=directory;
+          batch.view.folderName=directory.name;
+        }else{
+          batch.view.folderName='Bộ nhớ thiết bị (OPFS)';
+        }
         batch.view.stage='transferring';
         delete batch.view.reason;
         this.publish(batch);
-      }else resume.directory=directory;
+      }else if(directory){
+        resume.directory=directory;
+      }else{
+        resume.mobileFallback=true;
+      }
       await this.deps.file.requestResume(record);
     }catch(error){
       if(this.resume===resume)this.resume=undefined;
@@ -540,7 +569,7 @@ export class BatchController {
   }
 
   private async saveResumed(resume:NonNullable<BatchController['resume']>){
-    if(!resume.directory||!this.deps.file)return;
+    if((!resume.directory&&!resume.mobileFallback)||!this.deps.file)return;
     const abort=new AbortController();
     resume.saving=abort;
     try{
