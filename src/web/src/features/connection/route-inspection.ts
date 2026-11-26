@@ -4,7 +4,11 @@ const LAN_RTT_THRESHOLD_SECONDS = 0.03;
 
 function normalizeAddress(address: unknown): string {
   if (typeof address !== 'string') return '';
-  const stripped = address.trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const stripped = address
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0]
+    .toLowerCase();
   return stripped.startsWith('::ffff:') ? stripped.slice(7) : stripped;
 }
 
@@ -28,7 +32,9 @@ function isLocalAddress(address: unknown): boolean {
 }
 
 function hasExplicitAddress(cand: any): boolean {
-  return Boolean(normalizeAddress(cand?.address ?? cand?.ip) || normalizeAddress(cand?.relatedAddress));
+  return Boolean(
+    normalizeAddress(cand?.address ?? cand?.ip) || normalizeAddress(cand?.relatedAddress)
+  );
 }
 
 function isDirectLocalCandidate(cand: any): boolean {
@@ -48,10 +54,18 @@ function isLanCandidatePair(localCand: any, remoteCand: any): boolean {
     const remoteAddr = normalizeAddress(remoteCand.address ?? remoteCand.ip);
     if (!remoteAddr || isLocalAddress(remoteAddr)) return true;
   }
-  if (isDirectLocalCandidate(localCand) && remoteCand.candidateType === 'prflx' && !hasExplicitAddress(remoteCand)) {
+  if (
+    isDirectLocalCandidate(localCand) &&
+    remoteCand.candidateType === 'prflx' &&
+    !hasExplicitAddress(remoteCand)
+  ) {
     return true;
   }
-  if (isDirectLocalCandidate(remoteCand) && localCand.candidateType === 'prflx' && !hasExplicitAddress(localCand)) {
+  if (
+    isDirectLocalCandidate(remoteCand) &&
+    localCand.candidateType === 'prflx' &&
+    !hasExplicitAddress(localCand)
+  ) {
     return true;
   }
   return false;
@@ -128,7 +142,12 @@ export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<Con
       return 'LAN';
     }
     const rtt = selectedPair.currentRoundTripTime;
-    if (typeof rtt === 'number' && Number.isFinite(rtt) && rtt >= 0 && rtt <= LAN_RTT_THRESHOLD_SECONDS) {
+    if (
+      typeof rtt === 'number' &&
+      Number.isFinite(rtt) &&
+      rtt >= 0 &&
+      rtt <= LAN_RTT_THRESHOLD_SECONDS
+    ) {
       if (isDirectLocalCandidate(localCand) || isDirectLocalCandidate(remoteCand) || rtt <= 0.015) {
         return 'LAN';
       }

@@ -1,6 +1,9 @@
-const SAFE_MIME_REGEX = /^(image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|wav|ogg|mp4|aac)|application\/pdf|text\/plain)/i;
-const DANGEROUS_EXT_REGEX = /\.(exe|bat|cmd|sh|apk|msi|dll|com|ps1|vbs|jar|scr|bin|app|dmg|iso|vbe|wsf|cpl)$/i;
-const SAFE_EXT_REGEX = /\.(png|jpe?g|gif|webp|avif|svg|mp4|webm|mp3|wav|ogg|m4a|aac|pdf|txt|log|md|json|csv)$/i;
+const SAFE_MIME_REGEX =
+  /^(image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|wav|ogg|mp4|aac)|application\/pdf|text\/plain)/i;
+const DANGEROUS_EXT_REGEX =
+  /\.(exe|bat|cmd|sh|apk|msi|dll|com|ps1|vbs|jar|scr|bin|app|dmg|iso|vbe|wsf|cpl)$/i;
+const SAFE_EXT_REGEX =
+  /\.(png|jpe?g|gif|webp|avif|svg|mp4|webm|mp3|wav|ogg|m4a|aac|pdf|txt|log|md|json|csv)$/i;
 
 export function canPreviewMedia(mimeType: string, fileName: string): boolean {
   if (DANGEROUS_EXT_REGEX.test(fileName)) {
@@ -21,7 +24,8 @@ export function getPreviewCategory(mimeType: string, fileName: string): PreviewC
   if (!canPreviewMedia(mimeType, fileName)) return null;
   const lowerMime = mimeType.toLowerCase();
   const lowerName = fileName.toLowerCase();
-  if (lowerMime.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(lowerName)) return 'image';
+  if (lowerMime.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(lowerName))
+    return 'image';
   if (lowerMime.startsWith('video/') || /\.(mp4|webm)$/i.test(lowerName)) return 'video';
   if (lowerMime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac)$/i.test(lowerName)) return 'audio';
   if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';

@@ -1,29 +1,95 @@
 # PeerDrop
 
-PeerDrop transfers files directly between two approved browsers over a native WebRTC DataChannel. Invite the second device with a QR code or link. A batch contains up to 32 files and transfers them in order after the receiver chooses a writable directory. The app verifies each file with SHA-256 before confirming it was saved. A healthy file already transferring can finish when signaling expires or restarts.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](global.json)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB)](src/web/package.json)
 
-The connection uses local ICE candidates and optional STUN servers. Failed direct connectivity produces an error. Available browser storage and foreground operation affect the file sizes each device can receive.
+PeerDrop transfers files and text directly between two paired browsers over native WebRTC `RTCDataChannel`s—with zero server-side file storage, SHA-256 integrity verification, and crash-safe resume.
 
-- [Architecture](docs/architecture/peerdrop-architecture.md)
-- [Local runbook and automated gates](docs/development/local-runbook.md)
-- [Measured acceptance](docs/validation/batch-transfer-acceptance.md)
-- [Implementation decisions and tradeoffs](docs/development/implementation-decisions.md)
-- [Batch transfer design](docs/superpowers/specs/2026-11-18-peerdrop-batch-transfer-design.md)
-- [Implementation plan](docs/superpowers/plans/2026-11-18-peerdrop-batch-transfer.md)
+## Key Features
 
-## Run with Compose
+- **Direct Peer-to-Peer Transfer**: File bytes and text snippets travel directly between peers over DTLS-encrypted WebRTC DataChannels.
+- **QR Code & 5-Character Pairing**: Invite a second device via QR code, invitation link, or 5-character code (with optional quick-pair mode).
+- **Ordered Batch Transfers**: Send batches of up to 1,024 files sequentially with unified progress, speed/ETA telemetry, pause/cancel, and inline media preview.
+- **Durable Storage & 2-Tier Auto-Resume**: Blocks are verified incrementally with SHA-256 inside a Web Worker, persisted to OPFS, and automatically resumed across transient WebRTC/tab reconnects or manual re-selection.
+- **Direct Folder Export & Browser Fallback**: Streams verified files to a user-selected local folder via the File System Access API (with browser download fallback when directory picking is unavailable).
+- **Resilient Signaling**: ASP.NET Core SignalR control plane with keepalive/reconnect recovery, single-use transfer permits, strict `PublicOrigin` + CSRF protection, and optional STUN/TURN support.
+- **Bilingual UI**: Built-in English (default) and Vietnamese (`EN / VI`) localization with Light, Dark, and System themes.
+
+## Architecture Overview
+
+```text
+Browser A (Sender) ──[HTTPS/SignalR: Pairing, SDP/ICE, Permits]──▶ ASP.NET Core Server
+        ▲                                                                   │
+        │                                                                   ▼
+        └────────[WebRTC DTLS DataChannel: Binary Chunks & Control]──── Browser B (Receiver)
+```
+
+- **Control Plane (`src/server`)**: Ephemeral actor authentication, session lifecycle, SignalR signaling hub (`/hubs/peer`), STUN/TURN configuration, and health/diagnostic endpoints (`/health/ready`, `/health/diag`).
+- **Data Plane (`src/web`)**: React 19 + TypeScript client implementing WebRTC negotiation, block-level SHA-256 framing, OPFS durable journaling, and File System Access directory export.
+
+See [docs/architecture/peerdrop-architecture.md](docs/architecture/peerdrop-architecture.md) for the full architecture specification.
+
+## Quick Start
+
+### Run with Docker Compose
 
 ```sh
 docker compose up --build
 ```
 
-Open `http://localhost:8080`. To invite a second device, set `PeerDrop__PublicOrigin` to the address and port it can reach. That origin determines the link and QR code. Set `PEERDROP_HOST_PORT` if you choose a different published port. See the [runbook](docs/development/local-runbook.md) for LAN access, optional HTTPS and browser requirements for receiving files.
+Open `http://localhost:8080`. To invite a second device on your LAN or behind a reverse proxy, set `PeerDrop__PublicOrigin` to the reachable origin (which controls invitation links, QR codes, and host/CSRF validation):
 
-## Automated verification
+```sh
+PeerDrop__PublicOrigin=http://192.168.1.10:8080 docker compose up --build
+```
+
+Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), STUN/TURN configuration, and reverse-proxy setup.
+
+### Local Development
+
+Prerequisites: **Node.js 22+**, **.NET 10 SDK** (see [global.json](global.json)), and **PowerShell 7 (`pwsh`)**.
 
 ```powershell
+npm ci
+pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx
+pwsh -NoProfile -NonInteractive -File scripts/Start-Local.ps1
+```
+
+The Vite frontend runs at `http://localhost:5173` and proxies `/api`, `/health`, and `/hubs` to the ASP.NET Core backend at `http://127.0.0.1:5080`.
+
+## Verification
+
+### Fast Frontend Checks
+
+```sh
+npm run lint
+npm run format:check
+npm run typecheck
+npm run test:unit
+npm run build
+```
+
+### Containerized Acceptance Gates
+
+Requires Docker Desktop (Linux containers), PowerShell 7, Node/npm, and Git:
+
+```powershell
+pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Unit
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer All
 pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 ```
 
-Requires PowerShell 7, Node/npm, Git and Docker Desktop in Linux-container mode. The runner provisions isolated TLS, services and persistent browser profiles automatically. Chromium/WebKit desktop and mobile-emulated results describe the reported runner; physical Android/iOS, native OS Files dialogs and Internet NAT traversal are outside this phase's measurements.
+## Documentation
+
+- [Documentation Index](docs/README.md)
+- [System Architecture](docs/architecture/peerdrop-architecture.md)
+- [Local Runbook & Verification Gates](docs/development/local-runbook.md)
+- [Local SDK & HTTPS Setup](docs/development/local-https.md)
+- [Implementation Decisions](docs/development/implementation-decisions.md)
+
+## Contributing & Security
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
+- Report security issues privately as described in [SECURITY.md](SECURITY.md).
+- Licensed under the [MIT License](LICENSE).

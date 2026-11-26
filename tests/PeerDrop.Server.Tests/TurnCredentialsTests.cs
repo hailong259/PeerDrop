@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using PeerDrop.Server.Features.Turn;
@@ -5,9 +6,11 @@ using Xunit;
 
 namespace PeerDrop.Server.Tests;
 
+[Trait("Layer", "Unit")]
 public sealed class TurnCredentialsTests
 {
     [Fact]
+    [SuppressMessage("Security", "CA5350:Do Not Use Weak Cryptographic Algorithms", Justification = "Verifies TURN REST API HMAC-SHA1 credential format.")]
     public void GenerateCredentials_creates_valid_hmac_sha1_token()
     {
         var secret = "test_secret_123";

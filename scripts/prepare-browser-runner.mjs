@@ -8,7 +8,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const version = '10.0.115';
 const expectedHash = '01bf048cf0495a7ce76be07b9623d385c9d9f172237d0267ded25c31f4b19604d74f1d328d0ee5fe6bcfb23cb20c41fb072c9b84fce6582c20edb1e3d93ea012';
-const context = path.join(root, '.superpowers/runner-cache/docker');
+const context = path.join(root, '.cache/runner/docker');
 await fs.mkdir(context, { recursive: true });
 const target = path.join(context, 'dotnet-sdk.tar.gz');
 async function hash(file) {
@@ -17,7 +17,7 @@ async function hash(file) {
   return digest.digest('hex');
 }
 if (await hash(target).catch(() => '') !== expectedHash) {
-  const prior = path.join(root, '.superpowers/downloads/dotnet-sdk-linux.tar.gz');
+  const prior = path.join(root, '.cache/downloads/dotnet-sdk-linux.tar.gz');
   if (await hash(prior).catch(() => '') === expectedHash) await fs.copyFile(prior, target);
   else {
     const response = await fetch('https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json');

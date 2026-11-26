@@ -1,5 +1,5 @@
-import {describe,it,expect,beforeEach,afterEach,vi} from 'vitest';
-import {BatchKvStore,BATCH_SESSION_TTL_MS,type StoredBatchSession} from './batch-kv';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { BatchKvStore, BATCH_SESSION_TTL_MS, type StoredBatchSession } from './batch-kv';
 
 describe('BatchKvStore', () => {
   beforeEach(() => {
@@ -17,10 +17,10 @@ describe('BatchKvStore', () => {
       folderName: 'Downloads/Photos',
       completedIndices: [],
       files: [
-        {index: 0, transferId: 't-0', name: 'photo1.jpg', size: 1000, status: 'pending'},
-        {index: 1, transferId: 't-1', name: 'photo2.jpg', size: 2000, status: 'pending'},
+        { index: 0, transferId: 't-0', name: 'photo1.jpg', size: 1000, status: 'pending' },
+        { index: 1, transferId: 't-1', name: 'photo2.jpg', size: 2000, status: 'pending' }
       ],
-      updatedAt: Date.now(),
+      updatedAt: Date.now()
     };
 
     await store.saveBatchSession(session);
@@ -38,10 +38,10 @@ describe('BatchKvStore', () => {
       role: 'receiver',
       completedIndices: [],
       files: [
-        {index: 0, transferId: 't-0', name: 'doc1.pdf', size: 1000, status: 'pending'},
-        {index: 1, transferId: 't-1', name: 'doc2.pdf', size: 2000, status: 'pending'},
+        { index: 0, transferId: 't-0', name: 'doc1.pdf', size: 1000, status: 'pending' },
+        { index: 1, transferId: 't-1', name: 'doc2.pdf', size: 2000, status: 'pending' }
       ],
-      updatedAt: Date.now(),
+      updatedAt: Date.now()
     };
 
     await store.saveBatchSession(session);
@@ -59,8 +59,8 @@ describe('BatchKvStore', () => {
       batchId: 'batch-expired',
       role: 'receiver',
       completedIndices: [0],
-      files: [{index: 0, transferId: 't-0', name: 'old.txt', size: 100, status: 'saved'}],
-      updatedAt: Date.now(),
+      files: [{ index: 0, transferId: 't-0', name: 'old.txt', size: 100, status: 'saved' }],
+      updatedAt: Date.now()
     };
 
     await store.saveBatchSession(session);
@@ -83,7 +83,7 @@ describe('BatchKvStore', () => {
       role: 'receiver',
       completedIndices: [],
       files: [],
-      updatedAt: Date.now(),
+      updatedAt: Date.now()
     };
 
     await store.saveBatchSession(session);

@@ -3,7 +3,8 @@ export interface PreflightResult {
   zeroByteFiles: File[];
 }
 
-const CLOUD_MEDIA_EXTENSIONS = /\.(jpe?g|png|gif|webp|heic|heif|mov|mp4|m4v|dng|raw|cr2|nef|zip|pdf)$/i;
+const CLOUD_MEDIA_EXTENSIONS =
+  /\.(jpe?g|png|gif|webp|heic|heif|mov|mp4|m4v|dng|raw|cr2|nef|zip|pdf)$/i;
 
 export function isCloudStub(file: File): boolean {
   if (file.size !== 0) return false;

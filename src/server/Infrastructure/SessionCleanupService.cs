@@ -3,8 +3,15 @@ using PeerDrop.Server.Features.Signaling;
 
 namespace PeerDrop.Server.Infrastructure;
 
-public sealed class SessionCleanupService(SessionRegistry sessions, SignalRConnections connections, TimeProvider clock, ILogger<SessionCleanupService> logger) : BackgroundService
+public sealed partial class SessionCleanupService(
+    SessionRegistry sessions,
+    SignalRConnections connections,
+    TimeProvider clock,
+    ILogger<SessionCleanupService> logger) : BackgroundService
 {
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification timed out during cleanup")]
+    private static partial void LogCleanupTimeout(ILogger logger);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20), clock);
@@ -13,10 +20,18 @@ public sealed class SessionCleanupService(SessionRegistry sessions, SignalRConne
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
                 sessions.SweepExpired();
-                try { await connections.SweepAsync(); }
-                catch (TimeoutException) { logger.LogWarning("Control notification timed out during cleanup"); }
+                try
+                {
+                    await connections.SweepAsync();
+                }
+                catch (TimeoutException)
+                {
+                    LogCleanupTimeout(logger);
+                }
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
     }
 }

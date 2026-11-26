@@ -1,5 +1,5 @@
-import {describe, it, expect} from 'vitest';
-import {computeFastFingerprint} from '../../src/features/transfer/fingerprint';
+import { describe, it, expect } from 'vitest';
+import { computeFastFingerprint } from '../../src/features/transfer/fingerprint';
 
 describe('Fast Fingerprint', () => {
   it('computes consistent fingerprint for empty blob', async () => {
@@ -33,7 +33,12 @@ describe('Fast Fingerprint', () => {
     const fp2Mb = await computeFastFingerprint(boundaryBlob, 'boundary.bin', twoMb, 1000);
     expect(fp2Mb).toHaveLength(64);
 
-    const fp2MbPlusOne = await computeFastFingerprint(boundaryBlob, 'boundary.bin', twoMb + 1, 1000);
+    const fp2MbPlusOne = await computeFastFingerprint(
+      boundaryBlob,
+      'boundary.bin',
+      twoMb + 1,
+      1000
+    );
     expect(fp2MbPlusOne).toHaveLength(64);
     expect(fp2Mb).not.toBe(fp2MbPlusOne);
   });
@@ -41,8 +46,8 @@ describe('Fast Fingerprint', () => {
   it('computes fingerprint for file > 2MB using head and tail slices', async () => {
     const size = 3 * 1024 * 1024; // 3MB
     const buffer = new Uint8Array(size);
-    buffer[0] = 0xAA;
-    buffer[size - 1] = 0xBB;
+    buffer[0] = 0xaa;
+    buffer[size - 1] = 0xbb;
     const blob = new Blob([buffer]);
 
     const fp = await computeFastFingerprint(blob, 'large.bin', size, 1000);
@@ -50,14 +55,24 @@ describe('Fast Fingerprint', () => {
 
     // Modify head byte -> fingerprint must change
     const bufferHeadChanged = new Uint8Array(buffer);
-    bufferHeadChanged[0] = 0xCC;
-    const fpHead = await computeFastFingerprint(new Blob([bufferHeadChanged]), 'large.bin', size, 1000);
+    bufferHeadChanged[0] = 0xcc;
+    const fpHead = await computeFastFingerprint(
+      new Blob([bufferHeadChanged]),
+      'large.bin',
+      size,
+      1000
+    );
     expect(fp).not.toBe(fpHead);
 
     // Modify tail byte -> fingerprint must change
     const bufferTailChanged = new Uint8Array(buffer);
-    bufferTailChanged[size - 1] = 0xDD;
-    const fpTail = await computeFastFingerprint(new Blob([bufferTailChanged]), 'large.bin', size, 1000);
+    bufferTailChanged[size - 1] = 0xdd;
+    const fpTail = await computeFastFingerprint(
+      new Blob([bufferTailChanged]),
+      'large.bin',
+      size,
+      1000
+    );
     expect(fp).not.toBe(fpTail);
 
     // Latency benchmark: must complete in under 50ms in test environment

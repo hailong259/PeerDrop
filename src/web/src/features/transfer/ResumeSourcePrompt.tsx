@@ -1,4 +1,5 @@
 import { useEffect, useState, type DragEvent } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import type { TransferRecord } from '../storage/storage-types';
 import { formatBytes } from './progress';
 import { clampedResumePercent, formatFriendlyError } from './resume-errors';
@@ -20,6 +21,7 @@ export function ResumeSourcePrompt({
   onSelectAndResume,
   onReject
 }: Props) {
+  const { locale, t, format } = useI18n();
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -40,7 +42,9 @@ export function ResumeSourcePrompt({
     try {
       await onSelectAndResume(file);
     } catch (failure) {
-      setLocalError(failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED');
+      setLocalError(
+        failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -53,28 +57,42 @@ export function ResumeSourcePrompt({
   };
 
   return (
-    <section className="card resume-source-card" data-testid="resume-source-request" aria-label="Yêu cầu chọn lại file nguồn">
+    <section
+      className="card resume-source-card"
+      data-testid="resume-source-request"
+      aria-label={t.resumePrompt.regionAria}
+    >
       <div className="resume-source-header">
-        <span className="resume-source-eyebrow">🔁 Chọn lại file để gửi tiếp</span>
-        <h2 className="filename">{`${record.manifest.name} (${formatBytes(record.manifest.size)})`}</h2>
+        <span className="resume-source-eyebrow">{t.resumePrompt.eyebrow}</span>
+        <h2 className="filename">{`${record.manifest.name} (${formatBytes(record.manifest.size, locale)})`}</h2>
         <p className="resume-source-desc">
-          Máy kia đã nhận được <strong>{`${pct}%`}</strong> từ lần trước. Bạn chỉ cần chọn lại đúng file này — hệ thống sẽ tự kiểm tra và gửi tiếp <strong>{`${remainingPct}% còn lại`}</strong> ngay.
+          {t.resumePrompt.descBeforePct}
+          <strong>{`${pct}%`}</strong>
+          {t.resumePrompt.descMiddle}
+          <strong>{format(t.resumePrompt.descRemaining, { percent: remainingPct })}</strong>.
         </p>
       </div>
 
       {activeError && (
         <p role="alert" className="error" data-error-code={activeError}>
-          {formatFriendlyError(activeError, {
-            wrongFileName,
-            expectedName: record.manifest.name,
-            expectedSize: record.manifest.size
-          })}
+          {formatFriendlyError(
+            activeError,
+            {
+              wrongFileName,
+              expectedName: record.manifest.name,
+              expectedSize: record.manifest.size
+            },
+            locale
+          )}
         </p>
       )}
 
       <label
         className={`resume-drop-picker ${dragging ? 'dropzone-active' : ''} ${isDisabled ? 'dropzone-disabled' : ''}`}
-        onDragOver={e => { e.preventDefault(); if (!isDisabled) setDragging(true); }}
+        onDragOver={e => {
+          e.preventDefault();
+          if (!isDisabled) setDragging(true);
+        }}
         onDragLeave={e => {
           e.preventDefault();
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -84,26 +102,32 @@ export function ResumeSourcePrompt({
         onDrop={handleDrop}
       >
         <span className="resume-drop-title">
-          {submitting ? 'Đang kiểm tra file để tiếp tục...' : `📂 Bấm để chọn lại “${record.manifest.name}”`}
+          {submitting
+            ? t.resumePrompt.checking
+            : format(t.resumePrompt.pickButton, { name: record.manifest.name })}
         </span>
-        <span className="resume-drop-sub">Hoặc kéo thả file vào đây · Tự động gửi tiếp ngay sau khi chọn</span>
+        <span className="resume-drop-sub">{t.resumePrompt.dropHint}</span>
         <input
           type="file"
-          aria-label="Chọn lại file để gửi tiếp"
+          aria-label={t.resumePrompt.inputAria}
           disabled={isDisabled}
-          onClick={e => { e.currentTarget.value = ''; }}
+          onClick={e => {
+            e.currentTarget.value = '';
+          }}
           onChange={e => {
             const input = e.currentTarget;
             const picked = input.files?.[0];
             void handlePicked(picked);
-            queueMicrotask(() => { input.value = ''; });
+            queueMicrotask(() => {
+              input.value = '';
+            });
           }}
         />
       </label>
 
       <div className="actions resume-source-actions">
         <button type="button" className="secondary" disabled={submitting} onClick={onReject}>
-          Không tiếp tục
+          {t.resumePrompt.cancelResume}
         </button>
       </div>
     </section>

@@ -9,12 +9,12 @@ Verification chạy trong disposable Linux browser runner, không yêu cầu thi
 - Mỗi lần chạy sinh test CA và localhost leaf certificate mới; chỉ trust trong CA/NSS stores của container đang sở hữu.
 - Node readiness dùng `NODE_EXTRA_CA_CERTS` của test CA. Browser không dùng `ignoreHTTPSErrors` hoặc blanket certificate bypass.
 - Profile browser là thư mục riêng theo test trong container `/tmp/peerdrop-profiles`; Playwright tự launch/close/relaunch. Khi container kết thúc, các profile đó bị hủy cùng container.
-- Test keys/artifacts nằm trong ignored `.superpowers/experiments/browser-storage/`, không đưa vào source/commit.
+- Test keys/artifacts nằm trong ignored `.cache/runner/`, không đưa vào source/commit.
 
 Windows command, chạy tại implementation worktree:
 
 ```powershell
-pwsh.exe -NoProfile -NonInteractive -File .superpowers/sdd/2026-11-13-peerdrop-mvp/run-probe.ps1
+pwsh.exe -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Harness
 ```
 
 Probe chỉ kiểm tra file I/O/recovery/export trong browser runner. Nó không phải file-transfer product, không kiểm tra Internet NAT traversal và không chứng nhận iOS/Android native.
@@ -27,7 +27,7 @@ Product harness ở Task 5 sẽ có TLS/profile lifecycle fixtures riêng theo c
 
 ## Local application toolchain
 
-Pins: SDK 10.0.115 / ASP.NET 10.0.15, Node 22.15.0, npm 11.2.0. Install the Windows x64 SDK ZIP from Microsoft's .NET 10 release metadata into ignored `.dotnet`; verify the archive's SHA-512 against its metadata entry before extracting. The implementation's archive metadata is retained in `.superpowers/downloads/sdk-metadata.json`. No global SDK, runtime or certificate-store changes are required. `scripts/dotnet.ps1` sets `DOTNET_ROOT` for its process and uses this SDK.
+Pins: SDK 10.0.115 / ASP.NET 10.0.15, Node 22.15.0, npm 11.2.0. Install the Windows x64 SDK ZIP from Microsoft's .NET 10 release metadata into ignored `.dotnet`; verify the archive's SHA-512 against its metadata entry before extracting. The implementation's archive metadata is cached in `.cache/runner/`. No global SDK, runtime or certificate-store changes are required. `scripts/dotnet.ps1` sets `DOTNET_ROOT` for its process and uses this SDK.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx

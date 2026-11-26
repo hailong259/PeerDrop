@@ -1,4 +1,4 @@
-import {openDB,type DBSchema,type IDBPDatabase} from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 
 export const BATCH_SESSION_TTL_MS = 86_400_000; // 24 hours TTL (matching VGO's expiration window)
 
@@ -37,9 +37,9 @@ export class BatchKvStore {
         this.dbPromise = openDB<BatchKvSchema>('peerdrop-kv', 1, {
           upgrade(db) {
             if (!db.objectStoreNames.contains('batch-sessions')) {
-              db.createObjectStore('batch-sessions', {keyPath: 'batchId'});
+              db.createObjectStore('batch-sessions', { keyPath: 'batchId' });
             }
-          },
+          }
         });
       } catch {
         this.dbPromise = null;
@@ -48,7 +48,7 @@ export class BatchKvStore {
   }
 
   async saveBatchSession(session: StoredBatchSession): Promise<void> {
-    const updated: StoredBatchSession = {...session, updatedAt: Date.now()};
+    const updated: StoredBatchSession = { ...session, updatedAt: Date.now() };
     if (this.dbPromise) {
       const db = await this.dbPromise;
       await db.put('batch-sessions', updated);

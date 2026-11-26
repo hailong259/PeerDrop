@@ -21,9 +21,9 @@ public sealed class PeerHub(SignalRConnections connections) : Hub<IPeerClient>
 
 public sealed class PeerHubErrors : IHubFilter
 {
-    public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
+    public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext invocationContext, Func<HubInvocationContext, ValueTask<object?>> next)
     {
-        try { return await next(context); }
+        try { return await next(invocationContext); }
         catch (DomainException error) { throw new HubException(error.Code); }
         catch (TimeoutException) { throw new HubException("PEER_UNAVAILABLE"); }
         catch (OperationCanceledException) { throw new HubException("PEER_UNAVAILABLE"); }

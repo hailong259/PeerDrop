@@ -53,7 +53,9 @@ export function sliceTextSafely(text: string, partSize = TEXT_PART_SIZE): string
 }
 
 export function parseTextValue(value: unknown): TextMessage {
-  requireProtocol(isObject(value) && isUuid(value.epoch) && isUuid(value.textId) && typeof value.type === 'string');
+  requireProtocol(
+    isObject(value) && isUuid(value.epoch) && isUuid(value.textId) && typeof value.type === 'string'
+  );
   const keys = ['type', 'epoch', 'textId'];
   switch (value.type) {
     case 'TEXT_OFFER':

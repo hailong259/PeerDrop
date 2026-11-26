@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { getPreviewCategory } from './media-preview';
 
 export interface MediaPreviewModalProps {
@@ -8,9 +9,18 @@ export interface MediaPreviewModalProps {
   onClose: () => void;
 }
 
-export function MediaPreviewModal({ file, fileName, mimeType = '', onClose }: MediaPreviewModalProps) {
+export function MediaPreviewModal({
+  file,
+  fileName,
+  mimeType = '',
+  onClose
+}: MediaPreviewModalProps) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const category = useMemo(() => getPreviewCategory(mimeType || file.type, fileName), [mimeType, file.type, fileName]);
+  const category = useMemo(
+    () => getPreviewCategory(mimeType || file.type, fileName),
+    [mimeType, file.type, fileName]
+  );
   const url = useMemo(() => URL.createObjectURL(file), [file]);
 
   useEffect(() => {
@@ -35,127 +45,29 @@ export function MediaPreviewModal({ file, fileName, mimeType = '', onClose }: Me
       open
       className="media-preview-dialog"
       data-testid="media-preview-dialog"
-      onClick={(e) => {
+      onClick={e => {
         if (e.target === dialogRef.current) onClose();
       }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1000,
-        width: '100vw',
-        height: '100vh',
-        maxWidth: '100vw',
-        maxHeight: '100vh',
-        margin: 0,
-        padding: 0,
-        border: 'none',
-        background: 'rgba(0, 0, 0, 0.75)',
-        backdropFilter: 'blur(8px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center'
-      }}
     >
-      <div
-        className="media-preview-content"
-        style={{
-          background: 'var(--bg-surface, #1e293b)',
-          color: 'var(--text-primary, #f8fafc)',
-          borderRadius: '16px',
-          maxWidth: '90vw',
-          maxHeight: '90vh',
-          width: '640px',
-          display: 'flex',
-          flexDirection: 'column',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-          overflow: 'hidden'
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '12px 16px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.1)'
-          }}
-        >
-          <span
-            style={{
-              fontWeight: 600,
-              fontSize: '14px',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              maxWidth: '80%'
-            }}
-            title={fileName}
-          >
+      <div className="media-preview-content" onClick={e => e.stopPropagation()}>
+        <header className="media-preview-header">
+          <span className="media-preview-title" title={fileName}>
             {fileName}
           </span>
-          <button
-            type="button"
-            className="secondary"
-            onClick={onClose}
-            style={{
-              padding: '4px 12px',
-              fontSize: '14px',
-              cursor: 'pointer'
-            }}
-          >
-            ✕ Đóng
+          <button type="button" className="secondary media-preview-close" onClick={onClose}>
+            {t.mediaPreview.closeButton}
           </button>
         </header>
 
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            overflow: 'auto',
-            background: 'rgba(0, 0, 0, 0.2)'
-          }}
-        >
-          {category === 'image' && (
-            <img
-              src={url}
-              alt={fileName}
-              style={{
-                maxWidth: '100%',
-                maxHeight: '70vh',
-                objectFit: 'contain',
-                borderRadius: '8px'
-              }}
-            />
-          )}
+        <div className="media-preview-body">
+          {category === 'image' && <img src={url} alt={fileName} className="media-preview-image" />}
 
           {category === 'video' && (
-            <video
-              controls
-              autoPlay
-              src={url}
-              style={{
-                maxWidth: '100%',
-                maxHeight: '70vh',
-                borderRadius: '8px'
-              }}
-            />
+            <video controls autoPlay src={url} className="media-preview-video" />
           )}
 
           {category === 'audio' && (
-            <audio
-              controls
-              autoPlay
-              src={url}
-              style={{
-                width: '100%',
-                marginTop: '16px',
-                marginBottom: '16px'
-              }}
-            />
+            <audio controls autoPlay src={url} className="media-preview-audio" />
           )}
 
           {(category === 'pdf' || category === 'text') && (
@@ -163,21 +75,11 @@ export function MediaPreviewModal({ file, fileName, mimeType = '', onClose }: Me
               src={url}
               title={fileName}
               sandbox="allow-scripts allow-same-origin"
-              style={{
-                width: '100%',
-                height: '70vh',
-                border: 'none',
-                borderRadius: '8px',
-                background: '#ffffff'
-              }}
+              className="media-preview-frame"
             />
           )}
 
-          {!category && (
-            <p style={{ color: '#94a3b8', fontSize: '14px' }}>
-              Định dạng file này không hỗ trợ xem trước trực tiếp.
-            </p>
-          )}
+          {!category && <p className="media-preview-unsupported">{t.mediaPreview.unsupported}</p>}
         </div>
       </div>
     </dialog>

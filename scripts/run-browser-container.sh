@@ -33,7 +33,7 @@ update-ca-certificates >/dev/null 2>&1
 certutil -N --empty-password -d sql:/root/.pki/nssdb
 certutil -A -n peerdrop-isolated-test -t 'C,,' -i "$certdir/ca.crt" -d sql:/root/.pki/nssdb
 export NODE_EXTRA_CA_CERTS="$certdir/ca.crt" PEERDROP_CERT_PEM="$certdir/localhost.crt" PEERDROP_KEY_PEM="$certdir/localhost.key"
-export npm_config_cache=/workspace/.superpowers/runner-cache/npm NUGET_PACKAGES=/workspace/.superpowers/runner-cache/nuget
+export npm_config_cache=/workspace/.cache/runner/npm NUGET_PACKAGES=/workspace/.cache/runner/nuget
 export npm_config_update_notifier=false VSTEST_ARTIFACTS_DIRECTORY=/workspace/test-artifacts/vstest
 npm ci --no-audit --no-fund
 dotnet build PeerDrop.slnx --artifacts-path /tmp/peerdrop-build -p:RestoreLockedMode=true --nologo

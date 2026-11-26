@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { resolveTheme, getStoredTheme, setStoredTheme, type ThemePreference } from './theme';
+import { resolveTheme, getStoredTheme, setStoredTheme } from './theme';
 
 describe('theme utilities', () => {
   beforeEach(() => {

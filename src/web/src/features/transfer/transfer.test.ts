@@ -1,145 +1,250 @@
-import {afterEach,it,expect,vi} from 'vitest';
-import {randomUUID,createHash} from 'node:crypto';
-import {fixture,file,epoch,actorA,actorB,cleanupTransfers} from '../../../tests/unit/transfer-fixture';
-afterEach(()=>{cleanupTransfers();vi.clearAllTimers();vi.useRealTimers();});
-it('slow_receiver_stops_sender_at_credit_limit',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));
-  expect(f.target.record!.checkpoint.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBeLessThanOrEqual(8*1048576);expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32*1048576);
-  release();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+import { afterEach, it, expect, vi } from 'vitest';
+import { randomUUID, createHash } from 'node:crypto';
+import {
+  fixture,
+  file,
+  epoch,
+  actorA,
+  actorB,
+  cleanupTransfers
+} from '../../../tests/unit/transfer-fixture';
+afterEach(() => {
+  cleanupTransfers();
+  vi.clearAllTimers();
+  vi.useRealTimers();
 });
-it('high_water_waits_for_low_water_without_busy_poll',async()=>{
-  const f=fixture();f.a.autoDrain=false;await f.sender.offer(file(3*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.bufferWaits).toBe(1));const sent=f.a.binaryCount;
-  await Promise.resolve();expect(f.a.binaryCount).toBe(sent);f.a.autoDrain=true;f.a.drain();
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+it('slow_receiver_stops_sender_at_credit_limit', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(12 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  expect(f.target.record!.checkpoint.durableOffset).toBe(0);
+  expect(f.sender.metrics.outstandingBytes).toBeLessThanOrEqual(8 * 1048576);
+  expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32 * 1048576);
+  release();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('send_does_not_advance_durable_progress',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(1048576));
-  await vi.waitFor(()=>expect(f.sender.progress?.bytesQueued).toBe(1048576));expect(f.sender.progress?.durableOffset).toBe(0);release();
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+it('high_water_waits_for_low_water_without_busy_poll', async () => {
+  const f = fixture();
+  f.a.autoDrain = false;
+  await f.sender.offer(file(3 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.bufferWaits).toBe(1));
+  const sent = f.a.binaryCount;
+  await Promise.resolve();
+  expect(f.a.binaryCount).toBe(sent);
+  f.a.autoDrain = true;
+  f.a.drain();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('queueing_all_bytes_does_not_start_verification_before_durable_ack',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(1048576));
-  await vi.waitFor(()=>expect(f.sender.progress?.bytesQueued).toBe(1048576));expect(f.sender.progress!.stage).toBe('transferring');release();
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+it('send_does_not_advance_durable_progress', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(1048576));
+  await vi.waitFor(() => expect(f.sender.progress?.bytesQueued).toBe(1048576));
+  expect(f.sender.progress?.durableOffset).toBe(0);
+  release();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('corrupt_block_never_acknowledged',async()=>{
-  const f=fixture();f.a.corrupt=true;await f.sender.offer(file(1048576));
-  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('failed'));expect(f.target.record!.checkpoint.durableOffset).toBe(0);
-  expect(f.b.controls.some(value=>JSON.parse(value).type==='CHECKPOINT_ACK')).toBe(false);
+it('queueing_all_bytes_does_not_start_verification_before_durable_ack', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(1048576));
+  await vi.waitFor(() => expect(f.sender.progress?.bytesQueued).toBe(1048576));
+  expect(f.sender.progress!.stage).toBe('transferring');
+  release();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('zero_byte_file_verifies_without_data_frames',async()=>{
-  const f=fixture();await f.sender.offer(file(0));await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));expect(f.a.binaryCount).toBe(0);expect(f.target.record!.checkpoint.durableOffset).toBe(0);
+it('corrupt_block_never_acknowledged', async () => {
+  const f = fixture();
+  f.a.corrupt = true;
+  await f.sender.offer(file(1048576));
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('failed'));
+  expect(f.target.record!.checkpoint.durableOffset).toBe(0);
+  expect(f.b.controls.some(value => JSON.parse(value).type === 'CHECKPOINT_ACK')).toBe(false);
 });
-it('unauthorized_or_replayed_file_offer_is_rejected',async()=>{
-  const f=fixture();await f.sender.offer(file(0));await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
-  const offer=f.a.controls.find(value=>JSON.parse(value).type==='FILE_OFFER')!;f.a.send(offer);
-  await vi.waitFor(()=>expect(f.b.controls.some(value=>JSON.parse(value).code==='PERMIT_REPLAY')).toBe(true));expect(f.offers).toHaveLength(1);
+it('zero_byte_file_verifies_without_data_frames', async () => {
+  const f = fixture();
+  await f.sender.offer(file(0));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  expect(f.a.binaryCount).toBe(0);
+  expect(f.target.record!.checkpoint.durableOffset).toBe(0);
 });
-it('permit_event_racing_file_offer_is_handled_with_bounded_wait',async()=>{
-  const f=fixture({latePermit:true});await f.sender.offer(file(0));await Promise.resolve();expect(f.offers).toHaveLength(0);
-  f.receiver.onPermit(f.permit);await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));expect(f.offers).toHaveLength(1);
+it('unauthorized_or_replayed_file_offer_is_rejected', async () => {
+  const f = fixture();
+  await f.sender.offer(file(0));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  const offer = f.a.controls.find(value => JSON.parse(value).type === 'FILE_OFFER')!;
+  f.a.send(offer);
+  await vi.waitFor(() =>
+    expect(f.b.controls.some(value => JSON.parse(value).code === 'PERMIT_REPLAY')).toBe(true)
+  );
+  expect(f.offers).toHaveLength(1);
 });
-it('missing_permit_times_out_in_ten_seconds_without_consent',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});const f=fixture({latePermit:true});await f.sender.offer(file(0));
-  await vi.advanceTimersByTimeAsync(10000);expect(f.offers).toHaveLength(0);expect(f.b.controls.some(value=>JSON.parse(value).code==='PERMIT_MISSING')).toBe(true);
+it('permit_event_racing_file_offer_is_handled_with_bounded_wait', async () => {
+  const f = fixture({ latePermit: true });
+  await f.sender.offer(file(0));
+  await Promise.resolve();
+  expect(f.offers).toHaveLength(0);
+  f.receiver.onPermit(f.permit);
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  expect(f.offers).toHaveLength(1);
 });
-it('second_active_file_is_rejected',async()=>{
-  const f=fixture({autoAccept:false});await f.sender.offer(file(1048576));await expect(f.sender.offer(file(1))).rejects.toThrow('TRANSFER_BUSY');
+it('missing_permit_times_out_in_ten_seconds_without_consent', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const f = fixture({ latePermit: true });
+  await f.sender.offer(file(0));
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(f.offers).toHaveLength(0);
+  expect(f.b.controls.some(value => JSON.parse(value).code === 'PERMIT_MISSING')).toBe(true);
+});
+it('second_active_file_is_rejected', async () => {
+  const f = fixture({ autoAccept: false });
+  await f.sender.offer(file(1048576));
+  await expect(f.sender.offer(file(1))).rejects.toThrow('TRANSFER_BUSY');
   expect(f.a.binaryCount).toBe(0);
 });
-it('closed_protocol_rejects_future_offer_before_hashing_or_authorization',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});const f=fixture({noProtocol:true});await vi.advanceTimersByTimeAsync(10000);
-  const pending=f.sender.offer(file(0)).catch(error=>(error as Error).message);await vi.advanceTimersByTimeAsync(0);
-  expect(f.authorizations).toBe(0);expect(await pending).toBe('CHANNEL_CLOSED');
+it('closed_protocol_rejects_future_offer_before_hashing_or_authorization', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const f = fixture({ noProtocol: true });
+  await vi.advanceTimersByTimeAsync(10000);
+  const pending = f.sender.offer(file(0)).catch(error => (error as Error).message);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.authorizations).toBe(0);
+  expect(await pending).toBe('CHANNEL_CLOSED');
 });
-it('wrong_session_sender_or_receiver_never_authorizes_consent',async()=>{
-  const f=fixture({latePermit:true});await f.sender.offer(file(0));
-  f.receiver.onPermit({...f.permit,sessionId:randomUUID()});f.receiver.onPermit({...f.permit,senderId:actorB});f.receiver.onPermit({...f.permit,receiverId:actorA});
-  await Promise.resolve();expect(f.offers).toHaveLength(0);f.receiver.onPermit(f.permit);await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+it('wrong_session_sender_or_receiver_never_authorizes_consent', async () => {
+  const f = fixture({ latePermit: true });
+  await f.sender.offer(file(0));
+  f.receiver.onPermit({ ...f.permit, sessionId: randomUUID() });
+  f.receiver.onPermit({ ...f.permit, senderId: actorB });
+  f.receiver.onPermit({ ...f.permit, receiverId: actorA });
+  await Promise.resolve();
+  expect(f.offers).toHaveLength(0);
+  f.receiver.onPermit(f.permit);
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('progress_packet_cannot_increase_credit_or_checkpoint',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));
-  f.b.send(JSON.stringify({type:'TRANSFER_PROGRESS',epoch,transferId:f.permit.transferId,bytesReceived:12*1048576,durableOffset:12*1048576,totalBytes:12*1048576,stage:'verified'}));
-  await Promise.resolve();await Promise.resolve();expect(f.sender.progress!.durableOffset).toBe(0);expect(f.sender.metrics.outstandingBytes).toBe(8*1048576);expect(f.sender.progress!.stage).toBe('transferring');
-  release();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+it('progress_packet_cannot_increase_credit_or_checkpoint', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(12 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  f.b.send(
+    JSON.stringify({
+      type: 'TRANSFER_PROGRESS',
+      epoch,
+      transferId: f.permit.transferId,
+      bytesReceived: 12 * 1048576,
+      durableOffset: 12 * 1048576,
+      totalBytes: 12 * 1048576,
+      stage: 'verified'
+    })
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(f.sender.progress!.durableOffset).toBe(0);
+  expect(f.sender.metrics.outstandingBytes).toBe(8 * 1048576);
+  expect(f.sender.progress!.stage).toBe('transferring');
+  release();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
-it('approved_current_file_can_pause_and_continue_without_new_authorization',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));await f.sender.offer(file(12*1048576));
-  await vi.waitFor(()=>expect(f.sender.metrics.maxOutstandingBytes).toBe(8*1048576));f.sender.pause();expect(f.sender.progress!.stage).toBe('paused');
-  release();f.sender.continueCurrent();await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));expect(f.authorizations).toBe(1);
+it('approved_current_file_can_pause_and_continue_without_new_authorization', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(12 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  f.sender.pause();
+  expect(f.sender.progress!.stage).toBe('paused');
+  release();
+  f.sender.continueCurrent();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  expect(f.authorizations).toBe(1);
 });
-it('a_legacy_peer_never_receives_application_messages',async()=>{
-  const f=fixture({noProtocol:true});
-  const hello=JSON.parse(f.a.controls[0]);
-  f.a.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({...hello,protocolVersion:1})}));
-  await vi.waitFor(()=>expect(f.a.readyState).toBe('closed'));
-  expect(f.a.controls.map(value=>JSON.parse(value).type)).toEqual(['HELLO']);
+it('a_legacy_peer_never_receives_application_messages', async () => {
+  const f = fixture({ noProtocol: true });
+  const hello = JSON.parse(f.a.controls[0]);
+  f.a.dispatchEvent(
+    new MessageEvent('message', { data: JSON.stringify({ ...hello, protocolVersion: 1 }) })
+  );
+  await vi.waitFor(() => expect(f.a.readyState).toBe('closed'));
+  expect(f.a.controls.map(value => JSON.parse(value).type)).toEqual(['HELLO']);
   expect(f.authorizations).toBe(0);
 });
-it('v2_recovers_when_the_first_hello_was_sent_before_the_listener',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
-  const f=fixture({noProtocol:true});
-  f.a.dropMessages=f.b.dropMessages=false;
+it('v2_recovers_when_the_first_hello_was_sent_before_the_listener', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture({ noProtocol: true });
+  f.a.dropMessages = f.b.dropMessages = false;
   await vi.advanceTimersByTimeAsync(300);
-  await Promise.all([f.sender.waitForProtocol(),f.receiver.waitForProtocol()]);
+  await Promise.all([f.sender.waitForProtocol(), f.receiver.waitForProtocol()]);
 });
 
-it('v2_accepts_an_offer_from_the_first_ready_peer_without_waiting_for_a_hello_retry',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
-  const f=fixture({noProtocol:true}),hello=JSON.parse(f.b.controls[0]);
-  f.a.dropMessages=f.b.dropMessages=false;
-  f.a.dispatchEvent(new MessageEvent('message',{data:f.b.controls[0]}));
+it('v2_accepts_an_offer_from_the_first_ready_peer_without_waiting_for_a_hello_retry', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture({ noProtocol: true }),
+    hello = JSON.parse(f.b.controls[0]);
+  f.a.dropMessages = f.b.dropMessages = false;
+  f.a.dispatchEvent(new MessageEvent('message', { data: f.b.controls[0] }));
   await f.receiver.waitForProtocol();
-  const message={type:'BATCH_OFFER' as const,epoch:hello.epoch,batchId:crypto.randomUUID(),
-    permitId:crypto.randomUUID(),entries:[{transferId:crypto.randomUUID(),name:'file.bin',size:1}]};
+  const message = {
+    type: 'BATCH_OFFER' as const,
+    epoch: hello.epoch,
+    batchId: crypto.randomUUID(),
+    permitId: crypto.randomUUID(),
+    entries: [{ transferId: crypto.randomUUID(), name: 'file.bin', size: 1 }]
+  };
   f.receiver.sendBatch(message);
   await vi.advanceTimersByTimeAsync(0);
   expect(f.receivedBatch).toEqual([message]);
   expect(f.a.readyState).toBe('open');
 });
 
-it('sender_emits_file_end_with_exact_full_file_sha256',async()=>{
-  const f=fixture({streamingOnly:true});
-  const testFile=file(2*1048576);
-  const expectedSha256=createHash('sha256').update(new Uint8Array(await testFile.arrayBuffer())).digest('hex');
+it('sender_emits_file_end_with_exact_full_file_sha256', async () => {
+  const f = fixture({ streamingOnly: true });
+  const testFile = file(2 * 1048576);
+  const expectedSha256 = createHash('sha256')
+    .update(new Uint8Array(await testFile.arrayBuffer()))
+    .digest('hex');
   await f.sender.offer(testFile);
-  await vi.waitFor(()=>expect(f.offers).toHaveLength(1));
+  await vi.waitFor(() => expect(f.offers).toHaveLength(1));
   expect(f.offers[0].fullFileSha256).toBeUndefined();
   expect(f.offers[0].fastFingerprint).toBeDefined();
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
-  const fileEnd=f.a.controls.map(c=>JSON.parse(c)).find(c=>c.type==='FILE_END');
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  const fileEnd = f.a.controls.map(c => JSON.parse(c)).find(c => c.type === 'FILE_END');
   expect(fileEnd).toBeDefined();
   expect(fileEnd.fullFileSha256).toBe(expectedSha256);
 });
 
-it('receiver_updates_hasher_and_verifies_with_computed_sha',async()=>{
-  const f=fixture({streamingOnly:true});
-  const testFile=file(2*1048576);
-  const expectedSha256=createHash('sha256').update(new Uint8Array(await testFile.arrayBuffer())).digest('hex');
-  const verifySpy=vi.spyOn(f.target.api,'verify');
+it('receiver_updates_hasher_and_verifies_with_computed_sha', async () => {
+  const f = fixture({ streamingOnly: true });
+  const testFile = file(2 * 1048576);
+  const expectedSha256 = createHash('sha256')
+    .update(new Uint8Array(await testFile.arrayBuffer()))
+    .digest('hex');
+  const verifySpy = vi.spyOn(f.target.api, 'verify');
   await f.sender.offer(testFile);
-  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('verified'));
-  expect(verifySpy).toHaveBeenCalledWith(
-    f.permit.transferId,
-    expectedSha256,
-    expectedSha256
-  );
-  const verified=f.b.controls.map(c=>JSON.parse(c)).find(c=>c.type==='FILE_VERIFIED');
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('verified'));
+  expect(verifySpy).toHaveBeenCalledWith(f.permit.transferId, expectedSha256, expectedSha256);
+  const verified = f.b.controls.map(c => JSON.parse(c)).find(c => c.type === 'FILE_VERIFIED');
   expect(verified).toBeDefined();
 });
 
-it('receiver_fails_with_file_hash_mismatch_on_tampered_file_end',async()=>{
-  const f=fixture();
-  const testFile=file(1048576);
-  const originalSend=f.a.send.bind(f.a);
-  f.a.send=(data:string|ArrayBuffer)=>{
-    if(typeof data==='string'){
-      const parsed=JSON.parse(data);
-      if(parsed.type==='FILE_END'){
-        parsed.fullFileSha256='0'.repeat(64);
+it('receiver_fails_with_file_hash_mismatch_on_tampered_file_end', async () => {
+  const f = fixture();
+  const testFile = file(1048576);
+  const originalSend = f.a.send.bind(f.a);
+  f.a.send = (data: string | ArrayBuffer) => {
+    if (typeof data === 'string') {
+      const parsed = JSON.parse(data);
+      if (parsed.type === 'FILE_END') {
+        parsed.fullFileSha256 = '0'.repeat(64);
         originalSend(JSON.stringify(parsed));
         return;
       }
@@ -147,23 +252,27 @@ it('receiver_fails_with_file_hash_mismatch_on_tampered_file_end',async()=>{
     originalSend(data);
   };
   await f.sender.offer(testFile);
-  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('failed'));
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('failed'));
   expect(f.receiver.progress?.stage).not.toBe('verified');
-  const errorMessage=f.b.controls.map(c=>JSON.parse(c)).find(c=>c.type==='ERROR');
+  const errorMessage = f.b.controls.map(c => JSON.parse(c)).find(c => c.type === 'ERROR');
   expect(errorMessage?.code).toBe('FILE_HASH_MISMATCH');
 });
 
-it('failed_manifest_preparation_does_not_close_channel_or_break_future_transfers',async()=>{
-  const f=fixture();
-  const badFile={
-    name:'bad.bin',
-    size:1048576,
-    lastModified:Date.now(),
-    type:'application/octet-stream',
-    arrayBuffer:async()=>{throw new Error('FILE_READ_ERROR');},
-    slice:()=>{
+it('failed_manifest_preparation_does_not_close_channel_or_break_future_transfers', async () => {
+  const f = fixture();
+  const badFile = {
+    name: 'bad.bin',
+    size: 1048576,
+    lastModified: Date.now(),
+    type: 'application/octet-stream',
+    arrayBuffer: async () => {
+      throw new Error('FILE_READ_ERROR');
+    },
+    slice: () => {
       return {
-        arrayBuffer:async()=>{throw new Error('FILE_READ_ERROR');}
+        arrayBuffer: async () => {
+          throw new Error('FILE_READ_ERROR');
+        }
       } as unknown as Blob;
     }
   } as unknown as File;
@@ -173,60 +282,65 @@ it('failed_manifest_preparation_does_not_close_channel_or_break_future_transfers
   expect(f.sender.progress?.stage).toBe('failed');
 
   await f.sender.offer(file(1024));
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
 
-it('pipelines_multiple_blocks_on_receiver_even_while_first_commit_is_in_flight',async()=>{
-  const f=fixture();let release!:()=>void;f.target.hold(new Promise<void>(r=>release=r));
-  await f.sender.offer(file(4*1048576));
+it('pipelines_multiple_blocks_on_receiver_even_while_first_commit_is_in_flight', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  await f.sender.offer(file(4 * 1048576));
   // Receiver decodes and counts received bytes for multiple blocks without blocking on block 0 commit
-  await vi.waitFor(()=>expect(f.receiver.progress?.bytesReceived).toBe(4*1048576));
+  await vi.waitFor(() => expect(f.receiver.progress?.bytesReceived).toBe(4 * 1048576));
   expect(f.receiver.progress?.durableOffset).toBe(0);
   release();
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
 
-it('negotiates_larger_frame_size_up_to_64kib_when_sctp_maxMessageSize_permits',async()=>{
-  const f=fixture({maxMessageBytes:262144});
+it('negotiates_larger_frame_size_up_to_64kib_when_sctp_maxMessageSize_permits', async () => {
+  const f = fixture({ maxMessageBytes: 262144 });
   await f.sender.waitForProtocol();
   expect(f.sender.protocolMessageLimit).toBe(65536);
   expect(f.receiver.protocolMessageLimit).toBe(65536);
-  await f.sender.offer(file(128*1024));
-  await vi.waitFor(()=>expect(f.sender.progress?.stage).toBe('verified'));
+  await f.sender.offer(file(128 * 1024));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
   expect(f.a.binaryCount).toBe(3); // 128 KiB / (65536 - 64) = 2 full frames + 1 remainder frame
 });
 
-it('releases_pending_commit_memory_even_when_storage_detaches_buffer',async()=>{
-  const f=fixture();
-  const commit=f.target.api.commitBlock.bind(f.target.api);
-  f.target.api.commitBlock=async(id,index,bytes,expected)=>{
-    const copy=bytes.slice();
+it('releases_pending_commit_memory_even_when_storage_detaches_buffer', async () => {
+  const f = fixture();
+  const commit = f.target.api.commitBlock.bind(f.target.api);
+  f.target.api.commitBlock = async (id, index, bytes, expected) => {
+    const copy = bytes.slice();
     // Simulate Worker postMessage detaching the caller's ArrayBuffer
-    structuredClone(bytes.buffer,{transfer:[bytes.buffer]});
-    return commit(id,index,copy,expected);
+    structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+    return commit(id, index, copy, expected);
   };
-  await f.sender.offer(file(3*1048576));
-  await vi.waitFor(()=>expect(f.receiver.progress?.stage).toBe('verified'));
+  await f.sender.offer(file(3 * 1048576));
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('verified'));
   expect(f.receiver.metrics.engineBufferBytes).toBe(0);
-  expect(f.receiver.metrics.maxEngineBufferBytes).toBeLessThan(8*1048576);
+  expect(f.receiver.metrics.maxEngineBufferBytes).toBeLessThan(8 * 1048576);
 });
 
-it('sends_PING_keepalive_when_idle_and_replies_with_PONG',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
-  const f=fixture();
+it('sends_PING_keepalive_when_idle_and_replies_with_PONG', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture();
   await vi.advanceTimersByTimeAsync(10);
-  expect(f.a.controls.some(c=>JSON.parse(c).type==='PING')).toBe(false);
+  expect(f.a.controls.some(c => JSON.parse(c).type === 'PING')).toBe(false);
   await vi.advanceTimersByTimeAsync(15000);
-  expect(f.a.controls.some(c=>JSON.parse(c).type==='PING')).toBe(true);
-  expect(f.b.controls.some(c=>JSON.parse(c).type==='PONG')).toBe(true);
+  expect(f.a.controls.some(c => JSON.parse(c).type === 'PING')).toBe(true);
+  expect(f.b.controls.some(c => JSON.parse(c).type === 'PONG')).toBe(true);
 });
 
-it('closes_unresponsive_datachannel_after_keepalive_timeout',async()=>{
-  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
-  const f=fixture();
+it('closes_unresponsive_datachannel_after_keepalive_timeout', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture();
   await vi.advanceTimersByTimeAsync(10);
-  f.b.dropMessages=true;
+  f.b.dropMessages = true;
   await vi.advanceTimersByTimeAsync(45000);
   expect(f.a.readyState).toBe('closed');
 });
-

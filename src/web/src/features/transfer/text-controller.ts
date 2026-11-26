@@ -18,7 +18,10 @@ export class TextTransferController {
   private readonly sendMsg: (message: TextMessage) => void;
   private readonly onTextReceived: (text: string) => void;
   private readonly incoming = new Map<string, IncomingText>();
-  private readonly pendingSends = new Map<string, { resolve: (textId: string) => void; reject: (err: Error) => void }>();
+  private readonly pendingSends = new Map<
+    string,
+    { resolve: (textId: string) => void; reject: (err: Error) => void }
+  >();
 
   constructor(deps: TextTransferDependencies) {
     this.epoch = deps.epoch;

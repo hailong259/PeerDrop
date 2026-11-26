@@ -1,5 +1,5 @@
-import {sha256} from '@noble/hashes/sha2.js';
-import {bytesToHex} from '@noble/hashes/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 export interface StreamingHasher {
   update(chunk: Uint8Array): void;
@@ -39,12 +39,19 @@ export function createBackgroundStreamingHasher(): AsyncStreamingHasher {
   if (typeof Worker === 'undefined') {
     const sync = createStreamingHasher();
     return {
-      update(chunk: Uint8Array) { sync.update(chunk); },
-      digest() {
-        try { return Promise.resolve(sync.digest()); }
-        catch (error) { return Promise.reject(error); }
+      update(chunk: Uint8Array) {
+        sync.update(chunk);
       },
-      destroy() { sync.destroy(); }
+      digest() {
+        try {
+          return Promise.resolve(sync.digest());
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      },
+      destroy() {
+        sync.destroy();
+      }
     };
   }
 

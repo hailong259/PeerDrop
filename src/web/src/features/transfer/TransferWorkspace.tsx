@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { BatchItem, BatchSnapshot } from './batch-types';
-import type { ResumeAvailableEntry, TransferProgress } from './protocol-types';
+import { pluralFileUnit } from '../../i18n';
+import { useI18n } from '../../i18n/I18nContext';
 import type { TransferRecord } from '../storage/storage-types';
-import { DropZone } from '../dashboard/DropZone';
-import { TextShareCard } from './TextShareCard';
 import { ActiveTransferCard } from './ActiveTransferCard';
+import type { BatchItem, BatchSnapshot } from './batch-types';
+import { DropZone } from './DropZone';
+import { formatBytes } from './progress';
+import type { ResumeAvailableEntry, TransferProgress } from './protocol-types';
+import { formatFriendlyError } from './resume-errors';
 import { ResumeBanner } from './ResumeBanner';
 import { ResumeSourcePrompt } from './ResumeSourcePrompt';
-import { formatBytes } from './progress';
-import { formatFriendlyError } from './resume-errors';
+import { TextShareCard } from './TextShareCard';
 import { isTransferActive } from './transfer-state';
 
 export type WorkspacePhase = 'unpaired' | 'resuming-sender' | 'incoming-offer' | 'active' | 'idle';
@@ -72,25 +74,29 @@ export function resolveWorkspaceState({
 }): WorkspacePhase {
   if (!paired) return 'unpaired';
 
-  const isResumingSender = !!resumeRequest
-    && progress?.transferId === resumeRequest.manifest.transferId
-    && (progress.stage === 'awaiting-consent' || progress.stage === 'preparing');
+  const isResumingSender =
+    !!resumeRequest &&
+    progress?.transferId === resumeRequest.manifest.transferId &&
+    (progress.stage === 'awaiting-consent' || progress.stage === 'preparing');
   if (isResumingSender) return 'resuming-sender';
 
-  const isIncomingOffer = !!snapshot
-    && snapshot.direction === 'receive'
-    && ['awaiting-consent', 'choosing-directory'].includes(snapshot.stage);
+  const isIncomingOffer =
+    !!snapshot &&
+    snapshot.direction === 'receive' &&
+    ['awaiting-consent', 'choosing-directory'].includes(snapshot.stage);
   if (isIncomingOffer) return 'incoming-offer';
 
-  const isUnstartedReceiverDismissal = !!snapshot
-    && snapshot.direction === 'receive'
-    && (snapshot.stage === 'rejected' || snapshot.stage === 'cancelled')
-    && snapshot.entries.every(e => e.stage === 'queued')
-    && (!progress || progress.stage === 'idle');
+  const isUnstartedReceiverDismissal =
+    !!snapshot &&
+    snapshot.direction === 'receive' &&
+    (snapshot.stage === 'rejected' || snapshot.stage === 'cancelled') &&
+    snapshot.entries.every(e => e.stage === 'queued') &&
+    (!progress || progress.stage === 'idle');
 
-  const isActiveOrFinished = (!!snapshot && !isUnstartedReceiverDismissal)
-    || isTransferActive(progress)
-    || (!!progress && progress.stage !== 'idle');
+  const isActiveOrFinished =
+    (!!snapshot && !isUnstartedReceiverDismissal) ||
+    isTransferActive(progress) ||
+    (!!progress && progress.stage !== 'idle');
   if (isActiveOrFinished) return 'active';
 
   return 'idle';
@@ -146,6 +152,7 @@ export async function executeLockedWorkspaceAction(
 
 /** State-driven transfer workspace orchestrating idle tabs, incoming consent, active progress, and resume flows. */
 export function TransferWorkspace(props: TransferWorkspaceProps) {
+  const { locale, t, format } = useI18n();
   const [tab, setTab] = useState<'file' | 'text'>('file');
   const [busyAction, setBusyAction] = useState(false);
   const [localError, setLocalError] = useState('');
@@ -170,7 +177,12 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
     remoteResumeFiles
   } = props;
 
-  const phase = resolveWorkspaceState({ paired, snapshot, progress, resumeRequest });
+  const phase = resolveWorkspaceState({
+    paired,
+    snapshot,
+    progress,
+    resumeRequest
+  });
 
   useEffect(() => {
     setLocalError('');
@@ -231,19 +243,20 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
     );
 
   const activeResumeError = props.resumeError || localResumeError;
-  const handleDismissResumeError = props.onDismissResumeError || localResumeError
-    ? () => {
-        setLocalResumeError('');
-        props.onDismissResumeError?.();
-      }
-    : undefined;
+  const handleDismissResumeError =
+    props.onDismissResumeError || localResumeError
+      ? () => {
+          setLocalResumeError('');
+          props.onDismissResumeError?.();
+        }
+      : undefined;
 
   const renderWorkspaceError = (errorCode: string, onDismissExtra?: () => void) => {
     if (!errorCode) return null;
     const canDismiss = Boolean(props.onDismissWorkspaceError || localError || onDismissExtra);
     return (
       <div role="alert" className="error workspace-error-banner" data-error-code={errorCode}>
-        <span>{formatFriendlyError(errorCode)}</span>
+        <span>{formatFriendlyError(errorCode, undefined, locale)}</span>
         {canDismiss && (
           <button
             type="button"
@@ -254,7 +267,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
               onDismissExtra?.();
             }}
           >
-            Đã hiểu
+            {t.common.understood}
           </button>
         )}
       </div>
@@ -266,7 +279,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
       return null;
     }
     return (
-      <section className="transfer-workspace-unpaired" aria-label="Khôi phục file tải dở">
+      <section className="transfer-workspace-unpaired" aria-label={t.workspace.unpairedAria}>
         <ResumeBanner
           records={unfinishedRecords}
           paired={false}
@@ -274,7 +287,9 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           busy={busyAction}
           error={activeResumeError}
           onResume={record => runResumeAction(() => props.onResumeRecord(record), 'RESUME_FAILED')}
-          onDiscard={transferId => runResumeAction(() => props.onDiscardRecord(transferId), 'RESUME_FAILED')}
+          onDiscard={transferId =>
+            runResumeAction(() => props.onDiscardRecord(transferId), 'RESUME_FAILED')
+          }
           onDismissError={handleDismissResumeError}
         />
         {renderWorkspaceError(props.workspaceError)}
@@ -284,11 +299,16 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
 
   if (phase === 'resuming-sender' && resumeRequest) {
     return (
-      <section className="transfer-workspace" aria-label="Lượt gửi file">
+      <section className="transfer-workspace" aria-label={t.workspace.transferAria}>
         <ResumeSourcePrompt
           key={resumeRequest.manifest.transferId}
           record={resumeRequest}
-          disabled={busyAction || !(props.canAuthorizeResume ?? canOffer) || !dataOpen || progress?.stage !== 'awaiting-consent'}
+          disabled={
+            busyAction ||
+            !(props.canAuthorizeResume ?? canOffer) ||
+            !dataOpen ||
+            progress?.stage !== 'awaiting-consent'
+          }
           error={activeResumeError}
           wrongFileName={props.wrongFileName}
           onSelectAndResume={props.onSelectAndResume}
@@ -303,32 +323,53 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
   if (phase === 'incoming-offer' && snapshot) {
     const totalSize = snapshot.entries.reduce((acc, e) => acc + e.size, 0);
     const snapshotReason = snapshot.reason === 'USER_CANCELLED' ? '' : (snapshot.reason ?? '');
-    const visibleSnapshotReason = snapshotReason && snapshotReason !== dismissedReason ? snapshotReason : '';
+    const visibleSnapshotReason =
+      snapshotReason && snapshotReason !== dismissedReason ? snapshotReason : '';
     const incomingOfferError = activeWorkspaceError || visibleSnapshotReason;
     return (
-      <section className="card incoming-offer-card" data-testid="incoming-offer-card" aria-label="Lượt gửi file">
+      <section
+        className="card incoming-offer-card"
+        data-testid="incoming-offer-card"
+        aria-label={t.workspace.transferAria}
+      >
         <div className="incoming-offer-header">
-          <span className="incoming-icon" aria-hidden="true">📥</span>
+          <span className="incoming-icon" aria-hidden="true">
+            📥
+          </span>
           <div>
-            <h2>{`${peerName || 'Thiết bị kia'} muốn gửi ${snapshot.entries.length} file`}</h2>
-            <p className="incoming-meta">{`Tổng dung lượng: ${formatBytes(totalSize)}`}</p>
+            <h2>
+              {format(t.workspace.incomingTitle, {
+                peer: peerName || t.workspace.incomingFallbackPeer,
+                count: snapshot.entries.length,
+                unit: pluralFileUnit(locale, snapshot.entries.length)
+              })}
+            </h2>
+            <p className="incoming-meta">
+              {format(t.workspace.incomingTotalSize, {
+                size: formatBytes(totalSize, locale)
+              })}
+            </p>
           </div>
         </div>
         <ul className="incoming-preview-list">
           {snapshot.entries.slice(0, 3).map(entry => (
             <li key={entry.transferId}>
-              <span className="filename" data-testid="incoming-name">{entry.name}</span>
-              <small>{formatBytes(entry.size)}</small>
+              <span className="filename" data-testid="incoming-name">
+                {entry.name}
+              </span>
+              <small>{formatBytes(entry.size, locale)}</small>
             </li>
           ))}
           {snapshot.entries.length > 3 && (
-            <li className="incoming-more">{`+ ${snapshot.entries.length - 3} file khác...`}</li>
+            <li className="incoming-more">
+              {format(t.workspace.incomingMore, {
+                count: snapshot.entries.length - 3
+              })}
+            </li>
           )}
         </ul>
         {!canChooseDirectory && totalSize > 524_288_000 && (
-          <p className="notice warning-notice">
-            ⚠️ Lượt này lớn hơn 500 MB trên trình duyệt không chọn thư mục trực tiếp. Hãy đảm bảo máy còn đủ bộ nhớ trống.
-          </p>
+          <p className="notice warning-notice">{t.workspace.mobileSizeWarning}</p>
         )}
         {renderWorkspaceError(
           incomingOfferError,
@@ -343,7 +384,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
               void runLockedAction(props.onAcceptBatch, 'BATCH_FAILED');
             }}
           >
-            {canChooseDirectory ? 'Chọn thư mục lưu & Nhận' : 'Nhận và tải về máy'}
+            {canChooseDirectory ? t.workspace.acceptChooseDir : t.workspace.acceptDownload}
           </button>
           <button
             type="button"
@@ -351,7 +392,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
             disabled={busyAction || snapshot.stage === 'choosing-directory'}
             onClick={() => void runLockedAction(props.onRejectBatch, 'BATCH_FAILED')}
           >
-            Từ chối
+            {t.common.reject}
           </button>
         </div>
       </section>
@@ -360,7 +401,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
 
   if (phase === 'active') {
     return (
-      <section className="transfer-workspace" aria-label="Lượt gửi file">
+      <section className="transfer-workspace" aria-label={t.workspace.transferAria}>
         <ActiveTransferCard
           snapshot={snapshot}
           progress={progress}
@@ -372,7 +413,11 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           dataOpen={dataOpen}
           canChooseDirectory={canChooseDirectory}
           autoResumedNotice={props.autoResumedNotice}
-          errorCode={props.workspaceError || (!snapshot || snapshot.stage === 'stopped' ? props.resumeError : '') || localError}
+          errorCode={
+            props.workspaceError ||
+            (!snapshot || snapshot.stage === 'stopped' ? props.resumeError : '') ||
+            localError
+          }
           onPause={props.onPause}
           onContinue={props.onContinue}
           onCancel={props.onCancel}
@@ -387,7 +432,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
   }
 
   return (
-    <section className="transfer-workspace" aria-label="Lượt gửi file">
+    <section className="transfer-workspace" aria-label={t.workspace.transferAria}>
       <ResumeBanner
         records={unfinishedRecords}
         remoteFiles={remoteResumeFiles}
@@ -396,11 +441,13 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
         busy={busyAction}
         error={activeResumeError}
         onResume={record => runResumeAction(() => props.onResumeRecord(record), 'RESUME_FAILED')}
-        onDiscard={transferId => runResumeAction(() => props.onDiscardRecord(transferId), 'RESUME_FAILED')}
+        onDiscard={transferId =>
+          runResumeAction(() => props.onDiscardRecord(transferId), 'RESUME_FAILED')
+        }
         onDismissError={handleDismissResumeError}
       />
 
-      <div className="workspace-tabs" role="tablist" aria-label="Chọn loại nội dung gửi">
+      <div className="workspace-tabs" role="tablist" aria-label={t.workspace.tabsAria}>
         <button
           ref={fileTabRef}
           id="workspace-tab-file"
@@ -413,7 +460,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           onClick={() => selectTab('file')}
           onKeyDown={handleTabKeyDown}
         >
-          📁 Gửi File
+          {t.workspace.fileTab}
         </button>
         <button
           ref={textTabRef}
@@ -427,7 +474,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           onClick={() => selectTab('text')}
           onKeyDown={handleTabKeyDown}
         >
-          💬 Gửi Tin nhắn
+          {t.workspace.textTab}
         </button>
       </div>
 
@@ -458,11 +505,7 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           />
         </div>
       ) : (
-        <div
-          role="tabpanel"
-          id="workspace-panel-text"
-          aria-labelledby="workspace-tab-text"
-        >
+        <div role="tabpanel" id="workspace-panel-text" aria-labelledby="workspace-tab-text">
           <TextShareCard
             mode="tab"
             onSend={props.onSendText}

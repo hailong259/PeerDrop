@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { renderToString } from 'react-dom/server';
-import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { I18nProvider } from '../../i18n/I18nContext';
 import { PairingPanel } from './PairingPanel';
 import type { SessionClient } from './session-client';
 import type { SignalingClient } from './signalr-client';
@@ -10,16 +11,33 @@ import type { SignalingClient } from './signalr-client';
 const mockApi = {} as SessionClient;
 const mockSignaling = {
   on: () => () => {},
-  canSignal: true,
+  canSignal: true
 } as unknown as SignalingClient;
 
 describe('PairingPanel UI', () => {
-  it('PairingPanel does not render redundant notice banner', () => {
-    const html = renderToString(React.createElement(PairingPanel, {
-      api: mockApi,
-      signaling: mockSignaling,
-    }));
+  it('PairingPanel renders English default and Vietnamese when configured', () => {
+    const html = renderToString(
+      React.createElement(PairingPanel, {
+        api: mockApi,
+        signaling: mockSignaling
+      })
+    );
+    expect(html).toContain('Ready to pair');
+    expect(html).toContain('Create Session');
     expect(html).not.toContain('Hai thiết bị đã ghép đôi.');
+
+    const viHtml = renderToString(
+      React.createElement(
+        I18nProvider,
+        { locale: 'vi' },
+        React.createElement(PairingPanel, {
+          api: mockApi,
+          signaling: mockSignaling
+        })
+      )
+    );
+    expect(viHtml).toContain('Sẵn sàng ghép đôi');
+    expect(viHtml).toContain('Tạo phiên');
   });
 
   it('PairingPanel source does not contain redundant notice banner or standalone close button', () => {
@@ -33,19 +51,21 @@ describe('PairingPanel UI', () => {
     expect(source).toContain("status-line${phase === 'paired' ? ' status-line-hidden' : ''}");
   });
 
-  it('app.css defines .status-line.status-line-hidden', () => {
-    const css = fs.readFileSync(path.resolve(__dirname, '../../app.css'), 'utf-8');
+  it('styles/app.css defines .status-line.status-line-hidden', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, '../../styles/app.css'), 'utf-8');
     expect(css).toContain('.status-line.status-line-hidden');
-    expect(css).toContain('clip:rect(0,0,0,0)');
+    expect(css).toMatch(/clip:\s*rect\(0,\s*0,\s*0,\s*0\)/);
   });
 
   it('PairingPanel accepts onRequestCloseRef prop without error', () => {
     const closeRef = { current: null };
-    const html = renderToString(React.createElement(PairingPanel, {
-      api: mockApi,
-      signaling: mockSignaling,
-      onRequestCloseRef: closeRef,
-    }));
+    const html = renderToString(
+      React.createElement(PairingPanel, {
+        api: mockApi,
+        signaling: mockSignaling,
+        onRequestCloseRef: closeRef
+      })
+    );
     expect(html).toContain('pairing');
   });
 
@@ -54,6 +74,6 @@ describe('PairingPanel UI', () => {
     expect(source).toContain('onRequestCloseRef.current = close');
     expect(source).toContain('onRequestCloseRef.current = null');
     expect(source).toContain('if (current.ownerId === actorRef.current)');
-    expect(source).toContain('await run(()=>api.close(current.sessionId))');
+    expect(source).toContain('await run(() => api.close(current.sessionId))');
   });
 });

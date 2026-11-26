@@ -2,7 +2,10 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 
 export const THEME_STORAGE_KEY = 'peerdrop-theme';
 
-export function resolveTheme(preference: ThemePreference, systemPrefersDark: boolean): 'light' | 'dark' {
+export function resolveTheme(
+  preference: ThemePreference,
+  systemPrefersDark: boolean
+): 'light' | 'dark' {
   if (preference === 'system') {
     return systemPrefersDark ? 'dark' : 'light';
   }

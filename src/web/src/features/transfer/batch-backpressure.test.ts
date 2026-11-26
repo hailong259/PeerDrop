@@ -7,7 +7,7 @@ describe('Batch Backpressure', () => {
     const controller = new BatchController({
       epoch: '11111111-1111-4111-8111-111111111111',
       identity: { role: 'guest', localActorId: 'a', remoteActorId: 'b', sessionId: 's' },
-      send: (msg) => sent.push(msg),
+      send: msg => sent.push(msg),
       maxMessageBytes: () => 16384,
       waitForProtocol: vi.fn(),
       canAuthorize: () => true,

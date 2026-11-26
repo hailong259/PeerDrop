@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { pluralFileUnit } from '../../i18n';
+import { useI18n } from '../../i18n/I18nContext';
 import type { TransferRecord } from '../storage/storage-types';
-import type { ResumeAvailableEntry } from './protocol-types';
 import { formatBytes } from './progress';
+import type { ResumeAvailableEntry } from './protocol-types';
 import { clampedResumePercent, formatFriendlyError } from './resume-errors';
 
 interface Props {
@@ -27,6 +29,7 @@ export function ResumeBanner({
   onDiscard,
   onDismissError
 }: Props) {
+  const { locale, t, format } = useI18n();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [localError, setLocalError] = useState('');
 
@@ -45,7 +48,9 @@ export function ResumeBanner({
     try {
       await action();
     } catch (failure) {
-      setLocalError(failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED');
+      setLocalError(
+        failure instanceof Error && failure.message ? failure.message : 'RESUME_FAILED'
+      );
     } finally {
       setPendingId(null);
     }
@@ -64,16 +69,16 @@ export function ResumeBanner({
             data-durable={record.checkpoint.durableOffset}
           >
             <div className="resume-banner-info">
-              <span className="resume-banner-badge">⏳ File tải dở từ lần trước</span>
+              <span className="resume-banner-badge">{t.resumeBanner.badge}</span>
               <strong className="filename">{record.manifest.name}</strong>
               <p className="resume-banner-meta">
-                {`Đã nhận ${pct}% (${formatBytes(record.checkpoint.durableOffset)} / ${formatBytes(record.manifest.size)})`}
+                {format(t.resumeBanner.receivedProgress, {
+                  percent: pct,
+                  received: formatBytes(record.checkpoint.durableOffset, locale),
+                  total: formatBytes(record.manifest.size, locale)
+                })}
               </p>
-              {!paired && (
-                <p className="resume-banner-hint">
-                  👉 Hãy ghép đôi lại với máy gửi để tải tiếp phần còn lại.
-                </p>
-              )}
+              {!paired && <p className="resume-banner-hint">{t.resumeBanner.unpairedHint}</p>}
             </div>
             <div className="resume-banner-actions">
               {paired && (
@@ -82,16 +87,20 @@ export function ResumeBanner({
                   disabled={!canResume || isBusy}
                   onClick={() => void runAction(record.manifest.transferId, () => onResume(record))}
                 >
-                  Tiếp tục tải
+                  {t.resumeBanner.continueBtn}
                 </button>
               )}
               <button
                 type="button"
                 className="secondary"
                 disabled={isBusy}
-                onClick={() => void runAction(record.manifest.transferId, () => onDiscard(record.manifest.transferId))}
+                onClick={() =>
+                  void runAction(record.manifest.transferId, () =>
+                    onDiscard(record.manifest.transferId)
+                  )
+                }
               >
-                Xóa
+                {t.resumeBanner.deleteBtn}
               </button>
             </div>
           </div>
@@ -101,17 +110,27 @@ export function ResumeBanner({
       {showRemoteHint && (
         <div className="resume-banner resume-banner-info-only" data-testid="remote-resume-hint">
           <div className="resume-banner-info">
-            <span className="resume-banner-badge">{`ℹ️ Máy kia đang có ${remoteOnly.length} file tải dở`}</span>
+            <span className="resume-banner-badge">
+              {format(t.resumeBanner.remoteBadge, {
+                count: remoteOnly.length,
+                unit: pluralFileUnit(locale, remoteOnly.length)
+              })}
+            </span>
             {remoteOnly.slice(0, 2).map(file => {
               const pct = clampedResumePercent(file.durableOffset, file.size);
               return (
                 <p key={file.transferId} className="resume-banner-meta">
-                  <strong className="filename">{file.name}</strong>{` · Đã nhận ${pct}% — Chờ máy kia bấm Tiếp tục`}
+                  <strong className="filename">{file.name}</strong>
+                  {format(t.resumeBanner.remoteItemMeta, { percent: pct })}
                 </p>
               );
             })}
             {remoteOnly.length > 2 && (
-              <p className="resume-banner-meta">{`+ ${remoteOnly.length - 2} file khác`}</p>
+              <p className="resume-banner-meta">
+                {format(t.resumeBanner.remoteMore, {
+                  count: remoteOnly.length - 2
+                })}
+              </p>
             )}
           </div>
         </div>
@@ -119,7 +138,7 @@ export function ResumeBanner({
 
       {activeError && (
         <div role="alert" className="error resume-banner-error" data-error-code={activeError}>
-          <span>{formatFriendlyError(activeError)}</span>
+          <span>{formatFriendlyError(activeError, undefined, locale)}</span>
           {(onDismissError || (!error && localError)) && (
             <button
               type="button"
@@ -129,7 +148,7 @@ export function ResumeBanner({
                 onDismissError?.();
               }}
             >
-              Đã hiểu
+              {t.common.understood}
             </button>
           )}
         </div>

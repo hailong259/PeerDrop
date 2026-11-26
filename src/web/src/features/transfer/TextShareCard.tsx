@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -28,6 +29,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
   ready,
   mode = 'tab'
 }) => {
+  const { locale, t, format } = useI18n();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,12 +62,12 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
       await onSend(text);
       setText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gửi văn bản thất bại');
+      setError(err instanceof Error ? err.message : t.textShare.sendFailedFallback);
     } finally {
       sendLockRef.current = false;
       setSending(false);
     }
-  }, [text, sending, ready, onSend]);
+  }, [text, sending, ready, onSend, t.textShare.sendFailedFallback]);
 
   const handleCopy = useCallback(async () => {
     if (!lastReceivedText) return;
@@ -87,7 +89,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
     return (
       <div className="text-toast-bar" data-testid="received-text-container">
         <div className="text-toast-content">
-          <span className="text-toast-badge">Tin mới</span>
+          <span className="text-toast-badge">{t.textShare.newBadge}</span>
           <span className="text-share-content">{lastReceivedText}</span>
         </div>
         <button
@@ -96,54 +98,64 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
           onClick={handleCopy}
           data-testid="copy-received-text-btn"
         >
-          {copied ? 'Đã chép! ✓' : 'Sao chép'}
+          {copied ? t.textShare.copied : t.textShare.copy}
         </button>
       </div>
     );
   }
 
+  const numberLocale = locale === 'vi' ? 'vi-VN' : 'en-US';
+
   return (
     <div className="card text-share-card">
       <div className="text-share-header">
-        <h3 className="text-share-title">⚡ Chia sẻ văn bản & Clipboard</h3>
-        <span className="text-share-count">{`${text.length.toLocaleString('vi-VN')} ký tự`}</span>
+        <h3 className="text-share-title">{t.textShare.title}</h3>
+        <span className="text-share-count">
+          {format(t.textShare.charCount, {
+            count: text.length.toLocaleString(numberLocale)
+          })}
+        </span>
       </div>
 
       <textarea
         className="text-share-input"
-        aria-label="Nội dung tin nhắn cần gửi"
-        placeholder="Nhập hoặc dán văn bản / liên kết cần gửi trực tiếp..."
+        aria-label={t.textShare.inputAria}
+        placeholder={t.textShare.placeholder}
         rows={3}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={e => setText(e.target.value)}
         disabled={!ready || sending}
       />
 
       <div className="text-share-actions">
-        {error && <span role="alert" className="text-share-error">{error}</span>}
+        {error && (
+          <span role="alert" className="text-share-error">
+            {error}
+          </span>
+        )}
         <button
           type="button"
           data-testid="send-text-btn"
-          aria-label="Gửi văn bản"
+          aria-label={t.textShare.sendAria}
           className="btn btn-primary text-share-btn"
           onClick={handleSend}
           disabled={!ready || !text.trim() || sending}
         >
-          {sending ? 'Đang gửi...' : '⚡ Bắn văn bản'}
+          {sending ? t.textShare.sending : t.textShare.sendButton}
         </button>
       </div>
 
       {lastReceivedText !== null && (
         <div className="text-share-received" data-testid="received-text-container">
           <div className="text-share-received-header">
-            <span className="text-share-received-label">Văn bản vừa nhận:</span>
+            <span className="text-share-received-label">{t.textShare.receivedLabel}</span>
             <button
               type="button"
               className="btn btn-secondary btn-sm copy-btn"
               onClick={handleCopy}
               data-testid="copy-received-text-btn"
             >
-              {copied ? 'Đã chép! ✓' : 'Sao chép 📋'}
+              {copied ? t.textShare.copied : t.textShare.copyWithIcon}
             </button>
           </div>
           <pre className="text-share-content">{lastReceivedText}</pre>

@@ -1,6 +1,6 @@
 # Implementation decisions and tradeoffs
 
-These are all 41 chronological Ruling entries from the Native execution ledger, including the fresh review scope decisions. Historical limitations describe their execution point; later verified results in [MVP acceptance](../validation/mvp-acceptance.md) supersede them. The final automated run passed 255/255, with the earlier unexplained mobile observation explicitly retained. These historical entries precede the user's explicit local-merge authorization on 2026-11-18. That authorization permits the necessary MVP commit and merge into main; pushing remains outside scope.
+These are chronological engineering decision entries from the initial build and verification ledger, preserved for historical context.
 
 ## 1
 
@@ -174,4 +174,4 @@ None. The reviewer Minor about central package inputs was regraded Important and
 
 The user explicitly selected local merge to main. The pre-execution main design documents are retained as file/patch copies, a stash and a backup branch. Architecture/spec/index match the feature copies; the completed feature plan incorporates the earlier planning decisions. Bash scripts retain LF through .gitattributes despite the host Git CRLF default, and the attribute file is included in the build-input fingerprint. Cost: one explicit checkout policy and a fresh post-merge evidence identity. No remote push is authorized.
 
-Post-merge test contract: require credential revocation/disconnection rather than guaranteed delivery of the final LongPolling notice. Controlled reproduction showed the old cookie's next poll correctly returning 401 before reading the queued notification. Normal/held-poll integration covers old/new cookies and absence of user-close; a separate unit test verifies attempted notice, bounded cancellation and abort. Cost: explicit best-effort notice semantics. Application authentication behavior is unchanged. Native targeted tests passed 3/3, then the complete post-merge gate passed 257/257 with no skips or retries; details and retained evidence are in [MVP automated acceptance](../validation/mvp-acceptance.md).
+Post-merge test contract: require credential revocation/disconnection rather than guaranteed delivery of the final LongPolling notice. Controlled reproduction showed the old cookie's next poll correctly returning 401 before reading the queued notification. Normal/held-poll integration covers old/new cookies and absence of user-close; a separate unit test verifies attempted notice, bounded cancellation and abort. Cost: explicit best-effort notice semantics. Application authentication behavior is unchanged. Native targeted tests passed 3/3, then the complete post-merge gate passed 257/257 with no skips or retries.

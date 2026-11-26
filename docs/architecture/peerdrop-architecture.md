@@ -1,16 +1,9 @@
 # PeerDrop — System Architecture Document
 
-> Tài liệu này mô tả kiến trúc MVP. [Thiết kế ghép đôi bằng QR và gửi theo lượt](../superpowers/specs/2026-11-18-peerdrop-batch-transfer-design.md) cập nhật chính sách public origin, giao thức điều phối lượt, cách chọn thư mục nhận và triển khai Compose.
+> Technical architecture covering PeerDrop's control plane, pairing, authentication, WebRTC DataChannel protocol, durable OPFS storage, batch transfers, and deployment model.
 
-- **Phiên bản:** 1.1
-- **Cập nhật:** 2026-11-16, Asia/Saigon
-- **Vai trò:** Tài liệu kiến trúc chính để đọc và review trước khi lập kế hoạch thực hiện chi tiết.
-- **Cơ sở quyết định:** Các quyết định trong bản thiết kế đã được người dùng duyệt ngày 2026-11-13, bao gồm pairing 5 ký tự và bổ sung integration/E2E test harness.
-- **Trạng thái:** Bản tổng hợp để review; không phải implementation plan hoặc xác nhận khả năng runtime đã được kiểm chứng.
-
-Tài liệu này trình bày mục tiêu, cấu trúc hệ thống, các quyết định và giới hạn kỹ thuật độc lập với task triển khai. Trình tự làm việc hiện tại: **review architecture document → lập/review detailed implementation plan → triển khai và kiểm chứng**. Kế hoạch chi tiết đã tạo trước đó được giữ ở trạng thái bản nháp tham khảo, chưa dùng để thực hiện.
-
-Bản thiết kế ngày 2026-11-13 được giữ làm [bản lưu lịch sử](../superpowers/specs/2026-11-13-peerdrop-webrtc-design.md); nội dung kiến trúc hiện hành được duy trì trong tài liệu này.
+- **Version:** 1.2
+- **Role:** Primary architecture reference for contributors and reviewers.
 
 ## Mục lục
 

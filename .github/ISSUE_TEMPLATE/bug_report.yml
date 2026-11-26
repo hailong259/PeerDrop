@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in PeerDrop
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to fill out this bug report! Please avoid sharing private tokens or personal URLs.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can maintainers reproduce this issue?
+      placeholder: |
+        1. Start PeerDrop via Docker Compose / local dev
+        2. Pair Device A (Chrome Desktop) and Device B (Safari iOS)
+        3. Drop a file and observe...
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: Connection Route
+      options:
+        - Wi-Fi / LAN
+        - Internet P2P
+        - TURN Relay
+        - Unknown / Pairing failed
+  - type: input
+    id: environment
+    attributes:
+      label: Browsers & Operating Systems
+      description: E.g., Sender Chrome 131 on Windows 11, Receiver Safari 18 on iOS
+      placeholder: "Chrome 131 (Windows) -> Safari 18 (iOS)"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostics / Console Errors
+      description: Paste any redacted output from the Diagnostics panel or browser console (no secrets or full URLs).
+      render: json

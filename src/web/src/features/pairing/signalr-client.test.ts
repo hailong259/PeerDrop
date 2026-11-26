@@ -1,36 +1,60 @@
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockState = {
   hubState: 0, // Disconnected
-  startImpl: vi.fn(async () => { mockState.hubState = 2; }),
-  stopImpl: vi.fn(async () => { mockState.hubState = 0; }),
+  startImpl: vi.fn(async () => {
+    mockState.hubState = 2;
+  }),
+  stopImpl: vi.fn(async () => {
+    mockState.hubState = 0;
+  }),
   invokeImpl: vi.fn(async () => {}),
   handlers: new Map<string, (...args: unknown[]) => void>(),
   oncloseCb: undefined as (() => void) | undefined,
   onreconnectingCb: undefined as (() => void) | undefined,
   onreconnectedCb: undefined as (() => void) | undefined,
-  reconnectDelays: undefined as number[] | undefined,
+  reconnectDelays: undefined as number[] | undefined
 };
 
 vi.mock('@microsoft/signalr', () => {
-  const HubConnectionState = { Disconnected: 0, Connecting: 1, Connected: 2, Disconnecting: 3, Reconnecting: 4 };
+  const HubConnectionState = {
+    Disconnected: 0,
+    Connecting: 1,
+    Connected: 2,
+    Disconnecting: 3,
+    Reconnecting: 4
+  };
   class FakeBuilder {
-    withUrl() { return this; }
+    withUrl() {
+      return this;
+    }
     withAutomaticReconnect(delays?: number[]) {
       mockState.reconnectDelays = delays;
       return this;
     }
-    configureLogging() { return this; }
+    configureLogging() {
+      return this;
+    }
     build() {
       return {
-        get state() { return mockState.hubState; },
-        on: (name: string, cb: (...args: unknown[]) => void) => { mockState.handlers.set(name, cb); },
-        onreconnecting: (cb: () => void) => { mockState.onreconnectingCb = cb; },
-        onreconnected: (cb: () => void) => { mockState.onreconnectedCb = cb; },
-        onclose: (cb: () => void) => { mockState.oncloseCb = cb; },
+        get state() {
+          return mockState.hubState;
+        },
+        on: (name: string, cb: (...args: unknown[]) => void) => {
+          mockState.handlers.set(name, cb);
+        },
+        onreconnecting: (cb: () => void) => {
+          mockState.onreconnectingCb = cb;
+        },
+        onreconnected: (cb: () => void) => {
+          mockState.onreconnectedCb = cb;
+        },
+        onclose: (cb: () => void) => {
+          mockState.oncloseCb = cb;
+        },
         start: mockState.startImpl,
         stop: mockState.stopImpl,
-        invoke: mockState.invokeImpl,
+        invoke: mockState.invokeImpl
       };
     }
   }
@@ -38,7 +62,7 @@ vi.mock('@microsoft/signalr', () => {
     HubConnectionBuilder: FakeBuilder,
     HttpTransportType: { WebSockets: 1 },
     HubConnectionState,
-    LogLevel: { Warning: 3 },
+    LogLevel: { Warning: 3 }
   };
 });
 
@@ -64,9 +88,13 @@ describe('SignalingClient mobile visibility resilience', () => {
   beforeEach(() => {
     mockState.hubState = 0;
     mockState.startImpl.mockReset();
-    mockState.startImpl.mockImplementation(async () => { mockState.hubState = 2; });
+    mockState.startImpl.mockImplementation(async () => {
+      mockState.hubState = 2;
+    });
     mockState.stopImpl.mockReset();
-    mockState.stopImpl.mockImplementation(async () => { mockState.hubState = 0; });
+    mockState.stopImpl.mockImplementation(async () => {
+      mockState.hubState = 0;
+    });
     mockState.invokeImpl.mockReset();
     mockState.invokeImpl.mockImplementation(async () => {});
     mockState.handlers.clear();
@@ -83,7 +111,7 @@ describe('SignalingClient mobile visibility resilience', () => {
   function makeClient() {
     const api = {
       csrfToken: 'csrf-123',
-      onRenewed: () => () => {},
+      onRenewed: () => () => {}
     } as unknown as SessionClient;
     return new SignalingClient(api);
   }
@@ -91,7 +119,10 @@ describe('SignalingClient mobile visibility resilience', () => {
   it('configures keepAlive and serverTimeout intervals to match server', async () => {
     const client = makeClient();
     await client.start();
-    const conn = Reflect.get(client, 'connection') as { keepAliveIntervalInMilliseconds?: number; serverTimeoutInMilliseconds?: number };
+    const conn = Reflect.get(client, 'connection') as {
+      keepAliveIntervalInMilliseconds?: number;
+      serverTimeoutInMilliseconds?: number;
+    };
     expect(conn.keepAliveIntervalInMilliseconds).toBe(15000);
     expect(conn.serverTimeoutInMilliseconds).toBe(90000);
     await client.dispose();
@@ -111,12 +142,17 @@ describe('SignalingClient mobile visibility resilience', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(mockState.startImpl).toHaveBeenCalledTimes(1);
 
-    mockState.startImpl.mockImplementationOnce(async () => { mockState.hubState = 2; });
+    mockState.startImpl.mockImplementationOnce(async () => {
+      mockState.hubState = 2;
+    });
     await vi.advanceTimersByTimeAsync(5000);
     expect(mockState.startImpl).toHaveBeenCalledTimes(2);
 
     // When ControlSessionExpired fires, background reconnect after close must stop
-    mockState.handlers.get('ControlSessionExpired')?.('11111111-1111-4111-8111-111111111111', 'SESSION_EXPIRED');
+    mockState.handlers.get('ControlSessionExpired')?.(
+      '11111111-1111-4111-8111-111111111111',
+      'SESSION_EXPIRED'
+    );
     mockState.startImpl.mockClear();
     mockState.hubState = 0;
     mockState.oncloseCb?.();
@@ -158,7 +194,9 @@ describe('SignalingClient mobile visibility resilience', () => {
       return Promise.resolve();
     });
 
-    const expectation = expect(client.probeHeartbeat('11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ code: 'HEARTBEAT_TIMEOUT' });
+    const expectation = expect(
+      client.probeHeartbeat('11111111-1111-4111-8111-111111111111')
+    ).rejects.toMatchObject({ code: 'HEARTBEAT_TIMEOUT' });
     await vi.advanceTimersByTimeAsync(4000);
     await expectation;
     await vi.waitFor(() => expect(mockState.startImpl).toHaveBeenCalledTimes(1));
@@ -192,7 +230,12 @@ describe('SignalingClient mobile visibility resilience', () => {
 
     fakeDoc.hide();
     fakeDoc.show();
-    await vi.waitFor(() => expect(mockState.invokeImpl).toHaveBeenCalledWith('Heartbeat', '11111111-1111-4111-8111-111111111111'));
+    await vi.waitFor(() =>
+      expect(mockState.invokeImpl).toHaveBeenCalledWith(
+        'Heartbeat',
+        '11111111-1111-4111-8111-111111111111'
+      )
+    );
     await client.dispose();
   });
 

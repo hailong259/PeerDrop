@@ -18,7 +18,7 @@ try {
     $sourceManifest = Join-Path $artifactRoot 'source-manifest.json'
     Invoke-Checked node @('scripts/write-test-evidence.mjs','capture',$sourceManifest)
     Invoke-Checked node @('scripts/prepare-browser-runner.mjs')
-    Invoke-Checked docker @('build','--tag',$runner,'.superpowers/runner-cache/docker')
+    Invoke-Checked docker @('build','--tag',$runner,'.cache/runner/docker')
 
     $certificateDir = Join-Path $artifactRoot 'certs'
     New-Item -ItemType Directory -Path $certificateDir | Out-Null

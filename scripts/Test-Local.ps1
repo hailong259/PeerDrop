@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & node scripts/prepare-browser-runner.mjs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & docker build --tag peerdrop-tests:pw1.65.0-sdk10.0.115 .superpowers/runner-cache/docker
+    & docker build --tag peerdrop-tests:pw1.65.0-sdk10.0.115 .cache/runner/docker
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $containerArgs = @('run','--rm','--init','--shm-size=1g',
         '--mount',"type=bind,source=$repoRoot,target=/workspace",

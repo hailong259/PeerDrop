@@ -1,5 +1,5 @@
-import {sha256} from '@noble/hashes/sha2.js';
-import {bytesToHex} from '@noble/hashes/utils.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 const SLICE_SIZE = 1048576; // 1MB
 
@@ -72,4 +72,3 @@ export async function computeFastFingerprint(
 
   return bytesToHex(hasher.digest());
 }
-

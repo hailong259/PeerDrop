@@ -1,4 +1,17 @@
 {
-  "name":"peerdrop", "private":true, "workspaces":["src/web"],
-  "scripts":{"build":"npm run build --workspace @peerdrop/web","test":"npm run test:unit --workspace @peerdrop/web"}
+  "name": "peerdrop",
+  "private": true,
+  "workspaces": [
+    "src/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @peerdrop/web",
+    "build": "npm run build --workspace @peerdrop/web",
+    "typecheck": "npm run typecheck --workspace @peerdrop/web",
+    "lint": "npm run lint --workspace @peerdrop/web",
+    "format": "npm run format --workspace @peerdrop/web",
+    "format:check": "npm run format:check --workspace @peerdrop/web",
+    "test": "npm run test:unit --workspace @peerdrop/web",
+    "test:unit": "npm run test:unit --workspace @peerdrop/web"
+  }
 }

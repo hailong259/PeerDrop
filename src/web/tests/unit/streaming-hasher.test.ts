@@ -1,6 +1,9 @@
-import {describe, it, expect, vi, afterEach} from 'vitest';
-import {createHash} from 'node:crypto';
-import {createStreamingHasher, createBackgroundStreamingHasher} from '../../src/features/transfer/streaming-hasher';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
+import {
+  createStreamingHasher,
+  createBackgroundStreamingHasher
+} from '../../src/features/transfer/streaming-hasher';
 
 describe('Streaming Hasher', () => {
   afterEach(() => {
@@ -91,7 +94,9 @@ describe('Streaming Hasher', () => {
         posted.push(data);
         const msg = data as { op?: string };
         if (msg.op === 'digest') {
-          queueMicrotask(() => this.onmessage?.({ data: { hash: 'f'.repeat(64) } } as MessageEvent));
+          queueMicrotask(() =>
+            this.onmessage?.({ data: { hash: 'f'.repeat(64) } } as MessageEvent)
+          );
         }
       }
       terminate = terminate;

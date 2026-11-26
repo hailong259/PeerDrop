@@ -1,219 +1,461 @@
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {ApiError} from '../pairing/session-client';
-import {PeerConnectionController} from './peer-connection';
-import type {PeerConnectionOptions,ConnectionState} from './connection-types';
-import type {SignalingEvents} from '../pairing/signalr-client';
-import type {Attempt,IceEnvelope} from '../pairing/session-types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../pairing/session-client';
+import { PeerConnectionController } from './peer-connection';
+import type { PeerConnectionOptions, ConnectionState } from './connection-types';
+import type { SignalingEvents } from '../pairing/signalr-client';
+import type { Attempt, IceEnvelope } from '../pairing/session-types';
 
-const session={sessionId:'a54da7a2-52e7-4275-8f27-85e859160b94',ownerId:'owner',guestId:'guest',actorId:'owner',state:'paired' as const};
-const attempt:Attempt={sessionId:session.sessionId,attemptId:'5fdb7efe-37df-4b5e-959d-10df4b13fa0d',generation:1};
+const session = {
+  sessionId: 'a54da7a2-52e7-4275-8f27-85e859160b94',
+  ownerId: 'owner',
+  guestId: 'guest',
+  actorId: 'owner',
+  state: 'paired' as const
+};
+const attempt: Attempt = {
+  sessionId: session.sessionId,
+  attemptId: '5fdb7efe-37df-4b5e-959d-10df4b13fa0d',
+  generation: 1
+};
 class SignalBoundary {
-  canSignal=true;private target=new EventTarget();
-  beginAttempt=vi.fn(async()=>({...attempt,generation:this.beginAttempt.mock.calls.length,attemptId:this.beginAttempt.mock.calls.length===1?attempt.attemptId:'e5d573d2-5210-4d01-82d9-80858ca6a3de'}));
-  relaySdp=vi.fn(async()=>{});relayIce=vi.fn(async()=>{});
-  on<K extends keyof SignalingEvents>(key:K,callback:(value:SignalingEvents[K])=>void){const fn=(event:Event)=>callback((event as CustomEvent).detail);this.target.addEventListener(key,fn);return()=>this.target.removeEventListener(key,fn);}
-  emit<K extends keyof SignalingEvents>(key:K,value:SignalingEvents[K]){this.target.dispatchEvent(new CustomEvent(key,{detail:value}));}
+  canSignal = true;
+  private target = new EventTarget();
+  beginAttempt = vi.fn(async () => ({
+    ...attempt,
+    generation: this.beginAttempt.mock.calls.length,
+    attemptId:
+      this.beginAttempt.mock.calls.length === 1
+        ? attempt.attemptId
+        : 'e5d573d2-5210-4d01-82d9-80858ca6a3de'
+  }));
+  relaySdp = vi.fn(async () => {});
+  relayIce = vi.fn(async () => {});
+  on<K extends keyof SignalingEvents>(key: K, callback: (value: SignalingEvents[K]) => void) {
+    const fn = (event: Event) => callback((event as CustomEvent).detail);
+    this.target.addEventListener(key, fn);
+    return () => this.target.removeEventListener(key, fn);
+  }
+  emit<K extends keyof SignalingEvents>(key: K, value: SignalingEvents[K]) {
+    this.target.dispatchEvent(new CustomEvent(key, { detail: value }));
+  }
 }
 class ChannelBoundary extends EventTarget {
-  readyState='connecting';label='peerdrop.v1';ordered=true;maxRetransmits=null;maxPacketLifeTime=null;
-  close=vi.fn(()=>{if(this.readyState==='closed')return;this.readyState='closed';this.dispatchEvent(new Event('close'));});
-  open(){this.readyState='open';this.dispatchEvent(new Event('open'));}
+  readyState = 'connecting';
+  label = 'peerdrop.v1';
+  ordered = true;
+  maxRetransmits = null;
+  maxPacketLifeTime = null;
+  close = vi.fn(() => {
+    if (this.readyState === 'closed') return;
+    this.readyState = 'closed';
+    this.dispatchEvent(new Event('close'));
+  });
+  open() {
+    this.readyState = 'open';
+    this.dispatchEvent(new Event('open'));
+  }
 }
 class RtcBoundary extends EventTarget {
-  connectionState='new';iceConnectionState='new';localDescription:RTCSessionDescriptionInit|null=null;remoteDescription:RTCSessionDescriptionInit|null=null;
-  channel=new ChannelBoundary();
-  createDataChannel=vi.fn(()=>this.channel);
-  createOffer=vi.fn(async()=>({type:'offer',sdp:'offer'} as RTCSessionDescriptionInit));
-  createAnswer=vi.fn(async()=>({type:'answer',sdp:'answer'} as RTCSessionDescriptionInit));
-  setLocalDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.localDescription=value;});
-  setRemoteDescription=vi.fn(async(value:RTCSessionDescriptionInit)=>{this.remoteDescription=value;});
-  addIceCandidate=vi.fn(async(_value?:RTCIceCandidateInit|null)=>{});
-  setConfiguration=vi.fn((_config?:RTCConfiguration)=>{});
-  restartIce=vi.fn();close=vi.fn(()=>{this.connectionState='closed';});
-  state(value:string){this.connectionState=value;this.dispatchEvent(new Event('connectionstatechange'));}
+  connectionState = 'new';
+  iceConnectionState = 'new';
+  localDescription: RTCSessionDescriptionInit | null = null;
+  remoteDescription: RTCSessionDescriptionInit | null = null;
+  channel = new ChannelBoundary();
+  createDataChannel = vi.fn(() => this.channel);
+  createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'offer' }) as RTCSessionDescriptionInit);
+  createAnswer = vi.fn(
+    async () => ({ type: 'answer', sdp: 'answer' }) as RTCSessionDescriptionInit
+  );
+  setLocalDescription = vi.fn(async (value: RTCSessionDescriptionInit) => {
+    this.localDescription = value;
+  });
+  setRemoteDescription = vi.fn(async (value: RTCSessionDescriptionInit) => {
+    this.remoteDescription = value;
+  });
+  addIceCandidate = vi.fn(async (_value?: RTCIceCandidateInit | null) => {});
+  setConfiguration = vi.fn((_config?: RTCConfiguration) => {});
+  restartIce = vi.fn();
+  close = vi.fn(() => {
+    this.connectionState = 'closed';
+  });
+  state(value: string) {
+    this.connectionState = value;
+    this.dispatchEvent(new Event('connectionstatechange'));
+  }
 }
-function fixture(guest=false){
-  const signaling=new SignalBoundary();const rtc=new RtcBoundary();const states:ConnectionState[]=[];const failures:string[]=[];const onChannel=vi.fn();
-  const factory=vi.fn(()=>rtc as unknown as RTCPeerConnection);
-  const options:PeerConnectionOptions={signaling,session:{...session,actorId:guest?'guest':'owner'},iceServers:[{urls:'stun:example.invalid:3478'}],createPeerConnection:factory,onState:(state,reason)=>{states.push(state);if(state==='failed'&&reason)failures.push(reason);},onChannel};
-  const controller=new PeerConnectionController(options);return {signaling,rtc,states,failures,onChannel,factory,options,controller};
+function fixture(guest = false) {
+  const signaling = new SignalBoundary();
+  const rtc = new RtcBoundary();
+  const states: ConnectionState[] = [];
+  const failures: string[] = [];
+  const onChannel = vi.fn();
+  const factory = vi.fn(() => rtc as unknown as RTCPeerConnection);
+  const options: PeerConnectionOptions = {
+    signaling,
+    session: { ...session, actorId: guest ? 'guest' : 'owner' },
+    iceServers: [{ urls: 'stun:example.invalid:3478' }],
+    createPeerConnection: factory,
+    onState: (state, reason) => {
+      states.push(state);
+      if (state === 'failed' && reason) failures.push(reason);
+    },
+    onChannel
+  };
+  const controller = new PeerConnectionController(options);
+  return { signaling, rtc, states, failures, onChannel, factory, options, controller };
 }
-beforeEach(()=>vi.useFakeTimers());afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();});
-describe('direct connection policy',()=>{
-  it('rejects_turn_configuration',()=>{
-    const f=fixture();expect(()=>new PeerConnectionController({...f.options,iceServers:[{urls:['stun:example.invalid','turn:relay.invalid']}]})).toThrow('STUN_ONLY');
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+describe('direct connection policy', () => {
+  it('rejects_turn_configuration', () => {
+    const f = fixture();
+    expect(
+      () =>
+        new PeerConnectionController({
+          ...f.options,
+          iceServers: [{ urls: ['stun:example.invalid', 'turn:relay.invalid'] }]
+        })
+    ).toThrow('STUN_ONLY');
     expect(f.factory).not.toHaveBeenCalled();
   });
-  it('queues_candidates_until_remote_description',async()=>{
-    const f=fixture();await f.controller.connect();
-    const candidate:IceEnvelope={sessionId:session.sessionId,attemptId:attempt.attemptId,candidate:'candidate:host typ host',sdpMid:'0',sdpMLineIndex:0};
-    await f.controller.acceptIce(candidate);expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
-    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'answer'});
-    expect(f.rtc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({candidate:candidate.candidate}));
+  it('queues_candidates_until_remote_description', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    const candidate: IceEnvelope = {
+      sessionId: session.sessionId,
+      attemptId: attempt.attemptId,
+      candidate: 'candidate:host typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0
+    };
+    await f.controller.acceptIce(candidate);
+    expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
+    await f.controller.acceptSdp({ ...attempt, type: 'answer', sdp: 'answer' });
+    expect(f.rtc.addIceCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ candidate: candidate.candidate })
+    );
   });
-  it('drops_stale_attempts',async()=>{
-    const f=fixture();await f.controller.connect();
-    await f.controller.acceptSdp({...attempt,attemptId:'stale',type:'answer',sdp:'old'});
-    await f.controller.acceptIce({...attempt,attemptId:'stale',candidate:'old',sdpMid:'0',sdpMLineIndex:0});
+  it('drops_stale_attempts', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    await f.controller.acceptSdp({ ...attempt, attemptId: 'stale', type: 'answer', sdp: 'old' });
+    await f.controller.acceptIce({
+      ...attempt,
+      attemptId: 'stale',
+      candidate: 'old',
+      sdpMid: '0',
+      sdpMLineIndex: 0
+    });
     expect(f.rtc.setRemoteDescription).not.toHaveBeenCalled();
-    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'current'});
+    await f.controller.acceptSdp({ ...attempt, type: 'answer', sdp: 'current' });
     expect(f.rtc.setRemoteDescription).toHaveBeenCalledOnce();
     expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
   });
-  it('owner_is_only_offerer',async()=>{
-    const f=fixture(true);await f.controller.connect();expect(f.signaling.beginAttempt).not.toHaveBeenCalled();expect(f.rtc.createOffer).not.toHaveBeenCalled();
-    f.signaling.emit('AttemptStarted',attempt);
-    await f.controller.acceptSdp({...attempt,type:'offer',sdp:'owner-offer'});
-    expect(f.rtc.createAnswer).toHaveBeenCalledOnce();expect(f.signaling.relaySdp).toHaveBeenCalledWith(expect.objectContaining({type:'answer'}));
+  it('owner_is_only_offerer', async () => {
+    const f = fixture(true);
+    await f.controller.connect();
+    expect(f.signaling.beginAttempt).not.toHaveBeenCalled();
+    expect(f.rtc.createOffer).not.toHaveBeenCalled();
+    f.signaling.emit('AttemptStarted', attempt);
+    await f.controller.acceptSdp({ ...attempt, type: 'offer', sdp: 'owner-offer' });
+    expect(f.rtc.createAnswer).toHaveBeenCalledOnce();
+    expect(f.signaling.relaySdp).toHaveBeenCalledWith(expect.objectContaining({ type: 'answer' }));
   });
-  it('times_out_at_20_seconds',async()=>{
-    const f=fixture();await f.controller.connect();await vi.advanceTimersByTimeAsync(19999);expect(f.states.at(-1)).toBe('negotiating');
-    await vi.advanceTimersByTimeAsync(1);expect(f.states.at(-1)).toBe('failed');
+  it('times_out_at_20_seconds', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    await vi.advanceTimersByTimeAsync(19999);
+    expect(f.states.at(-1)).toBe('negotiating');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.states.at(-1)).toBe('failed');
   });
-  it('disconnect_grace_5_seconds_then_one_restart',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.state('connected');
-    f.rtc.state('disconnected');await vi.advanceTimersByTimeAsync(4999);expect(f.rtc.restartIce).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);expect(f.rtc.restartIce).toHaveBeenCalledOnce();expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
-    f.rtc.state('disconnected');await vi.advanceTimersByTimeAsync(20000);
-    expect(f.rtc.restartIce).toHaveBeenCalledOnce();expect(f.states.at(-1)).toBe('failed');
+  it('disconnect_grace_5_seconds_then_one_restart', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.state('connected');
+    f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(f.rtc.restartIce).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.rtc.restartIce).toHaveBeenCalledOnce();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+    f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(f.rtc.restartIce).toHaveBeenCalledOnce();
+    expect(f.states.at(-1)).toBe('failed');
   });
-  it('stun_unavailable_does_not_alone_mean_ice_failure',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.dispatchEvent(Object.assign(new Event('icecandidateerror'),{errorCode:701}));
-    expect(f.states.at(-1)).toBe('negotiating');f.rtc.channel.open();expect(f.states.at(-1)).toBe('connected');
-    expect(f.factory).toHaveBeenCalledWith(expect.objectContaining({iceTransportPolicy:'all'}));
+  it('stun_unavailable_does_not_alone_mean_ice_failure', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.dispatchEvent(Object.assign(new Event('icecandidateerror'), { errorCode: 701 }));
+    expect(f.states.at(-1)).toBe('negotiating');
+    f.rtc.channel.open();
+    expect(f.states.at(-1)).toBe('connected');
+    expect(f.factory).toHaveBeenCalledWith(expect.objectContaining({ iceTransportPolicy: 'all' }));
   });
-  it('healthy_channel_survives_signaling_loss_until_explicit_close',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'disconnected'});
-    await f.controller.connect();expect(f.rtc.channel.close).not.toHaveBeenCalled();expect(f.rtc.close).not.toHaveBeenCalled();expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
-    f.controller.close('USER_CANCEL');expect(f.rtc.close).toHaveBeenCalledOnce();expect(f.states.at(-1)).toBe('closed');
+  it('healthy_channel_survives_signaling_loss_until_explicit_close', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.signaling.canSignal = false;
+    f.signaling.emit('ConnectionState', { state: 'disconnected' });
+    await f.controller.connect();
+    expect(f.rtc.channel.close).not.toHaveBeenCalled();
+    expect(f.rtc.close).not.toHaveBeenCalled();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
+    f.controller.close('USER_CANCEL');
+    expect(f.rtc.close).toHaveBeenCalledOnce();
+    expect(f.states.at(-1)).toBe('closed');
   });
-  it('new_restart_requires_authority_without_degrading_a_healthy_channel',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');f.signaling.canSignal=false;
-    await expect(f.controller.restartIce()).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'});
-    expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();expect(f.rtc.channel.close).not.toHaveBeenCalled();expect(f.states.at(-1)).toBe('connected');
+  it('new_restart_requires_authority_without_degrading_a_healthy_channel', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.signaling.canSignal = false;
+    await expect(f.controller.restartIce()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' });
+    expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
+    expect(f.rtc.channel.close).not.toHaveBeenCalled();
+    expect(f.states.at(-1)).toBe('connected');
   });
-  it('reports_the_original_failure_once_when_native_close_follows_timeout',async()=>{
-    const f=fixture();await f.controller.connect();await vi.advanceTimersByTimeAsync(20000);
+  it('reports_the_original_failure_once_when_native_close_follows_timeout', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    await vi.advanceTimersByTimeAsync(20000);
     expect(f.failures).toEqual(['ICE_TIMEOUT']);
   });
-  it('checking_ice_does_not_clear_restart_deadline_or_budget',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.state('disconnected');
-    await vi.advanceTimersByTimeAsync(5000);f.rtc.iceConnectionState='checking';f.rtc.state('connected');
-    await vi.advanceTimersByTimeAsync(20000);expect(f.states.at(-1)).toBe('failed');expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+  it('checking_ice_does_not_clear_restart_deadline_or_budget', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    f.rtc.iceConnectionState = 'checking';
+    f.rtc.state('connected');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(f.states.at(-1)).toBe('failed');
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
   });
-  it('queues_full_candidate_budget_plus_one_end_marker',async()=>{
-    const f=fixture();await f.controller.connect();
-    for(let i=0;i<256;i++)await f.controller.acceptIce({...attempt,candidate:`candidate:${i} typ host`,sdpMid:'0',sdpMLineIndex:0});
-    await f.controller.acceptIce({...attempt,candidate:null,sdpMid:null,sdpMLineIndex:null});
-    await f.controller.acceptSdp({...attempt,type:'answer',sdp:'answer'});expect(f.rtc.addIceCandidate).toHaveBeenCalledTimes(257);
+  it('queues_full_candidate_budget_plus_one_end_marker', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    for (let i = 0; i < 256; i++)
+      await f.controller.acceptIce({
+        ...attempt,
+        candidate: `candidate:${i} typ host`,
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      });
+    await f.controller.acceptIce({
+      ...attempt,
+      candidate: null,
+      sdpMid: null,
+      sdpMLineIndex: null
+    });
+    await f.controller.acceptSdp({ ...attempt, type: 'answer', sdp: 'answer' });
+    expect(f.rtc.addIceCandidate).toHaveBeenCalledTimes(257);
   });
-  it('rejects_oversized_candidates_before_queueing',async()=>{
-    const f=fixture();await f.controller.connect();
-    await expect(f.controller.acceptIce({...attempt,candidate:'x'.repeat(4097),sdpMid:'0',sdpMLineIndex:0})).rejects.toMatchObject({code:'CANDIDATE_TOO_LARGE'});
+  it('rejects_oversized_candidates_before_queueing', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    await expect(
+      f.controller.acceptIce({
+        ...attempt,
+        candidate: 'x'.repeat(4097),
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      })
+    ).rejects.toMatchObject({ code: 'CANDIDATE_TOO_LARGE' });
     expect(f.rtc.addIceCandidate).not.toHaveBeenCalled();
   });
-  it('rejects_relay_candidate_and_sdp_when_allowTurn_false',async()=>{
-    const f=fixture();await f.controller.connect();
-    await expect(f.controller.acceptIce({...attempt,candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',sdpMid:'0',sdpMLineIndex:0})).rejects.toMatchObject({code:'RELAY_NOT_ALLOWED'});
-    await expect(f.controller.acceptSdp({...attempt,type:'answer',sdp:'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'})).rejects.toMatchObject({code:'RELAY_NOT_ALLOWED'});
+  it('rejects_relay_candidate_and_sdp_when_allowTurn_false', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    await expect(
+      f.controller.acceptIce({
+        ...attempt,
+        candidate: 'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      })
+    ).rejects.toMatchObject({ code: 'RELAY_NOT_ALLOWED' });
+    await expect(
+      f.controller.acceptSdp({
+        ...attempt,
+        type: 'answer',
+        sdp: 'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'
+      })
+    ).rejects.toMatchObject({ code: 'RELAY_NOT_ALLOWED' });
   });
-  it('permits_relay_candidate_and_sdp_when_allowTurn_true',async()=>{
-    const signaling=new SignalBoundary();const rtc=new RtcBoundary();
-    const options:PeerConnectionOptions={signaling,session:{...session,actorId:'owner'},iceServers:[{urls:'turn:example.invalid:3478',username:'u',credential:'p'}],allowTurn:true,createPeerConnection:()=>rtc as unknown as RTCPeerConnection,onState:()=>{},onChannel:()=>{}};
-    const controller=new PeerConnectionController(options);
+  it('permits_relay_candidate_and_sdp_when_allowTurn_true', async () => {
+    const signaling = new SignalBoundary();
+    const rtc = new RtcBoundary();
+    const options: PeerConnectionOptions = {
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: 'turn:example.invalid:3478', username: 'u', credential: 'p' }],
+      allowTurn: true,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
+    };
+    const controller = new PeerConnectionController(options);
     await controller.connect();
-    await expect(controller.acceptSdp({...attempt,type:'answer',sdp:'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'})).resolves.not.toThrow();
-    await expect(controller.acceptIce({...attempt,candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',sdpMid:'0',sdpMLineIndex:0})).resolves.not.toThrow();
-    expect(rtc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({candidate:'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'}));
+    await expect(
+      controller.acceptSdp({
+        ...attempt,
+        type: 'answer',
+        sdp: 'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'
+      })
+    ).resolves.not.toThrow();
+    await expect(
+      controller.acceptIce({
+        ...attempt,
+        candidate: 'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay',
+        sdpMid: '0',
+        sdpMLineIndex: 0
+      })
+    ).resolves.not.toThrow();
+    expect(rtc.addIceCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ candidate: 'candidate:1 1 UDP 1 1.2.3.4 1234 typ relay' })
+    );
   });
-  it('waits_for_signaling_instead_of_failing_when_disconnect_grace_expires_during_signaling_recovery',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
-    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
-    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+  it('waits_for_signaling_instead_of_failing_when_disconnect_grace_expires_during_signaling_recovery', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.signaling.canSignal = false;
+    f.signaling.emit('ConnectionState', { state: 'reconnecting' });
+    f.rtc.iceConnectionState = 'disconnected';
+    f.rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
     expect(f.states.at(-1)).toBe('recovering');
     expect(f.failures).toEqual([]);
     expect(f.rtc.restartIce).not.toHaveBeenCalled();
 
-    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    f.signaling.canSignal = true;
+    f.signaling.emit('ConnectionState', { state: 'connected' });
     await Promise.resolve();
     expect(f.rtc.restartIce).toHaveBeenCalledOnce();
     expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
   });
-  it('recovers_without_ice_restart_if_connection_heals_while_waiting_for_signaling',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
-    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
-    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+  it('recovers_without_ice_restart_if_connection_heals_while_waiting_for_signaling', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.signaling.canSignal = false;
+    f.signaling.emit('ConnectionState', { state: 'reconnecting' });
+    f.rtc.iceConnectionState = 'disconnected';
+    f.rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
     expect(f.states.at(-1)).toBe('recovering');
 
-    f.rtc.iceConnectionState='connected';f.rtc.state('connected');
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
     expect(f.states.at(-1)).toBe('connected');
 
-    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    f.signaling.canSignal = true;
+    f.signaling.emit('ConnectionState', { state: 'connected' });
     await Promise.resolve();
     expect(f.rtc.restartIce).not.toHaveBeenCalled();
     expect(f.signaling.beginAttempt).toHaveBeenCalledOnce();
   });
-  it('keeps_recovering_on_transient_peer_offline_during_restartIce_and_retries_on_SessionChanged',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
-    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE',409));
-    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+  it('keeps_recovering_on_transient_peer_offline_during_restartIce_and_retries_on_SessionChanged', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE', 409));
+    f.rtc.iceConnectionState = 'disconnected';
+    f.rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.resolve();
     expect(f.states.at(-1)).toBe('recovering');
     expect(f.failures).toEqual([]);
     expect(f.rtc.channel.close).not.toHaveBeenCalled();
 
-    f.signaling.emit('SessionChanged',{...session,guestId:'guest'});
+    f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
     await Promise.resolve();
     expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(3);
   });
-  it('waits_for_SessionChanged_on_peer_offline_even_when_channel_is_not_open',async()=>{
-    const f=fixture();await f.controller.connect();f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
-    f.rtc.channel.readyState='closing';
-    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE',409));
-    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+  it('waits_for_SessionChanged_on_peer_offline_even_when_channel_is_not_open', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.rtc.channel.readyState = 'closing';
+    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE', 409));
+    f.rtc.iceConnectionState = 'disconnected';
+    f.rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.resolve();
     expect(f.states.at(-1)).toBe('recovering');
     expect(f.failures).toEqual([]);
 
-    f.signaling.emit('SessionChanged',{...session,guestId:'guest'});
+    f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
     await Promise.resolve();
     expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(3);
   });
-  it('refreshes_ice_servers_before_ice_restart_when_provider_supplied',async()=>{
-    const signaling=new SignalBoundary();const rtc=new RtcBoundary();
-    const freshServers:RTCIceServer[]=[{urls:['turn:fresh.invalid:3478'],username:'u2',credential:'p2'}];
-    const refreshIceServers=vi.fn(async()=>freshServers);
-    const controller=new PeerConnectionController({
-      signaling,session:{...session,actorId:'owner'},
-      iceServers:[{urls:['turn:old.invalid:3478'],username:'u1',credential:'p1'}],
-      allowTurn:true,refreshIceServers,
-      createPeerConnection:()=>rtc as unknown as RTCPeerConnection,
-      onState:()=>{},onChannel:()=>{}
+  it('refreshes_ice_servers_before_ice_restart_when_provider_supplied', async () => {
+    const signaling = new SignalBoundary();
+    const rtc = new RtcBoundary();
+    const freshServers: RTCIceServer[] = [
+      { urls: ['turn:fresh.invalid:3478'], username: 'u2', credential: 'p2' }
+    ];
+    const refreshIceServers = vi.fn(async () => freshServers);
+    const controller = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: ['turn:old.invalid:3478'], username: 'u1', credential: 'p1' }],
+      allowTurn: true,
+      refreshIceServers,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
     });
-    await controller.connect();rtc.channel.open();rtc.iceConnectionState='connected';rtc.state('connected');
-    rtc.iceConnectionState='disconnected';rtc.state('disconnected');
+    await controller.connect();
+    rtc.channel.open();
+    rtc.iceConnectionState = 'connected';
+    rtc.state('connected');
+    rtc.iceConnectionState = 'disconnected';
+    rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
-    await vi.waitFor(()=>expect(rtc.restartIce).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(rtc.restartIce).toHaveBeenCalledOnce());
     expect(refreshIceServers).toHaveBeenCalledOnce();
-    expect(rtc.setConfiguration).toHaveBeenCalledWith(expect.objectContaining({iceServers:freshServers}));
+    expect(rtc.setConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ iceServers: freshServers })
+    );
   });
-  it('guest_waits_for_signaling_recovery_before_starting_restart_deadline',async()=>{
-    const f=fixture(true);await f.controller.connect();
-    f.signaling.emit('AttemptStarted',attempt);
-    f.rtc.dispatchEvent(Object.assign(new Event('datachannel'),{channel:f.rtc.channel}));
-    f.rtc.channel.open();f.rtc.iceConnectionState='connected';f.rtc.state('connected');
-    f.signaling.canSignal=false;f.signaling.emit('ConnectionState',{state:'reconnecting'});
-    f.rtc.iceConnectionState='disconnected';f.rtc.state('disconnected');
+  it('guest_waits_for_signaling_recovery_before_starting_restart_deadline', async () => {
+    const f = fixture(true);
+    await f.controller.connect();
+    f.signaling.emit('AttemptStarted', attempt);
+    f.rtc.dispatchEvent(Object.assign(new Event('datachannel'), { channel: f.rtc.channel }));
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+    f.signaling.canSignal = false;
+    f.signaling.emit('ConnectionState', { state: 'reconnecting' });
+    f.rtc.iceConnectionState = 'disconnected';
+    f.rtc.state('disconnected');
     await vi.advanceTimersByTimeAsync(5000);
     await vi.advanceTimersByTimeAsync(20000);
     expect(f.states.at(-1)).toBe('recovering');
     expect(f.failures).toEqual([]);
 
-    f.signaling.canSignal=true;f.signaling.emit('ConnectionState',{state:'connected'});
+    f.signaling.canSignal = true;
+    f.signaling.emit('ConnectionState', { state: 'connected' });
     await vi.advanceTimersByTimeAsync(19999);
     expect(f.states.at(-1)).toBe('recovering');
     await vi.advanceTimersByTimeAsync(1);

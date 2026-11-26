@@ -1,50 +1,24 @@
+import { getDictionary, getLocale, type Locale } from '../../i18n';
 import type { BatchItemStage, BatchSnapshot, BatchStage } from './batch-types';
 
-const stagesReceiver: Record<BatchStage, string> = {
-  authorizing: 'Đang chuẩn bị nhận...',
-  'awaiting-consent': 'Đang chờ chọn nơi lưu...',
-  'choosing-directory': 'Đang chọn nơi lưu...',
-  transferring: 'Đang nhận',
-  stopped: 'Đang tạm dừng',
-  done: 'Đã nhận xong toàn bộ',
-  cancelled: 'Đã hủy',
-  rejected: 'Lượt truyền đã kết thúc'
-};
-
-const stagesSender: Record<BatchStage, string> = {
-  ...stagesReceiver,
-  authorizing: 'Đang chuẩn bị file...',
-  'awaiting-consent': 'Đang chờ máy kia xác nhận...',
-  'choosing-directory': 'Đang chờ máy kia xác nhận...',
-  transferring: 'Đang gửi',
-  done: 'Đã gửi xong toàn bộ'
-};
-
-const itemsReceiver: Record<BatchItemStage, string> = {
-  queued: 'Đang chờ',
-  transferring: 'Đang nhận',
-  verified: 'Đang hoàn tất...',
-  saving: 'Đang lưu...',
-  saved: 'Đã lưu',
-  failed: 'Gián đoạn'
-};
-
-const itemsSender: Record<BatchItemStage, string> = {
-  ...itemsReceiver,
-  transferring: 'Đang gửi',
-  verified: 'Đã gửi',
-  saving: 'Đã gửi',
-  saved: 'Đã gửi'
-};
-
-export function getBatchStageLabel(stage: BatchStage, isSend: boolean): string {
-  const dict = isSend ? stagesSender : stagesReceiver;
-  return dict[stage] ?? stage;
+export function getBatchStageLabel(
+  stage: BatchStage,
+  isSend: boolean,
+  locale: Locale = getLocale()
+): string {
+  const dict = getDictionary(locale).batchUi;
+  const map = isSend ? dict.stagesSender : dict.stagesReceiver;
+  return map[stage] ?? stage;
 }
 
-export function getBatchItemLabel(stage: BatchItemStage, isSend: boolean): string {
-  const dict = isSend ? itemsSender : itemsReceiver;
-  return dict[stage] ?? stage;
+export function getBatchItemLabel(
+  stage: BatchItemStage,
+  isSend: boolean,
+  locale: Locale = getLocale()
+): string {
+  const dict = getDictionary(locale).batchUi;
+  const map = isSend ? dict.itemsSender : dict.itemsReceiver;
+  return map[stage] ?? stage;
 }
 
 function safePositiveNumber(value: number | undefined): number {
@@ -60,9 +34,16 @@ export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
     return { completedBytes: 0, totalBytes: 0, percent: 0 };
   }
   if (!snapshot.entries || snapshot.entries.length === 0) {
-    return { completedBytes: 0, totalBytes: 0, percent: snapshot.stage === 'done' ? 100 : 0 };
+    return {
+      completedBytes: 0,
+      totalBytes: 0,
+      percent: snapshot.stage === 'done' ? 100 : 0
+    };
   }
-  const totalBytes = snapshot.entries.reduce((total, entry) => total + safePositiveNumber(entry.size), 0);
+  const totalBytes = snapshot.entries.reduce(
+    (total, entry) => total + safePositiveNumber(entry.size),
+    0
+  );
   if (snapshot.stage === 'done') {
     return { completedBytes: totalBytes, totalBytes, percent: 100 };
   }
@@ -72,7 +53,9 @@ export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
     .reduce((total, entry) => total + safePositiveNumber(entry.size), 0);
 
   let activeBytes = 0;
-  const current = Number.isInteger(snapshot.currentIndex) ? snapshot.entries[snapshot.currentIndex] : undefined;
+  const current = Number.isInteger(snapshot.currentIndex)
+    ? snapshot.entries[snapshot.currentIndex]
+    : undefined;
   if (current && current.stage !== 'saved') {
     const entrySize = safePositiveNumber(current.size);
     const progressStage = current.progress?.stage;
@@ -86,13 +69,16 @@ export function calculateBatchProgress(snapshot: BatchSnapshot | null): {
     ) {
       activeBytes = entrySize;
     } else if (current.stage === 'transferring' || current.progress) {
-      const received = safePositiveNumber(current.progress?.bytesReceived ?? current.progress?.bytesQueued);
+      const received = safePositiveNumber(
+        current.progress?.bytesReceived ?? current.progress?.bytesQueued
+      );
       activeBytes = Math.min(entrySize, received);
     }
   }
 
   const completedBytes = Math.min(totalBytes, savedBytes + activeBytes);
-  const percent = totalBytes > 0 ? Math.min(100, Math.round((completedBytes / totalBytes) * 100)) : 0;
+  const percent =
+    totalBytes > 0 ? Math.min(100, Math.round((completedBytes / totalBytes) * 100)) : 0;
 
   return { completedBytes, totalBytes, percent };
 }
@@ -117,11 +103,11 @@ export function calculateBatchEtaSeconds(
   return remaining / bytesPerSecond;
 }
 
-export function formatFolderName(name?: string): string {
+export function formatFolderName(name?: string, locale: Locale = getLocale()): string {
   if (!name) return '';
   const trimmed = name.trim();
   if (trimmed === '\\' || trimmed === '/' || trimmed === '\\\\' || trimmed === '') {
-    return 'Thư mục gốc ổ đĩa (\\)';
+    return getDictionary(locale).batchUi.rootFolder;
   }
   return trimmed;
 }

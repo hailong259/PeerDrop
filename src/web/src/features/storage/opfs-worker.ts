@@ -1,2 +1,2 @@
-import {startStorageWorker} from './storage-worker-runtime';
+import { startStorageWorker } from './storage-worker-runtime';
 startStorageWorker(self);

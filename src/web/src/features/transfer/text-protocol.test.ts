@@ -13,9 +13,16 @@ describe('text-protocol', () => {
     expect(parts[0].length).toBe(3000);
     expect(parts[2].length).toBe(1500);
 
-    const serialized = serializeTextMessage({
-      type: 'TEXT_CHUNK', epoch, textId, partIndex: 0, payload: parts[0]
-    }, CONTROL_BYTES);
+    const serialized = serializeTextMessage(
+      {
+        type: 'TEXT_CHUNK',
+        epoch,
+        textId,
+        partIndex: 0,
+        payload: parts[0]
+      },
+      CONTROL_BYTES
+    );
     expect(new TextEncoder().encode(serialized).length).toBeLessThan(CONTROL_BYTES);
   });
 
@@ -33,7 +40,14 @@ describe('text-protocol', () => {
   });
 
   it('parseTextValue_validates_and_serializes_roundtrip', () => {
-    const offer = { type: 'TEXT_OFFER' as const, epoch, textId, totalChars: 100, totalParts: 1, timestamp: 12345 };
+    const offer = {
+      type: 'TEXT_OFFER' as const,
+      epoch,
+      textId,
+      totalChars: 100,
+      totalParts: 1,
+      timestamp: 12345
+    };
     const json = serializeTextMessage(offer, CONTROL_BYTES);
     const parsed = parseTextValue(JSON.parse(json));
     expect(parsed).toEqual(offer);

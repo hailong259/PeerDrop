@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { TextTransferController } from './text-controller';
 import type { TextMessage } from './text-protocol';
 
@@ -9,7 +9,7 @@ describe('TextTransferController', () => {
     const sent: TextMessage[] = [];
     const controller = new TextTransferController({
       epoch,
-      send: (msg) => sent.push(msg),
+      send: msg => sent.push(msg),
       onTextReceived: () => {}
     });
 
@@ -26,12 +26,19 @@ describe('TextTransferController', () => {
     const sent: TextMessage[] = [];
     const controller = new TextTransferController({
       epoch,
-      send: (msg) => sent.push(msg),
-      onTextReceived: (text) => received.push(text)
+      send: msg => sent.push(msg),
+      onTextReceived: text => received.push(text)
     });
 
     const textId = '22222222-2222-4222-8222-222222222222';
-    controller.handleMessage({ type: 'TEXT_OFFER', epoch, textId, totalChars: 10, totalParts: 2, timestamp: 1 });
+    controller.handleMessage({
+      type: 'TEXT_OFFER',
+      epoch,
+      textId,
+      totalChars: 10,
+      totalParts: 2,
+      timestamp: 1
+    });
     controller.handleMessage({ type: 'TEXT_CHUNK', epoch, textId, partIndex: 1, payload: 'world' });
     controller.handleMessage({ type: 'TEXT_CHUNK', epoch, textId, partIndex: 0, payload: 'hello' });
 

@@ -10,10 +10,16 @@ describe('batch-scale multipart manifest', () => {
       name: `photo_${i}.jpg`,
       size: 1024 * 1024
     }));
-    const raw = serializeBatchMessage({
-      type: 'BATCH_OFFER_PART', epoch: '11111111-1111-4111-8111-111111111111',
-      batchId: '22222222-2222-4222-8222-222222222222', partIndex: 0, entries
-    }, CONTROL_BYTES);
+    const raw = serializeBatchMessage(
+      {
+        type: 'BATCH_OFFER_PART',
+        epoch: '11111111-1111-4111-8111-111111111111',
+        batchId: '22222222-2222-4222-8222-222222222222',
+        partIndex: 0,
+        entries
+      },
+      CONTROL_BYTES
+    );
     expect(new TextEncoder().encode(raw).length).toBeLessThan(CONTROL_BYTES);
   });
 });

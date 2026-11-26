@@ -8,23 +8,36 @@ public sealed class DomainException(string code, int statusCode) : Exception(cod
     public int StatusCode { get; } = statusCode;
 }
 
-public sealed class ApiErrors(RequestDelegate next, ILogger<ApiErrors> logger)
+public sealed partial class ApiErrors(RequestDelegate next, ILogger<ApiErrors> logger)
 {
+    [LoggerMessage(Level = LogLevel.Information, Message = "Request rejected: {Code}; trace {TraceId}")]
+    private static partial void LogRequestRejected(ILogger logger, string code, string traceId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Request failed; trace {TraceId}")]
+    private static partial void LogRequestFailed(ILogger logger, string traceId);
+
     public async Task InvokeAsync(HttpContext context)
     {
-        try { await next(context); }
+        try
+        {
+            await next(context);
+        }
         catch (DomainException error)
         {
-            logger.LogInformation("Request rejected: {Code}; trace {TraceId}", error.Code, context.TraceIdentifier);
+            LogRequestRejected(logger, error.Code, context.TraceIdentifier);
             await Reply(context, error.StatusCode, error.Code);
         }
-        catch (AntiforgeryValidationException) { await Reply(context, 403, "CSRF_REJECTED"); }
+        catch (AntiforgeryValidationException)
+        {
+            await Reply(context, 403, "CSRF_REJECTED");
+        }
         catch (Exception) when (!context.Response.HasStarted)
         {
-            logger.LogError("Request failed; trace {TraceId}", context.TraceIdentifier);
+            LogRequestFailed(logger, context.TraceIdentifier);
             await Reply(context, 500, "INTERNAL_ERROR");
         }
     }
+
     private static Task Reply(HttpContext context, int status, string code)
     {
         context.Response.StatusCode = status;
