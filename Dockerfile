@@ -25,7 +25,7 @@ RUN set -eu; \
     echo "$sha512  /tmp/dotnet.tar.gz" | sha512sum -c -; \
     mkdir /opt/dotnet; tar -xzf /tmp/dotnet.tar.gz -C /opt/dotnet; rm /tmp/dotnet.tar.gz
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS server-build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/aspnet:11.0.0 AS server-build
 COPY --from=sdk-download /opt/dotnet /opt/dotnet
 ENV DOTNET_ROOT=/opt/dotnet PATH="/opt/dotnet:$PATH"
 WORKDIR /source
@@ -36,7 +36,7 @@ COPY src/server src/server
 COPY --from=web-build /source/src/web/dist/ src/server/wwwroot/
 RUN dotnet publish src/server/PeerDrop.Server.csproj --configuration Release --no-restore --output /publish
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.0
 WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production URLS=http://+:8080 PeerDrop__PublicOrigin=http://localhost:8080 PeerDrop__DataProtectionKeysDir=/home/app/.aspnet/DataProtection-Keys
 EXPOSE 8080
