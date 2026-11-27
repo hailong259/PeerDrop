@@ -6,7 +6,6 @@ export async function pairUi(app: LocalApp, existing?: PeerPair) {
   const peers = existing ?? (await app.createPeers());
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
-  await peers.owner.getByTestId('approve-peer').click();
   for (const page of [peers.owner, peers.guest]) {
     await expect(page.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
     await chooseSandboxDirectory(page);

@@ -6,6 +6,7 @@ import { PNG } from 'pngjs';
 test('two_devices_pair_only_after_owner_approval', async ({ app }) => {
   const peers = await app.createPeers();
   const { owner, guest } = peers;
+  await owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await owner.getByRole('button', { name: 'Create Session' }).click();
   const code = await owner.getByTestId('pair-code').innerText();
   expect(code).toMatch(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{5}$/);
@@ -25,7 +26,6 @@ test('third_device_is_denied', async ({ app }) => {
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   const code = await peers.owner.getByTestId('pair-code').innerText();
   await joinViaInvitation(peers.owner, peers.guest);
-  await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state', 'paired');
   const third = await app.createExtraPeer('third');
   await third.goto(app.origin + '/?code=' + code);
@@ -35,6 +35,7 @@ test('third_device_is_denied', async ({ app }) => {
 
 test('qr_encodes_canonical_invitation_and_joins_same_session', async ({ app }, testInfo) => {
   const peers = await app.createPeers();
+  await peers.owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   const code = await peers.owner.getByTestId('pair-code').innerText();
   const invitation = await peers.owner.getByTestId('invitation-link').getAttribute('href');
@@ -75,6 +76,7 @@ test('refresh_invalidates_old_code', async ({ app }) => {
 
 test('device_label_is_rendered_as_text', async ({ app }) => {
   const peers = await app.createPeers();
+  await peers.owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await peers.guest
     .getByLabel('Device name')
@@ -89,6 +91,7 @@ test('device_label_is_rendered_as_text', async ({ app }) => {
 
 test('owner_rejection_resolves_guest_pending_state', async ({ app }) => {
   const peers = await app.createPeers();
+  await peers.owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state', 'pending');

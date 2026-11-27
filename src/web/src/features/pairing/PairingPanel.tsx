@@ -56,7 +56,7 @@ export function PairingPanel({
   const [requests, setRequests] = useState<JoinRequestView[]>([]);
   const resolutions = useRef(new Map<string, string>());
   const [label, setLabel] = useState(savedLabel);
-  const [directJoin, setDirectJoin] = useState(false);
+  const [directJoin, setDirectJoin] = useState(true);
   const [manualCode, setManualCode] = useState('');
   const [startupInvite, setStartupInvite] = useState<{
     code: string | null;
@@ -596,14 +596,29 @@ export function PairingPanel({
             ) : (
               <>
                 <p className="card-subtitle">{t.pairing.inviteSubtitle}</p>
-                <label className="quick-pair-toggle">
+                <label className="quick-pair-toggle" data-enabled={directJoin ? 'true' : 'false'}>
+                  <span className="quick-pair-info">
+                    <span className="quick-pair-icon" aria-hidden="true">
+                      ⚡
+                    </span>
+                    <span className="quick-pair-copy">
+                      <span className="quick-pair-heading">
+                        <span className="quick-pair-title">{t.pairing.quickPairTitle}</span>
+                        <span className="quick-pair-badge">
+                          {directJoin ? t.pairing.quickPairBadgeOn : t.pairing.quickPairBadgeOff}
+                        </span>
+                      </span>
+                      <span className="quick-pair-desc">
+                        {directJoin ? t.pairing.quickPairDescOn : t.pairing.quickPairDescOff}
+                      </span>
+                    </span>
+                  </span>
                   <input
                     type="checkbox"
                     className="quick-pair-checkbox"
                     checked={directJoin}
                     onChange={e => setDirectJoin(e.target.checked)}
                   />
-                  <span>{t.pairing.quickPairLabel}</span>
                 </label>
                 <button
                   type="button"

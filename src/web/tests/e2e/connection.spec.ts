@@ -8,7 +8,6 @@ test('paired_browsers_open_direct_datachannel', async ({ app }) => {
   const peers = await app.createPeers();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
-  await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute(
     'data-state',
     'connected',
@@ -46,7 +45,6 @@ test('no_candidate_pair_returns_error_without_upload_fallback', async ({ app }) 
     });
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
-  await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute(
     'data-state',
     'failed',
@@ -122,7 +120,6 @@ test('footer_connection_details_opens_diagnostics_directly_without_nested_error_
   const peers = await app.createPeers();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
-  await peers.owner.getByTestId('approve-peer').click();
   await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute(
     'data-state',
     'connected',

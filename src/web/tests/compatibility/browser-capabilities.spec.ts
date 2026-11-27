@@ -39,6 +39,7 @@ test('reports_actual_browser_capabilities_and_unsupported_state', async ({ app }
 
 test('compatible_browser_pairs_over_real_websocket_after_approval', async ({ app }) => {
   const peers = await app.createPeers();
+  await peers.owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await peers.owner.getByRole('button', { name: 'Create Session' }).click();
   await joinViaInvitation(peers.owner, peers.guest);
   await expect(peers.guest.getByTestId('pair-status')).toHaveAttribute('data-state', 'pending');

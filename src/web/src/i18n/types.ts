@@ -61,7 +61,11 @@ export interface TranslationDictionary {
     invitationLink: string;
     expiresAt: string;
     refreshCode: string;
-    quickPairLabel: string;
+    quickPairTitle: string;
+    quickPairBadgeOn: string;
+    quickPairBadgeOff: string;
+    quickPairDescOn: string;
+    quickPairDescOff: string;
     createSession: string;
     joinTitle: string;
     deviceLabel: string;

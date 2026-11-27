@@ -90,7 +90,6 @@ test('production_http_without_certs_and_https_with_test_ca', async ({
     expect(new URL(invite!).origin).toBe(origin);
     expect(new URL(invite!).searchParams.get('code')).toMatch(/^[A-Z0-9]{5}$/);
     await joinViaInvitation(owner, guest);
-    await owner.getByTestId('approve-peer').click();
     for (const page of [owner, guest])
       await expect(page.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
     for (const urls of sockets.values()) {

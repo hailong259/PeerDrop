@@ -83,7 +83,6 @@ test('direct_join_quick_pair_end_to_end', async ({ app }) => {
     .or(owner.locator('input[type="checkbox"]'))
     .first();
   await expect(quickPairCheckbox).toBeVisible();
-  await quickPairCheckbox.check();
   await expect(quickPairCheckbox).toBeChecked();
 
   await owner.getByRole('button', { name: 'Create Session' }).click();

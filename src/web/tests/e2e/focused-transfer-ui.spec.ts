@@ -11,6 +11,7 @@ import {
 
 test('manual_code_and_camera_share_the_join_card', async ({ app }) => {
   const { owner, guest } = await app.createPeers();
+  await owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await owner.getByRole('button', { name: 'Create Session' }).click();
   const code = (await owner.getByTestId('pair-code').innerText()).trim();
   const join = guest.getByRole('region', { name: 'Join', exact: true });

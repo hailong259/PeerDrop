@@ -40,6 +40,32 @@ describe('PairingPanel UI', () => {
     expect(viHtml).toContain('Tạo phiên');
   });
 
+  it('PairingPanel checks Quick pair (Auto-approve) by default', () => {
+    const html = renderToString(
+      React.createElement(PairingPanel, {
+        api: mockApi,
+        signaling: mockSignaling
+      })
+    );
+    expect(html).toContain('data-enabled="true"');
+    expect(html).toContain('Quick pair');
+    expect(html).toContain('Auto-approve');
+    expect(html).toMatch(/<input[^>]*class="quick-pair-checkbox"[^>]*checked=""/);
+
+    const viHtml = renderToString(
+      React.createElement(
+        I18nProvider,
+        { locale: 'vi' },
+        React.createElement(PairingPanel, {
+          api: mockApi,
+          signaling: mockSignaling
+        })
+      )
+    );
+    expect(viHtml).toContain('Ghép đôi nhanh');
+    expect(viHtml).toContain('Tự động duyệt');
+  });
+
   it('PairingPanel source does not contain redundant notice banner or standalone close button', () => {
     const source = fs.readFileSync(path.resolve(__dirname, './PairingPanel.tsx'), 'utf-8');
     expect(source).not.toContain('Hai thiết bị đã ghép đôi.');

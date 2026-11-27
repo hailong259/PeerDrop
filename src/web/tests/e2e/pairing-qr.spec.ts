@@ -2,6 +2,7 @@ import { test, expect } from '../harness/fixtures/local-app';
 
 test('invitation_link_auto_requests_once_and_waits_for_owner', async ({ app }) => {
   const { owner, guest } = await app.createPeers();
+  await owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await owner.getByRole('button', { name: 'Create Session' }).click();
   const link = (await owner.getByTestId('invitation-link').getAttribute('href'))!;
   let requests = 0;
@@ -21,6 +22,7 @@ test('invitation_link_auto_requests_once_and_waits_for_owner', async ({ app }) =
 
 test('camera_qr_auto_requests_without_navigation', async ({ app }) => {
   const { owner, guest } = await app.createPeers();
+  await owner.getByRole('checkbox', { name: /Quick pair/ }).uncheck();
   await owner.getByRole('button', { name: 'Create Session' }).click();
   const qr = owner.getByTestId('pair-qr');
   await expect(qr).toHaveAttribute('src', /^data:image\/png/);

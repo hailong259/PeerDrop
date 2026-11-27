@@ -15,7 +15,6 @@ test('two_simultaneous_pairs_keep_membership_signaling_and_files_isolated', asyn
     guest = await app.createExtraPeer('second-guest');
   await owner.getByRole('button', { name: 'Create Session', exact: true }).click();
   await joinViaInvitation(owner, guest);
-  await owner.getByTestId('approve-peer').click();
   for (const page of [owner, guest])
     await expect(page.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected');
   const a = await createFileFixture(app.artifactRoot, 1048576 + 17, 'pair-a.bin', 11),
