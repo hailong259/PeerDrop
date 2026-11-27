@@ -24,9 +24,12 @@ const eligible = (record: TransferRecord) =>
   ['verified', 'export-pending', 'saved'].includes(record.stage) &&
   record.checkpoint.durableOffset === record.manifest.size;
 export function safeExportName(name: string) {
-  const cleaned = (name.split(/[\\/]/).at(-1) ?? 'file')
-    .normalize('NFC')
-    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_')
+  const baseName = (name.split(/[\\/]/).at(-1) ?? 'file').normalize('NFC');
+  const cleaned = Array.from(baseName, ch => {
+    const code = ch.charCodeAt(0);
+    return code <= 0x1f || code === 0x7f || '<>:"|?*'.includes(ch) ? '_' : ch;
+  })
+    .join('')
     .replace(/^[. ]+|[. ]+$/g, '');
   const points = [...cleaned];
   let bytes = 0;
@@ -232,7 +235,7 @@ export async function confirmSaved(
   else await storage.close(id);
 }
 export function releaseExportLeases() {
-  for (const id of [...downloads.keys()]) revoke(id);
+  for (const id of Array.from(downloads.keys())) revoke(id);
 }
 export async function discardBrowserCopy(id: string, storage: StoragePort) {
   await storage.discard(id);

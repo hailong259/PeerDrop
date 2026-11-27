@@ -48,25 +48,35 @@ export function usePeerConnection({
   const peerRetryCountRef = useRef(0);
 
   const currentPair = useRef(pair);
-  currentPair.current = pair;
-
   const onBeforeCloseRef = useRef(onBeforeClose);
-  onBeforeCloseRef.current = onBeforeClose;
 
   const [transport, setTransport] = useState<ActiveTransport | null>(null);
-  const [hadTransport, setHadTransport] = useState(false);
+  const [hadTransport, setHadTransport] = useState(Boolean(transport));
   const [connection, setConnection] = useState<{
     state: ConnectionState;
     reason?: string;
   }>({ state: 'idle' });
   const [routeType, setRouteType] = useState<ConnectionRouteType>('P2P');
   const currentRoute = useRef<ConnectionRouteType>('P2P');
-  currentRoute.current = routeType;
 
   useEffect(() => {
-    if (transport) setHadTransport(true);
-    else if (pair?.session.state !== 'paired') setHadTransport(false);
-  }, [transport, pair?.session.state]);
+    currentPair.current = pair;
+  }, [pair]);
+
+  useEffect(() => {
+    onBeforeCloseRef.current = onBeforeClose;
+  }, [onBeforeClose]);
+
+  useEffect(() => {
+    currentRoute.current = routeType;
+  }, [routeType]);
+
+  const isPaired = pair?.session.state === 'paired';
+  if (transport && !hadTransport) {
+    setHadTransport(true);
+  } else if (!transport && !isPaired && hadTransport) {
+    setHadTransport(false);
+  }
 
   useEffect(() => {
     if (connection.state !== 'connected' || !controller.current?.peerConnection) {

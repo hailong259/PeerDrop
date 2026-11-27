@@ -68,9 +68,15 @@ export function useTransferSession({
   const rememberedBatchIdRef = useRef('');
   const wakeLock = useRef(new WakeLockManager());
   const currentPair = useRef(pair);
-  currentPair.current = pair;
   const maxMessageBytesRef = useRef(maxMessageBytes);
-  maxMessageBytesRef.current = maxMessageBytes;
+
+  useEffect(() => {
+    currentPair.current = pair;
+  }, [pair]);
+
+  useEffect(() => {
+    maxMessageBytesRef.current = maxMessageBytes;
+  }, [maxMessageBytes]);
 
   const [transfer, setTransfer] = useState<TransferController | null>(null);
   const [progress, setProgress] = useState<TransferProgress | null>(null);
@@ -94,13 +100,65 @@ export function useTransferSession({
   } | null>(null);
   const [lastReceivedText, setLastReceivedText] = useState<string | null>(null);
 
+  const pairSessionId = pair?.session.sessionId ?? '';
+  const pairIsPaired = !!pairSessionId && pair?.session.state === 'paired';
+  const [prevPairState, setPrevPairState] = useState<{ sid: string; isPaired: boolean }>({
+    sid: pairSessionId,
+    isPaired: pairIsPaired
+  });
+  const [prevTransport, setPrevTransport] = useState<ActiveTransport | null>(transport);
+
+  const resetAllSessionState = () => {
+    setPendingFiles([]);
+    setRemoteResumeFiles([]);
+    setAutoResumedPercent(null);
+    setBatchSnapshot(null);
+    setProgress(null);
+    setLastSaved(null);
+    setResumeRequest(null);
+    setResumeError('');
+    setWrongFileName(undefined);
+    setLastReceivedText(null);
+    setStorageError('');
+    setPreview(null);
+  };
+
+  if (prevPairState.sid !== pairSessionId || prevPairState.isPaired !== pairIsPaired) {
+    const prevSid = prevPairState.sid;
+    const wasPaired = prevPairState.isPaired;
+    setPrevPairState({ sid: pairSessionId, isPaired: pairIsPaired });
+    if (!pairIsPaired) {
+      setPendingFiles([]);
+      setRemoteResumeFiles([]);
+      setAutoResumedPercent(null);
+      if (wasPaired && prevSid) {
+        resetAllSessionState();
+      }
+    } else if (wasPaired && prevSid && prevSid !== pairSessionId) {
+      resetAllSessionState();
+    }
+  }
+
+  if (prevTransport !== transport) {
+    setPrevTransport(transport);
+    if (transport) {
+      setTransfer(null);
+      setBatch(null);
+      setBatchSnapshot(null);
+      setProgress(null);
+      setLastSaved(null);
+      setResumeRequest(null);
+      setRemoteResumeFiles([]);
+      setAutoResumedPercent(null);
+      setStorageError('');
+      setResumeError('');
+      setWrongFileName(undefined);
+    }
+  }
+
   useEffect(() => () => wakeLock.current.dispose(), []);
 
-  const refreshUnfinished = useCallback(async (client: OpfsClient | null) => {
-    if (!client) {
-      setUnfinishedRecords([]);
-      return;
-    }
+  const refreshUnfinished = useCallback(async (client: OpfsClient) => {
     try {
       const rows = await client.list();
       setUnfinishedRecords(
@@ -112,50 +170,37 @@ export function useTransferSession({
   }, []);
 
   useEffect(() => {
-    void refreshUnfinished(historyStorage);
-  }, [
-    historyStorage,
-    refreshUnfinished,
-    pair?.session.sessionId,
-    progress?.stage,
-    batchSnapshot?.stage,
-    lastSaved
-  ]);
+    if (!historyStorage) return;
+    let active = true;
+    void (async () => {
+      try {
+        const rows = await historyStorage.list();
+        if (!active) return;
+        setUnfinishedRecords(
+          rows.filter(r => !['verified', 'saved', 'export-pending'].includes(r.stage))
+        );
+      } catch {
+        // ignore storage list errors during teardown
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [historyStorage, pair?.session.sessionId, progress?.stage, batchSnapshot?.stage, lastSaved]);
 
   useEffect(() => {
     const sid = pair?.session.sessionId ?? '';
-    const isPaired = !!sid && pair?.session.state === 'paired';
-    const resetSessionState = () => {
-      rememberedBatchIdRef.current = '';
-      setPendingFiles([]);
-      setRemoteResumeFiles([]);
-      setAutoResumedPercent(null);
-      setBatchSnapshot(null);
-      setProgress(null);
-      setLastSaved(null);
-      setResumeRequest(null);
-      setResumeError('');
-      setWrongFileName(undefined);
-      setLastReceivedText(null);
-      setStorageError('');
-      setPreview(null);
-    };
-
-    if (!isPaired) {
+    const pairedNow = !!sid && pair?.session.state === 'paired';
+    if (!pairedNow) {
       sessionFileCache.current.clearSession();
-      setPendingFiles([]);
-      setRemoteResumeFiles([]);
-      setAutoResumedPercent(null);
-      if (prevSessionIdRef.current) {
-        prevSessionIdRef.current = '';
-        resetSessionState();
-      }
+      rememberedBatchIdRef.current = '';
+      prevSessionIdRef.current = '';
       return;
     }
 
     if (prevSessionIdRef.current && prevSessionIdRef.current !== sid) {
       sessionFileCache.current.clearSession(prevSessionIdRef.current);
-      resetSessionState();
+      rememberedBatchIdRef.current = '';
     }
     prevSessionIdRef.current = sid;
   }, [pair?.session.sessionId, pair?.session.state]);
@@ -247,18 +292,6 @@ export function useTransferSession({
       if (adapter) adapter.batch.onPermit(permit);
       else if (batchPermits.length < 2) batchPermits.push(permit);
     });
-
-    setTransfer(null);
-    setBatch(null);
-    setBatchSnapshot(null);
-    setProgress(null);
-    setLastSaved(null);
-    setResumeRequest(null);
-    setRemoteResumeFiles([]);
-    setAutoResumedPercent(null);
-    setStorageError('');
-    setResumeError('');
-    setWrongFileName(undefined);
 
     void (async () => {
       try {

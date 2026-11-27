@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from 'react';
+import { useState, type DragEvent } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TransferRecord } from '../storage/storage-types';
 import { formatBytes } from './progress';
@@ -25,10 +25,12 @@ export function ResumeSourcePrompt({
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [prevError, setPrevError] = useState(error);
 
-  useEffect(() => {
+  if (prevError !== error) {
+    setPrevError(error);
     if (error) setLocalError('');
-  }, [error]);
+  }
 
   const pct = clampedResumePercent(record.checkpoint.durableOffset, record.manifest.size);
   const remainingPct = Math.max(1, 100 - pct);

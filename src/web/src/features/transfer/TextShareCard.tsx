@@ -21,18 +21,12 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedForText, setCopiedForText] = useState<string | null>(null);
   const [dismissedForText, setDismissedForText] = useState<string | null>(null);
   const sendLockRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    setCopied(false);
-    if (copyTimerRef.current !== null) {
-      clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = null;
-    }
-  }, [lastReceivedText]);
+  const copied = copiedForText !== null && copiedForText === lastReceivedText;
 
   useEffect(() => {
     return () => {
@@ -60,15 +54,16 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
 
   const handleCopy = useCallback(async () => {
     if (!lastReceivedText) return;
-    const success = await copyToClipboard(lastReceivedText);
+    const copiedValue = lastReceivedText;
+    const success = await copyToClipboard(copiedValue);
     if (success) {
-      setCopied(true);
+      setCopiedForText(copiedValue);
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = setTimeout(() => {
         copyTimerRef.current = null;
-        setCopied(false);
+        setCopiedForText(prev => (prev === copiedValue ? null : prev));
       }, 2000);
     }
   }, [lastReceivedText]);

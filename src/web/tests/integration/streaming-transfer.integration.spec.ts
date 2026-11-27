@@ -21,15 +21,6 @@ async function ready(page: Page) {
     .toBe('connected');
 }
 
-async function consent(page: Page) {
-  await expect
-    .poll(() => page.evaluate(() => !!Reflect.get(window, 'peerDropHarness').transfer.offer), {
-      timeout: 25000
-    })
-    .toBe(true);
-  await page.evaluate(async () => Reflect.get(window, 'peerDropHarness').acceptTransfer());
-}
-
 async function verified(page: Page) {
   await expect
     .poll(

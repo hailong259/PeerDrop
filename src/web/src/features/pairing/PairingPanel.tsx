@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { getDictionary } from '../../i18n';
 import { useI18n } from '../../i18n/I18nContext';
@@ -34,6 +34,17 @@ export function savedLabel(): string {
   }
 }
 
+function readInitialStartupInvite(): { code: string | null } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('code')) return null;
+    return { code: parseInvitationUrl(url.href, window.location.origin) };
+  } catch {
+    return null;
+  }
+}
+
 export function PairingPanel({
   api,
   signaling,
@@ -55,7 +66,7 @@ export function PairingPanel({
   const [session, setSession] = useState<SessionView | null>(null);
   const sessionRef = useRef<SessionView | null>(null);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
-  const [qr, setQr] = useState('');
+  const [qrState, setQrState] = useState<{ url: string; dataUrl: string } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState<'code' | 'link' | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, setPending] = useState<JoinRequestView | null>(null);
@@ -78,9 +89,9 @@ export function PairingPanel({
   };
   const [directJoin, setDirectJoin] = useState(true);
   const [manualCode, setManualCode] = useState('');
-  const [startupInvite, setStartupInvite] = useState<{
+  const [startupInvite] = useState<{
     code: string | null;
-  } | null>(null);
+  } | null>(readInitialStartupInvite);
   const [retryInvite, setRetryInvite] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const scanner = useRef<AbortController | null>(null);
@@ -88,11 +99,35 @@ export function PairingPanel({
   const enlargedQr = useRef<HTMLDialogElement>(null);
   const joining = useRef(false);
   const usedStartupInvite = useRef(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() =>
+    startupInvite && !startupInvite.code ? 'INVITATION_INVALID' : ''
+  );
   const [control, setControl] = useState('connecting');
+  const onSessionChangeRef = useRef(onSessionChange);
+  const onUserCloseRef = useRef(onUserClose);
+  const joinRef = useRef<(code: string) => Promise<void>>(async () => {});
+  const [prevConnDeps, setPrevConnDeps] = useState({ api, signaling, retry });
+
+  if (
+    prevConnDeps.api !== api ||
+    prevConnDeps.signaling !== signaling ||
+    prevConnDeps.retry !== retry
+  ) {
+    setPrevConnDeps({ api, signaling, retry });
+    setReady(false);
+  }
+
+  useEffect(() => {
+    onSessionChangeRef.current = onSessionChange;
+  }, [onSessionChange]);
+
+  useEffect(() => {
+    onUserCloseRef.current = onUserClose;
+  }, [onUserClose]);
 
   const isOwner = session?.ownerId === actorId;
   const invitationUrl = invitation?.url ?? '';
+  const qr = qrState && qrState.url === invitationUrl ? qrState.dataUrl : '';
   const codeToSubmit = normalizePairingCode(manualCode);
   const canJoin = ready && !busy && !session && !pending;
   const showPairOptions = !pending && phase !== 'paired';
@@ -106,7 +141,7 @@ export function PairingPanel({
       'CAMERA_UNAVAILABLE'
     ].includes(error);
 
-  function updateSession(value: SessionView | null, isReconnect = false) {
+  const updateSession = useCallback((value: SessionView | null, isReconnect = false) => {
     sessionRef.current = value;
     setSession(value);
     if (value && value.state === 'paired') {
@@ -122,13 +157,13 @@ export function PairingPanel({
         // ignore storage errors
       }
     }
-    onSessionChange?.(value, actorRef.current, isReconnect);
-  }
+    onSessionChangeRef.current?.(value, actorRef.current, isReconnect);
+  }, []);
 
-  function updatePending(value: JoinRequestView | null) {
+  const updatePending = useCallback((value: JoinRequestView | null) => {
     pendingRef.current = value;
     setPending(value);
-  }
+  }, []);
 
   function isPaired() {
     return sessionRef.current?.state === 'paired';
@@ -137,9 +172,6 @@ export function PairingPanel({
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has('code')) {
-      setStartupInvite({
-        code: parseInvitationUrl(url.href, window.location.origin)
-      });
       url.searchParams.delete('code');
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
@@ -245,7 +277,7 @@ export function PairingPanel({
           } catch {
             // ignore storage errors
           }
-          onUserClose?.();
+          onUserCloseRef.current?.();
           updateSession(null);
           updatePending(null);
           setRequests([]);
@@ -255,7 +287,6 @@ export function PairingPanel({
       })
     ];
 
-    setReady(false);
     void (async () => {
       try {
         const actor = await api.bootstrap();
@@ -304,7 +335,7 @@ export function PairingPanel({
       unsubscribers.forEach(unsubscribe => unsubscribe());
       void signaling.stop();
     };
-  }, [api, signaling, retry]);
+  }, [api, signaling, retry, updatePending, updateSession]);
 
   useEffect(() => {
     if (!pending) return;
@@ -319,7 +350,7 @@ export function PairingPanel({
       Math.max(0, Date.parse(pending.expiresAt) - Date.now())
     );
     return () => clearTimeout(timer);
-  }, [pending]);
+  }, [pending, updatePending]);
 
   useEffect(() => {
     if (!session || !ready) return;
@@ -334,7 +365,6 @@ export function PairingPanel({
 
   useEffect(() => {
     let active = true;
-    setQr('');
     if (invitationUrl) {
       void QRCode.toDataURL(invitationUrl, {
         width: 220,
@@ -342,7 +372,7 @@ export function PairingPanel({
         errorCorrectionLevel: 'M'
       })
         .then(value => {
-          if (active) setQr(value);
+          if (active) setQrState({ url: invitationUrl, dataUrl: value });
         })
         .catch(() => {
           if (active) setError('QR_FAILED');
@@ -358,11 +388,10 @@ export function PairingPanel({
       return;
     }
     usedStartupInvite.current = true;
-    if (startupInvite.code) void join(startupInvite.code);
-    else setError('INVITATION_INVALID');
+    if (startupInvite.code) void joinRef.current(startupInvite.code);
   }, [ready, actorId, startupInvite]);
 
-  async function run(action: () => Promise<void>) {
+  const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
     setError('');
     try {
@@ -372,7 +401,7 @@ export function PairingPanel({
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
 
   async function create() {
     await run(async () => {
@@ -479,15 +508,15 @@ export function PairingPanel({
     }
   }
 
-  async function close() {
-    const current = session;
+  const close = useCallback(async () => {
+    const current = sessionRef.current;
     if (!current) return;
     try {
       sessionStorage.removeItem(sessionStoreKey);
     } catch {
       // ignore storage errors
     }
-    onUserClose?.();
+    onUserCloseRef.current?.();
     updateSession(null);
     updatePending(null);
     setInvitation(null);
@@ -496,7 +525,11 @@ export function PairingPanel({
     if (current.ownerId === actorRef.current) {
       await run(() => api.close(current.sessionId));
     }
-  }
+  }, [api, run, updatePending, updateSession]);
+
+  useEffect(() => {
+    joinRef.current = join;
+  });
 
   useEffect(() => {
     if (onRequestCloseRef) {
@@ -505,7 +538,7 @@ export function PairingPanel({
         onRequestCloseRef.current = null;
       };
     }
-  }, [onRequestCloseRef, session]);
+  }, [onRequestCloseRef, close]);
 
   async function resetControl() {
     await run(async () => {

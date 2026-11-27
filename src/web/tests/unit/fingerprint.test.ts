@@ -86,7 +86,7 @@ describe('Fast Fingerprint', () => {
     const headBytes = new Uint8Array(1048576).fill(0x55);
     const mockFile = {
       size,
-      slice: (start: number, end: number) => {
+      slice: (start: number, _end: number) => {
         if (start === 0) {
           return new Blob([headBytes]);
         }

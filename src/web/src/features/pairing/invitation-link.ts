@@ -8,8 +8,11 @@ export function normalizePairingCode(value: string): string | null {
 }
 
 export function parseInvitationUrl(value: string, expectedOrigin: string): string | null {
-  if (value.length > 2048 || !/^https?:\/\//i.test(value) || /[\u0000-\u0020\\]/.test(value))
-    return null;
+  if (value.length > 2048 || !/^https?:\/\//i.test(value)) return null;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x5c) return null;
+  }
   let url: URL;
   try {
     url = new URL(value);

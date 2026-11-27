@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { pluralFileUnit } from '../../i18n';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TransferRecord } from '../storage/storage-types';
@@ -184,22 +184,33 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
     resumeRequest
   });
 
-  useEffect(() => {
+  const resetKey = `${paired}:${snapshot?.batchId ?? ''}:${phase}`;
+  const reasonKey = `${snapshot?.batchId ?? ''}:${snapshot?.stage ?? ''}:${snapshot?.reason ?? ''}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  const [prevWorkspaceError, setPrevWorkspaceError] = useState(props.workspaceError);
+  const [prevResumeError, setPrevResumeError] = useState(props.resumeError);
+  const [prevReasonKey, setPrevReasonKey] = useState(reasonKey);
+
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
     setLocalError('');
     setLocalResumeError('');
-  }, [paired, snapshot?.batchId, phase]);
+  }
 
-  useEffect(() => {
+  if (prevWorkspaceError !== props.workspaceError) {
+    setPrevWorkspaceError(props.workspaceError);
     if (props.workspaceError) setLocalError('');
-  }, [props.workspaceError]);
+  }
 
-  useEffect(() => {
+  if (prevResumeError !== props.resumeError) {
+    setPrevResumeError(props.resumeError);
     setLocalResumeError('');
-  }, [props.resumeError]);
+  }
 
-  useEffect(() => {
+  if (prevReasonKey !== reasonKey) {
+    setPrevReasonKey(reasonKey);
     setDismissedReason('');
-  }, [snapshot?.batchId, snapshot?.stage, snapshot?.reason]);
+  }
 
   const selectTab = (nextTab: 'file' | 'text') => {
     if (nextTab !== tab) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { formatBytes } from '../transfer/progress';
 import type { TransferProgress } from '../transfer/protocol-types';
@@ -20,21 +20,38 @@ interface Props {
 export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, className }: Props) {
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [stats, setStats] = useState<ConnectionDiagnostics | null>(null);
-  const [now, setNow] = useState(performance.now());
-  const connectionStart = useMemo(() => performance.now(), [pc]);
-  const stageStart = useMemo(() => performance.now(), [progress?.transferId, progress?.stage]);
+  const [statsState, setStatsState] = useState<{
+    pc: RTCPeerConnection | null;
+    value: ConnectionDiagnostics | null;
+  } | null>(null);
+  const stageKey = `${progress?.transferId ?? ''}:${progress?.stage ?? ''}`;
+  const [stageDuration, setStageDuration] = useState<{ key: string; seconds: number }>({
+    key: stageKey,
+    seconds: 0
+  });
+  const connectionStartRef = useRef(0);
+  const stageStartRef = useRef(0);
 
   useEffect(() => {
-    setStats(null);
+    connectionStartRef.current = performance.now();
+  }, [pc]);
+
+  useEffect(() => {
+    stageStartRef.current = performance.now();
+  }, [stageKey]);
+
+  useEffect(() => {
     if (!open) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       const value = pc ? await readConnectionDiagnostics(pc) : null;
       if (stopped) return;
-      setStats(value);
-      setNow(performance.now());
+      setStatsState({ pc, value });
+      setStageDuration({
+        key: stageKey,
+        seconds: Math.max(0, Math.floor((performance.now() - stageStartRef.current) / 1000))
+      });
       timer = setTimeout(() => void poll(), 1000);
     };
     void poll();
@@ -42,7 +59,10 @@ export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, classNa
       stopped = true;
       clearTimeout(timer);
     };
-  }, [pc, open]);
+  }, [pc, open, stageKey]);
+
+  const stats = open && statsState?.pc === pc ? statsState.value : null;
+  const stageDurationSec = open && stageDuration.key === stageKey ? stageDuration.seconds : 0;
 
   async function download(): Promise<void> {
     const value = redactDiagnostics({
@@ -55,8 +75,8 @@ export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, classNa
       engineBufferBytes: transfer?.metrics.engineBufferBytes ?? 0,
       outstandingBytes: transfer?.metrics.outstandingBytes ?? 0,
       storageWriteMs: null,
-      stageDurationMs: Math.max(0, performance.now() - stageStart),
-      connectionDurationMs: pc ? Math.max(0, performance.now() - connectionStart) : null
+      stageDurationMs: Math.max(0, performance.now() - stageStartRef.current),
+      connectionDurationMs: pc ? Math.max(0, performance.now() - connectionStartRef.current) : null
     });
     const link = document.createElement('a');
     link.href =
@@ -99,7 +119,7 @@ export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, classNa
             </dd>
             <dt>{t.diagnostics.stageDuration}</dt>
             <dd>
-              {Math.max(0, Math.floor((now - stageStart) / 1000))}
+              {stageDurationSec}
               {t.diagnostics.secondsSuffix}
             </dd>
           </dl>

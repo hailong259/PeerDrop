@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { canPreviewMedia } from '../storage/media-preview';
 import type { BatchItem, BatchSnapshot, BatchStage } from './batch-types';
@@ -226,24 +226,26 @@ export function ActiveTransferCard({
   });
 
   const transferKey = snapshot?.batchId ?? progress?.transferId ?? null;
+  const [prevCanCancel, setPrevCanCancel] = useState(canCancel);
+  const [prevTransferKey, setPrevTransferKey] = useState(transferKey);
+  const [prevIsDone, setPrevIsDone] = useState(isDone);
 
-  useEffect(() => {
-    if (!canCancel) {
-      setCancelConfirm(false);
-    }
-  }, [canCancel]);
+  if (prevCanCancel !== canCancel) {
+    setPrevCanCancel(canCancel);
+    if (!canCancel) setCancelConfirm(false);
+  }
 
-  useEffect(() => {
+  if (prevTransferKey !== transferKey) {
+    setPrevTransferKey(transferKey);
     setCancelConfirm(false);
     setExpanded(false);
     setActionError('');
-  }, [transferKey]);
+  }
 
-  useEffect(() => {
-    if (isDone) {
-      setActionError('');
-    }
-  }, [isDone]);
+  if (prevIsDone !== isDone) {
+    setPrevIsDone(isDone);
+    if (isDone) setActionError('');
+  }
 
   const batchCalc = snapshot ? calculateBatchProgress(snapshot) : null;
   const rawTotalBytes = batchCalc ? batchCalc.totalBytes : (progress?.totalBytes ?? 0);

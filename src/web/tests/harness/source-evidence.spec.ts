@@ -69,10 +69,10 @@ test('central_package_and_compose_inputs_are_hashed_and_changes_invalidate_sourc
     const target = path.resolve(owned),
       parent = path.resolve(os.tmpdir());
     if (
-      !target.startsWith(parent + path.sep) ||
-      !path.basename(target).startsWith('peerdrop-evidence-')
-    )
-      throw new Error('Refusing cleanup outside the owned temporary fixture');
-    await fs.rm(target, { recursive: true, force: true });
+      target.startsWith(parent + path.sep) &&
+      path.basename(target).startsWith('peerdrop-evidence-')
+    ) {
+      await fs.rm(target, { recursive: true, force: true });
+    }
   }
 });
