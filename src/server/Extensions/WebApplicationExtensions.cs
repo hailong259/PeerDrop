@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.StaticFiles;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Features.Signaling;
@@ -39,8 +40,10 @@ public static class WebApplicationExtensions
 
         if (Directory.Exists(app.Environment.WebRootPath))
         {
+            var contentTypes = new FileExtensionContentTypeProvider();
+            contentTypes.Mappings[".webmanifest"] = "application/manifest+json";
             app.UseDefaultFiles();
-            app.UseStaticFiles();
+            app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = contentTypes });
         }
 
         app.UseWebSockets();

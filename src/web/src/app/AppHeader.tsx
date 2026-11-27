@@ -5,6 +5,8 @@ import { useI18n } from '../i18n/I18nContext';
 interface AppHeaderProps {
   deviceLabel: string;
   onSaveDeviceLabel: (label: string) => void;
+  canInstall?: boolean;
+  onInstallApp?: () => void;
   themePref: ThemePreference;
   onCycleTheme: () => void;
 }
@@ -12,6 +14,8 @@ interface AppHeaderProps {
 export function AppHeader({
   deviceLabel,
   onSaveDeviceLabel,
+  canInstall = false,
+  onInstallApp,
   themePref,
   onCycleTheme
 }: AppHeaderProps) {
@@ -117,6 +121,18 @@ export function AppHeader({
         >
           {t.common.languageCode}
         </button>
+        {canInstall && onInstallApp && (
+          <button
+            type="button"
+            className="install-app-btn"
+            data-testid="install-app-btn"
+            title={t.app.installAppTitle}
+            aria-label={t.app.installAppAria}
+            onClick={onInstallApp}
+          >
+            {t.app.installApp}
+          </button>
+        )}
         <button
           type="button"
           className="theme-toggle-btn"

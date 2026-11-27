@@ -29,6 +29,21 @@ test('production_http_without_certs_and_https_with_test_ca', async ({
   for (const route of ['/api/missing', '/hubs/missing', '/tests/harness/host.html'])
     expect((await request.get(origin + route)).status()).toBe(404);
 
+  const manifestResponse = await request.get(origin + '/manifest.webmanifest');
+  expect(manifestResponse.ok()).toBe(true);
+  expect(manifestResponse.headers()['content-type']).toContain('application/manifest+json');
+  const manifest = await manifestResponse.json();
+  expect(manifest).toMatchObject({
+    name: 'PeerDrop',
+    display: 'standalone',
+    start_url: '/'
+  });
+  expect(Array.isArray(manifest.icons) && manifest.icons.length).toBeGreaterThanOrEqual(2);
+  for (const icon of manifest.icons as { src: string }[]) {
+    const iconResponse = await request.get(origin + icon.src);
+    expect(iconResponse.ok()).toBe(true);
+  }
+
   const [ownerContext, guestContext] = await Promise.all([
     browser.newContext(),
     browser.newContext({ acceptDownloads: true })

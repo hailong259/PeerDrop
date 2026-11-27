@@ -26,6 +26,10 @@ export function useTheme() {
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme', activeTheme);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', activeTheme === 'dark' ? '#0b1120' : '#f8fafc');
+      }
     }
   }, [activeTheme]);
 

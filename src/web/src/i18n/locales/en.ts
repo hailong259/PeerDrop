@@ -20,6 +20,9 @@ export const en: TranslationDictionary = {
     renameDeviceTitle: 'Click to rename your device',
     renameDeviceInputAria: 'Edit device name',
     saveDeviceNameAria: 'Save device name',
+    installApp: '📲 Install app',
+    installAppTitle: 'Install PeerDrop as an app',
+    installAppAria: 'Install PeerDrop app',
     themeToggleAria: 'Switch color theme',
     themes: {
       system: '🌓 Auto',

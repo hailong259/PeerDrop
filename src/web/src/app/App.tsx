@@ -12,6 +12,7 @@ import '../styles/app.css';
 import '../styles/theme.css';
 import { AppHeader } from './AppHeader';
 import { StandbyZone } from './StandbyZone';
+import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { usePeerConnection, type PairState } from './hooks/usePeerConnection';
 import { useTheme } from './hooks/useTheme';
 import { useTransferSession } from './hooks/useTransferSession';
@@ -26,6 +27,7 @@ export default function App() {
   const [canSignal, setCanSignal] = useState(false);
   const [deviceLabel, setDeviceLabel] = useState(savedLabel);
   const { themePref, cycleTheme } = useTheme();
+  const { canInstall, promptInstall } = useInstallPrompt();
   const closeSessionRef = useRef<(() => Promise<void>) | null>(null);
   const beforePeerCloseRef = useRef<(cancelActive: boolean) => void>(() => {});
 
@@ -92,6 +94,10 @@ export default function App() {
       <AppHeader
         deviceLabel={deviceLabel}
         onSaveDeviceLabel={handleDeviceLabelChange}
+        canInstall={canInstall}
+        onInstallApp={() => {
+          void promptInstall();
+        }}
         themePref={themePref}
         onCycleTheme={cycleTheme}
       />

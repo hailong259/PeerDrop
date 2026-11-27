@@ -20,6 +20,9 @@ export const vi: TranslationDictionary = {
     renameDeviceTitle: 'Nhấp để đổi tên thiết bị của bạn',
     renameDeviceInputAria: 'Sửa tên thiết bị',
     saveDeviceNameAria: 'Lưu tên thiết bị',
+    installApp: '📲 Cài app',
+    installAppTitle: 'Cài đặt PeerDrop như ứng dụng',
+    installAppAria: 'Cài đặt ứng dụng PeerDrop',
     themeToggleAria: 'Chuyển chế độ giao diện',
     themes: {
       system: '🌓 Tự động',

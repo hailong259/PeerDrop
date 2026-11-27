@@ -25,6 +25,9 @@ export interface TranslationDictionary {
     renameDeviceTitle: string;
     renameDeviceInputAria: string;
     saveDeviceNameAria: string;
+    installApp: string;
+    installAppTitle: string;
+    installAppAria: string;
     themeToggleAria: string;
     themes: Record<ThemePreference, string>;
     standbyTitle: string;

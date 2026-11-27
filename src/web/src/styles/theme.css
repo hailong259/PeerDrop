@@ -205,6 +205,30 @@ header {
   transform: translateY(-1px);
 }
 
+.install-app-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.35rem 0.85rem;
+  background: var(--pd-accent-bg);
+  border: 1px solid color-mix(in srgb, var(--pd-accent) 45%, var(--pd-border));
+  color: var(--pd-accent-text);
+  border-radius: 2rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--pd-shadow);
+  transition: all 0.2s ease;
+}
+
+.install-app-btn:hover:enabled {
+  background: var(--pd-accent);
+  border-color: var(--pd-accent);
+  color: var(--pd-accent-fg);
+  transform: translateY(-1px);
+}
+
 /* Status Line & Pills */
 .status-badge-wrapper {
   display: inline-flex;
