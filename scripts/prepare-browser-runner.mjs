@@ -33,4 +33,8 @@ if (await hash(target).catch(() => '') !== expectedHash) {
   if (await hash(target) !== expectedHash) throw new Error('SDK SHA512 mismatch');
 }
 await fs.copyFile(path.join(root, 'scripts/browser-test.Dockerfile'), path.join(context, 'Dockerfile'));
-console.log(JSON.stringify({ context, sdk: version, verified: true }));
+const lock = JSON.parse(await fs.readFile(path.join(root, 'package-lock.json'), 'utf8'));
+const pwVersion = lock.packages?.['node_modules/@playwright/test']?.version;
+if (!pwVersion) throw new Error('Cannot resolve @playwright/test version from package-lock.json');
+const tag = `peerdrop-tests:pw${pwVersion}-sdk${version}`;
+console.log(JSON.stringify({ context, sdk: version, playwright: pwVersion, tag, verified: true }));

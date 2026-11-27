@@ -10,15 +10,16 @@ Push-Location $repoRoot
 try {
     & node scripts/write-test-evidence.mjs capture
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & node scripts/prepare-browser-runner.mjs
+    $runnerRaw = & node scripts/prepare-browser-runner.mjs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & docker build --tag peerdrop-tests:pw1.65.0-sdk10.0.115 .cache/runner/docker
+    $runnerMeta = $runnerRaw | ConvertFrom-Json
+    & docker build --build-arg "PLAYWRIGHT_VERSION=$($runnerMeta.playwright)" --tag $runnerMeta.tag .cache/runner/docker
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $containerArgs = @('run','--rm','--init','--shm-size=1g',
         '--mount',"type=bind,source=$repoRoot,target=/workspace",
         '--mount','type=volume,target=/workspace/node_modules',
         '--mount','type=volume,target=/workspace/test-artifacts/profiles',
-        '--env',"PEERDROP_TEST_BASE_PORT=$BasePort",'peerdrop-tests:pw1.65.0-sdk10.0.115',
+        '--env',"PEERDROP_TEST_BASE_PORT=$BasePort",$runnerMeta.tag,
         'bash','-c','cp /workspace/scripts/run-browser-container.sh /tmp/peerdrop-test-run.sh && exec bash /tmp/peerdrop-test-run.sh "$@"','peerdrop-test',$Layer) + $TestFiles
     & docker @containerArgs
     $result = $LASTEXITCODE

@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $artifactRoot = Join-Path $repoRoot "test-artifacts/compose/$runId"
-$runner = 'peerdrop-tests:pw1.65.0-sdk10.0.115'
 
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     & $Command @Arguments
@@ -17,8 +16,11 @@ try {
     New-Item -ItemType Directory -Path $artifactRoot | Out-Null
     $sourceManifest = Join-Path $artifactRoot 'source-manifest.json'
     Invoke-Checked node @('scripts/write-test-evidence.mjs','capture',$sourceManifest)
-    Invoke-Checked node @('scripts/prepare-browser-runner.mjs')
-    Invoke-Checked docker @('build','--tag',$runner,'.cache/runner/docker')
+    $runnerRaw = & node scripts/prepare-browser-runner.mjs
+    if ($LASTEXITCODE -ne 0) { throw "prepare-browser-runner.mjs exited with code $LASTEXITCODE." }
+    $runnerMeta = $runnerRaw | ConvertFrom-Json
+    $runner = $runnerMeta.tag
+    Invoke-Checked docker @('build','--build-arg',"PLAYWRIGHT_VERSION=$($runnerMeta.playwright)",'--tag',$runner,'.cache/runner/docker')
 
     $certificateDir = Join-Path $artifactRoot 'certs'
     New-Item -ItemType Directory -Path $certificateDir | Out-Null

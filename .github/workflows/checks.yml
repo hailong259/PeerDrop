@@ -42,7 +42,7 @@ jobs:
           fi
 
   server:
-    name: Server Build & Unit Tests
+    name: Server Build & Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,5 +57,63 @@ jobs:
       - name: Build (Release)
         run: dotnet build PeerDrop.slnx --configuration Release --no-restore
 
-      - name: Run Unit Tests
-        run: dotnet test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj --configuration Release --no-build --filter Layer=Unit
+      - name: Run All Server Tests
+        run: dotnet test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj --configuration Release --no-build
+
+  browser:
+    name: Browser (${{ matrix.layer }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        layer: [Integration, Harness, E2E, Compatibility]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Cache .NET SDK archive for test container
+        uses: actions/cache@v6
+        with:
+          path: .cache/runner/docker/dotnet-sdk.tar.gz
+          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
+
+      - name: Run Browser Tests (${{ matrix.layer }})
+        run: pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer ${{ matrix.layer }}
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-${{ matrix.layer }}-artifacts
+          path: test-artifacts
+          retention-days: 7
+
+  compose:
+    name: Production Compose Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Cache .NET SDK archive for test container
+        uses: actions/cache@v6
+        with:
+          path: .cache/runner/docker/dotnet-sdk.tar.gz
+          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
+
+      - name: Run Production Compose Smoke Tests
+        run: pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compose-artifacts
+          path: test-artifacts/compose
+          retention-days: 7
