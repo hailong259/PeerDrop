@@ -46,6 +46,14 @@ PeerDrop__PublicOrigin=http://192.168.1.10:8080 docker compose up --build
 
 Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), STUN/TURN configuration, and reverse-proxy setup.
 
+### Run Prebuilt Docker Hub Image
+
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published automatically by [CD](.github/workflows/cd.yml) on pushes to `main` and `v*` release tags when `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets are configured:
+
+```sh
+docker run --rm -p 8080:8080 -e PeerDrop__PublicOrigin=http://localhost:8080 <dockerhub-username>/peerdrop:latest
+```
+
 ### Local Development
 
 Prerequisites: **Node.js 22+**, **.NET 10 SDK** (see [global.json](global.json)), and **PowerShell 7 (`pwsh`)**.
