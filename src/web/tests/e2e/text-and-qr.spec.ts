@@ -187,3 +187,70 @@ test('language_switcher_toggles_between_en_and_vi_and_persists_across_reload', a
   await expect(owner.getByTestId('lang-toggle')).toHaveText('EN');
   await expect(owner.getByRole('button', { name: 'Create Session' })).toBeVisible();
 });
+
+test('ux_device_sync_invite_copy_shortcut_and_toast_dismiss', async ({ app }) => {
+  const peers = await app.createPeers();
+  const { owner, guest } = peers;
+
+  // 1. Header inline edit syncs to PairingPanel Device name input
+  await owner.locator('.device-pill').click();
+  const headerInput = owner.getByLabel('Edit device name', { exact: true });
+  await expect(headerInput).toBeVisible();
+  await headerInput.fill('Studio Desktop');
+  await headerInput.press('Enter');
+  await expect(owner.locator('.device-pill-name')).toHaveText('Studio Desktop');
+  await expect(owner.getByLabel('Device name', { exact: true })).toHaveValue('Studio Desktop');
+
+  // Typing in PairingPanel input syncs back to Header pill
+  await owner.getByLabel('Device name', { exact: true }).fill('Owner Desk');
+  await expect(owner.locator('.device-pill-name')).toHaveText('Owner Desk');
+
+  // 2. Copy code & copy invite link buttons
+  await owner.bringToFront().catch(() => {});
+  await peers.ownerContext.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+  await owner.evaluate(() => {
+    const original = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async (text: string) => {
+      Reflect.set(window, '__lastCopiedInvite__', text);
+      try {
+        if (original) await original(text);
+      } catch {
+        // Headless fallback
+      }
+    };
+  });
+
+  await owner.getByRole('button', { name: 'Create Session' }).click();
+  const code = (await owner.getByTestId('pair-code').innerText()).trim();
+  const inviteHref = (await owner.getByTestId('invitation-link').getAttribute('href'))!;
+
+  await owner.getByTestId('copy-pair-code').click();
+  await expect(owner.getByTestId('copy-pair-code')).toContainText('Copied!');
+  expect(await owner.evaluate(() => Reflect.get(window, '__lastCopiedInvite__'))).toBe(code);
+
+  await owner.getByTestId('copy-invite-link').click();
+  await expect(owner.getByTestId('copy-invite-link')).toContainText('Copied!');
+  expect(await owner.evaluate(() => Reflect.get(window, '__lastCopiedInvite__'))).toBe(inviteHref);
+
+  // Pair via invite link and verify connected
+  await guest.goto(inviteHref);
+  await expect(owner.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected', {
+    timeout: 25000
+  });
+  await expect(guest.getByTestId('connection-state')).toHaveAttribute('data-state', 'connected', {
+    timeout: 25000
+  });
+
+  // 3. Ctrl+Enter sends text & dismiss button closes toast on File tab
+  await owner.getByRole('tab', { name: /Send Message/ }).click();
+  const textarea = owner.getByPlaceholder('Type or paste text / link to send directly...');
+  await textarea.fill('Shortcut message test');
+  await textarea.press('Control+Enter');
+  await expect(textarea).toHaveValue('');
+
+  const toast = guest.getByTestId('received-text-container');
+  await expect(toast).toBeVisible({ timeout: 15000 });
+  await expect(toast.locator('.text-share-content')).toHaveText('Shortcut message test');
+  await guest.getByTestId('dismiss-toast-btn').click();
+  await expect(toast).toHaveCount(0);
+});

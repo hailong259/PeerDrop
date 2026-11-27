@@ -1,20 +1,51 @@
+import { useEffect, useRef, useState } from 'react';
 import type { ThemePreference } from '../features/theme/theme';
 import { useI18n } from '../i18n/I18nContext';
 
 interface AppHeaderProps {
   deviceLabel: string;
-  onEditDeviceLabel: () => void;
+  onSaveDeviceLabel: (label: string) => void;
   themePref: ThemePreference;
   onCycleTheme: () => void;
 }
 
 export function AppHeader({
   deviceLabel,
-  onEditDeviceLabel,
+  onSaveDeviceLabel,
   themePref,
   onCycleTheme
 }: AppHeaderProps) {
   const { locale, setLocale, t } = useI18n();
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(deviceLabel);
+  const labelInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingLabel) {
+      labelInputRef.current?.focus();
+      labelInputRef.current?.select();
+    }
+  }, [editingLabel]);
+
+  const startEditing = () => {
+    setDraftLabel(deviceLabel);
+    setEditingLabel(true);
+  };
+
+  const commitLabel = () => {
+    const clean = draftLabel.trim().slice(0, 64);
+    if (clean) {
+      onSaveDeviceLabel(clean);
+    }
+    setEditingLabel(false);
+  };
+
+  const cancelEditing = () => {
+    setDraftLabel(deviceLabel);
+    setEditingLabel(false);
+  };
+
+  const displayLabel = deviceLabel.trim() || t.app.defaultDeviceLabel;
 
   return (
     <header>
@@ -26,16 +57,57 @@ export function AppHeader({
         </div>
       </div>
       <div className="header-actions">
-        <button
-          type="button"
-          className="device-pill"
-          title={t.app.renameDeviceTitle}
-          onClick={onEditDeviceLabel}
-        >
-          <span className="device-pill-icon">💻</span>
-          <span className="device-pill-name">{deviceLabel}</span>
-          <span className="device-pill-edit">✏️</span>
-        </button>
+        {editingLabel ? (
+          <form
+            className="device-pill-form"
+            onSubmit={event => {
+              event.preventDefault();
+              commitLabel();
+            }}
+          >
+            <input
+              ref={labelInputRef}
+              type="text"
+              className="device-pill-input"
+              aria-label={t.app.renameDeviceInputAria}
+              maxLength={64}
+              value={draftLabel}
+              onChange={event => setDraftLabel(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  cancelEditing();
+                }
+              }}
+            />
+            <button
+              type="submit"
+              className="device-pill-action device-pill-save"
+              aria-label={t.app.saveDeviceNameAria}
+            >
+              ✓
+            </button>
+            <button
+              type="button"
+              className="secondary device-pill-action"
+              aria-label={t.common.cancel}
+              onClick={cancelEditing}
+            >
+              ✕
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="device-pill"
+            title={t.app.renameDeviceTitle}
+            onClick={startEditing}
+          >
+            <span className="device-pill-icon">💻</span>
+            <span className="device-pill-name">{displayLabel}</span>
+            <span className="device-pill-edit">✏️</span>
+          </button>
+        )}
         <button
           type="button"
           className="lang-toggle-btn"

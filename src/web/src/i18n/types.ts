@@ -23,7 +23,8 @@ export interface TranslationDictionary {
     subtitle: string;
     defaultDeviceLabel: string;
     renameDeviceTitle: string;
-    renameDevicePrompt: string;
+    renameDeviceInputAria: string;
+    saveDeviceNameAria: string;
     themeToggleAria: string;
     themes: Record<ThemePreference, string>;
     standbyTitle: string;
@@ -57,8 +58,11 @@ export interface TranslationDictionary {
     inviteTitle: string;
     inviteSubtitle: string;
     qrZoomAria: string;
+    qrZoomHint: string;
     qrImgAlt: string;
     invitationLink: string;
+    copyCode: string;
+    copyLink: string;
     expiresAt: string;
     refreshCode: string;
     quickPairTitle: string;
@@ -139,6 +143,8 @@ export interface TranslationDictionary {
     sendAria: string;
     sending: string;
     sendButton: string;
+    shortcutHint: string;
+    dismissToastAria: string;
     sendFailedFallback: string;
     receivedLabel: string;
   };

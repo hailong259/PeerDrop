@@ -66,6 +66,17 @@ describe('PairingPanel UI', () => {
     expect(viHtml).toContain('Tự động duyệt');
   });
 
+  it('PairingPanel syncs controlled deviceLabel prop into rendered device input', () => {
+    const html = renderToString(
+      React.createElement(PairingPanel, {
+        api: mockApi,
+        signaling: mockSignaling,
+        deviceLabel: 'Synced Studio Mac'
+      })
+    );
+    expect(html).toContain('value="Synced Studio Mac"');
+  });
+
   it('PairingPanel source does not contain redundant notice banner or standalone close button', () => {
     const source = fs.readFileSync(path.resolve(__dirname, './PairingPanel.tsx'), 'utf-8');
     expect(source).not.toContain('Hai thiết bị đã ghép đôi.');

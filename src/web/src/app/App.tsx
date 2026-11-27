@@ -73,19 +73,15 @@ export default function App() {
     }
   }, [closePeerConnection]);
 
-  const handleEditDeviceLabel = () => {
-    if (typeof window === 'undefined') return;
-    const nextName = window.prompt(t.app.renameDevicePrompt, deviceLabel);
-    if (nextName && nextName.trim()) {
-      const clean = nextName.trim().slice(0, 64);
-      setDeviceLabel(clean);
-      try {
-        localStorage.setItem(labelKey, clean);
-      } catch {
-        // ignore storage errors
-      }
+  const handleDeviceLabelChange = useCallback((nextName: string) => {
+    const clean = nextName.slice(0, 64);
+    setDeviceLabel(clean);
+    try {
+      localStorage.setItem(labelKey, clean);
+    } catch {
+      // ignore storage errors
     }
-  };
+  }, []);
 
   const isPaired = transferSession.isPaired;
   const workspaceNode = <TransferWorkspace {...transferSession.workspaceProps} />;
@@ -95,13 +91,15 @@ export default function App() {
       <InAppBrowserBanner />
       <AppHeader
         deviceLabel={deviceLabel}
-        onEditDeviceLabel={handleEditDeviceLabel}
+        onSaveDeviceLabel={handleDeviceLabelChange}
         themePref={themePref}
         onCycleTheme={cycleTheme}
       />
       {!isPaired && workspaceNode}
       <PairingPanel
         {...services}
+        deviceLabel={deviceLabel}
+        onDeviceLabelChange={handleDeviceLabelChange}
         onSessionChange={peer.sessionChanged}
         onUserClose={() => peer.closeConnection(true)}
         onControlReset={() => setPair(null)}

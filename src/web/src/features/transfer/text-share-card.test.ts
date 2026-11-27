@@ -73,6 +73,7 @@ describe('TextShareCard clipboard helper and render modes', () => {
     expect(toastHtml).toContain('OTP: 654321');
     expect(toastHtml).toContain('data-testid="received-text-container"');
     expect(toastHtml).toContain('data-testid="copy-received-text-btn"');
+    expect(toastHtml).toContain('data-testid="dismiss-toast-btn"');
     expect(toastHtml).toContain('Copy');
     expect(toastHtml).not.toContain('send-text-btn');
     expect(toastHtml).not.toContain('<textarea');

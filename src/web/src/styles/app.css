@@ -223,6 +223,10 @@ footer {
   .pair-options button {
     width: 100%;
   }
+  .pair-options .qr-button,
+  .pair-options .copy-invite-btn {
+    width: auto;
+  }
 }
 .filename {
   overflow-wrap: anywhere;
@@ -254,12 +258,25 @@ header h1 {
   overflow-wrap: anywhere;
 }
 .qr-button {
-  display: block;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
   background: white;
-  padding: 0.4rem;
+  padding: 0.45rem;
   border: 1px solid var(--pd-border, #e2e8f0);
-  border-radius: 0.6rem;
+  border-radius: 0.65rem;
   cursor: pointer;
+}
+.qr-button:hover:enabled {
+  background: white;
+  border-color: var(--pd-accent, #0369a1);
+}
+.qr-zoom-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1;
 }
 .qr-button img {
   display: block;
@@ -269,8 +286,8 @@ header h1 {
 .qr-dialog {
   max-width: 90vw;
   border: 1px solid var(--pd-border, #e2e8f0);
-  background: #ffffff;
-  color: #0f172a;
+  background: var(--pd-bg-card, #ffffff);
+  color: var(--pd-text-main, #0f172a);
   border-radius: 1.25rem;
   padding: 1.5rem;
   text-align: center;
@@ -302,11 +319,11 @@ header h1 {
   letter-spacing: 0.15em;
   font-family: ui-monospace, monospace;
   margin: 0.25rem 0;
-  color: #0284c7;
+  color: var(--pd-accent-text, #0284c7);
 }
 .qr-dialog-hint {
   font-size: 0.85rem;
-  color: #64748b;
+  color: var(--pd-text-muted, #64748b);
   margin: 0;
 }
 .camera-preview video {
@@ -320,6 +337,17 @@ header h1 {
 @media (max-width: 640px) {
   .pairing .pair-options {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .pairing .invitation {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+  }
+  .pairing .pair-code-row,
+  .pairing .invitation-link-row {
+    justify-content: center;
   }
 }
 .batch-title {
@@ -436,10 +464,15 @@ header h1 {
 }
 .text-share-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   margin-top: 0.8rem;
+}
+.text-share-shortcut {
+  font-size: 0.78rem;
+  color: var(--pd-text-muted, #64748b);
 }
 .text-share-error {
   color: var(--pd-danger-fg, #b91c1c);

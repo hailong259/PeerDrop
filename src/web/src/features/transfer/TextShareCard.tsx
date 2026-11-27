@@ -1,20 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
+import { copyToClipboard } from '../../shared/clipboard';
 
-export async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(120);
-      }
-      return true;
-    }
-  } catch {
-    // clipboard write failed
-  }
-  return false;
-}
+export { copyToClipboard };
 
 export interface TextShareCardProps {
   onSend: (text: string) => Promise<void>;
@@ -34,6 +22,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [dismissedForText, setDismissedForText] = useState<string | null>(null);
   const sendLockRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -85,21 +74,32 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
   }, [lastReceivedText]);
 
   if (mode === 'toast') {
-    if (lastReceivedText === null) return null;
+    if (lastReceivedText === null || dismissedForText === lastReceivedText) return null;
     return (
       <div className="text-toast-bar" data-testid="received-text-container">
         <div className="text-toast-content">
           <span className="text-toast-badge">{t.textShare.newBadge}</span>
           <span className="text-share-content">{lastReceivedText}</span>
         </div>
-        <button
-          type="button"
-          className="secondary copy-btn"
-          onClick={handleCopy}
-          data-testid="copy-received-text-btn"
-        >
-          {copied ? t.textShare.copied : t.textShare.copy}
-        </button>
+        <div className="text-toast-actions">
+          <button
+            type="button"
+            className="secondary copy-btn"
+            onClick={handleCopy}
+            data-testid="copy-received-text-btn"
+          >
+            {copied ? t.textShare.copied : t.textShare.copy}
+          </button>
+          <button
+            type="button"
+            className="secondary toast-dismiss-btn"
+            aria-label={t.textShare.dismissToastAria}
+            data-testid="dismiss-toast-btn"
+            onClick={() => setDismissedForText(lastReceivedText)}
+          >
+            ✕
+          </button>
+        </div>
       </div>
     );
   }
@@ -124,10 +124,17 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
         rows={3}
         value={text}
         onChange={e => setText(e.target.value)}
+        onKeyDown={e => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            void handleSend();
+          }
+        }}
         disabled={!ready || sending}
       />
 
       <div className="text-share-actions">
+        <span className="text-share-shortcut">{t.textShare.shortcutHint}</span>
         {error && (
           <span role="alert" className="text-share-error">
             {error}

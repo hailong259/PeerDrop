@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { getDictionary } from '../../i18n';
 import { useI18n } from '../../i18n/I18nContext';
+import { copyToClipboard } from '../../shared/clipboard';
 import { normalizePairingCode, parseInvitationUrl } from './invitation-link';
 import { ApiError, SessionClient } from './session-client';
 import type { Invitation, JoinRequestView, SessionView } from './session-types';
@@ -10,6 +11,8 @@ import { SignalingClient } from './signalr-client';
 interface Props {
   api: SessionClient;
   signaling: SignalingClient;
+  deviceLabel?: string;
+  onDeviceLabelChange?: (label: string) => void;
   onSessionChange?: (session: SessionView | null, actorId: string, isReconnect?: boolean) => void;
   onUserClose?: () => void;
   onControlReset?: () => void;
@@ -34,6 +37,8 @@ export function savedLabel(): string {
 export function PairingPanel({
   api,
   signaling,
+  deviceLabel,
+  onDeviceLabelChange,
   onSessionChange,
   onUserClose,
   onControlReset,
@@ -51,11 +56,26 @@ export function PairingPanel({
   const sessionRef = useRef<SessionView | null>(null);
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [qr, setQr] = useState('');
+  const [copiedInvite, setCopiedInvite] = useState<'code' | 'link' | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, setPending] = useState<JoinRequestView | null>(null);
   const pendingRef = useRef<JoinRequestView | null>(null);
   const [requests, setRequests] = useState<JoinRequestView[]>([]);
   const resolutions = useRef(new Map<string, string>());
-  const [label, setLabel] = useState(savedLabel);
+  const [internalLabel, setInternalLabel] = useState(savedLabel);
+  const label = deviceLabel ?? internalLabel;
+  const updateLabel = (value: string) => {
+    if (onDeviceLabelChange) {
+      onDeviceLabelChange(value);
+      return;
+    }
+    setInternalLabel(value);
+    try {
+      localStorage.setItem(labelKey, value);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [directJoin, setDirectJoin] = useState(true);
   const [manualCode, setManualCode] = useState('');
   const [startupInvite, setStartupInvite] = useState<{
@@ -125,7 +145,27 @@ export function PairingPanel({
     }
   }, []);
 
-  useEffect(() => () => scanner.current?.abort(), []);
+  useEffect(() => {
+    return () => {
+      scanner.current?.abort();
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyInvite(kind: 'code' | 'link', value: string) {
+    const ok = await copyToClipboard(value);
+    if (!ok) return;
+    setCopiedInvite(kind);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedInvite(null);
+    }, 2000);
+  }
 
   useEffect(() => {
     let active = true;
@@ -432,6 +472,7 @@ export function PairingPanel({
   async function refresh() {
     if (session) {
       await run(async () => {
+        setCopiedInvite(null);
         setInvitation(await api.refreshInvitation(session.sessionId));
         setRequests([]);
       });
@@ -568,15 +609,36 @@ export function PairingPanel({
                         height={148}
                         alt={t.pairing.qrImgAlt}
                       />
+                      <span className="qr-zoom-hint">{t.pairing.qrZoomHint}</span>
                     </button>
                   )}
-                  <div>
-                    <strong data-testid="pair-code" className="pair-code">
-                      {invitation.code}
-                    </strong>
-                    <a data-testid="invitation-link" href={invitationUrl}>
-                      {t.pairing.invitationLink}
-                    </a>
+                  <div className="invitation-details">
+                    <div className="pair-code-row">
+                      <strong data-testid="pair-code" className="pair-code">
+                        {invitation.code}
+                      </strong>
+                      <button
+                        type="button"
+                        className="secondary copy-invite-btn"
+                        data-testid="copy-pair-code"
+                        onClick={() => void handleCopyInvite('code', invitation.code)}
+                      >
+                        {copiedInvite === 'code' ? t.textShare.copied : t.pairing.copyCode}
+                      </button>
+                    </div>
+                    <div className="invitation-link-row">
+                      <a data-testid="invitation-link" href={invitationUrl}>
+                        {t.pairing.invitationLink}
+                      </a>
+                      <button
+                        type="button"
+                        className="secondary copy-invite-btn"
+                        data-testid="copy-invite-link"
+                        onClick={() => void handleCopyInvite('link', invitationUrl)}
+                      >
+                        {copiedInvite === 'link' ? t.textShare.copied : t.pairing.copyLink}
+                      </button>
+                    </div>
                     <p className="expiry-text">
                       {format(t.pairing.expiresAt, {
                         time: new Date(invitation.expiresAt).toLocaleTimeString(timeLocale)
@@ -643,13 +705,7 @@ export function PairingPanel({
                 maxLength={64}
                 placeholder={t.pairing.deviceLabelPlaceholder}
                 onChange={event => {
-                  const value = event.target.value;
-                  setLabel(value);
-                  try {
-                    localStorage.setItem(labelKey, value);
-                  } catch {
-                    // ignore storage errors
-                  }
+                  updateLabel(event.target.value);
                 }}
               />
             </label>

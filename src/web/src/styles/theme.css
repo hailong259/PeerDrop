@@ -158,6 +158,31 @@ header {
   opacity: 0.7;
 }
 
+.device-pill-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.device-pill-input {
+  width: 11rem;
+  max-width: 48vw;
+  min-height: 34px;
+  padding: 0.3rem 0.75rem;
+  border-radius: 2rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.device-pill-action {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 0.25rem 0.55rem;
+  border-radius: 2rem;
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
 .theme-toggle-btn {
   display: inline-flex;
   align-items: center;
@@ -706,6 +731,43 @@ header {
   min-height: 36px;
   padding: 0.35rem 0.75rem;
   font-size: 0.84rem;
+}
+
+.text-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.text-toast-bar .toast-dismiss-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.84rem;
+  line-height: 1;
+}
+
+.invitation-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.pair-code-row,
+.invitation-link-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.copy-invite-btn {
+  min-height: 34px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
 }
 
 .text-share-received .btn-secondary {
