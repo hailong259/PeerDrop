@@ -65,7 +65,7 @@ try {
         foreach ($variable in $variables) { [Environment]::SetEnvironmentVariable($variable, $previous[$variable]) }
         foreach ($file in @('ca.key','localhost.key','localhost.csr','leaf.ext','ca.srl')) {
             $target = Join-Path $certificateDir $file
-            if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
+            if (Test-Path -LiteralPath $target -PathType Leaf) { [System.IO.File]::Delete($target) }
         }
     }
     Invoke-Checked node @('scripts/write-test-evidence.mjs','verify',$sourceManifest)

@@ -7,6 +7,7 @@ if [[ "$mode" == certs ]]; then
   openssl req -newkey rsa:2048 -nodes -keyout localhost.key -out localhost.csr -subj '/CN=localhost' >/dev/null 2>&1
   printf 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1\nextendedKeyUsage=serverAuth\n' > leaf.ext
   openssl x509 -req -in localhost.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile leaf.ext -out localhost.crt >/dev/null 2>&1
+  rm -f ca.key localhost.csr leaf.ext ca.srl
   chmod 644 localhost.key
   exit
 fi
