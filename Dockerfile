@@ -29,7 +29,7 @@ FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/aspnet:10.0.15 AS server
 COPY --from=sdk-download /opt/dotnet /opt/dotnet
 ENV DOTNET_ROOT=/opt/dotnet PATH="/opt/dotnet:$PATH"
 WORKDIR /source
-COPY global.json Directory.Packages.props ./
+COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/server/PeerDrop.Server.csproj src/server/packages.lock.json src/server/
 RUN dotnet restore src/server/PeerDrop.Server.csproj --locked-mode
 COPY src/server src/server

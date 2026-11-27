@@ -2,6 +2,7 @@
 !package.json
 !package-lock.json
 !global.json
+!Directory.Build.props
 !Directory.Packages.props
 !src/
 !src/server/
