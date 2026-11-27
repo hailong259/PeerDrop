@@ -59,5 +59,9 @@ describe('PWA install prompt helpers and AppHeader install button', () => {
     );
     expect(visibleHtml).toContain('data-testid="install-app-btn"');
     expect(visibleHtml).toContain('Install app');
+    expect(visibleHtml).toContain(
+      'points="34.5,9 15.5,34.5 31.4,34.5 28.8,55 48.6,28.2 32.6,28.2"'
+    );
+    expect(visibleHtml).toContain('points="34.5,9 15.5,34.5 31.4,34.5 28.8,55 48.6,28.2 32.6,28.2"');
   });
 });

@@ -54,7 +54,11 @@ export function AppHeader({
   return (
     <header>
       <div className="header-brand">
-        <div className="header-logo-icon">⚡</div>
+        <div className="header-logo-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="44" height="44" fill="currentColor">
+            <polygon points="34.5,9 15.5,34.5 31.4,34.5 28.8,55 48.6,28.2 32.6,28.2" />
+          </svg>
+        </div>
         <div className="header-text">
           <h1>PeerDrop</h1>
           <p className="header-subtitle">{t.app.subtitle}</p>
