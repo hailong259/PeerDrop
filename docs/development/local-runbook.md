@@ -21,7 +21,7 @@ The Docker image is `peerdrop-tests:pw1.65.0-sdk10.0.115` (Playwright 1.65.0, SD
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Unit
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Harness
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Integration
-pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer E2E -TestFiles export.spec.ts
+pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer E2E -TestFiles storage-export-modes.spec.ts
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Compatibility
 ```
 
