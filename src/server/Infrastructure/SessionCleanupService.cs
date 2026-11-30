@@ -16,6 +16,9 @@ public sealed partial class SessionCleanupService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification timed out during cleanup")]
     private static partial void LogCleanupTimeout(ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Cleanup sweep tick failed")]
+    private static partial void LogCleanupFailed(ILogger logger, Exception error);
+
     private bool _faulted;
 
     public bool IsHealthy => !Volatile.Read(ref _faulted);
@@ -27,14 +30,25 @@ public sealed partial class SessionCleanupService(
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                sessions.SweepExpired();
                 try
                 {
-                    await connections.SweepAsync();
+                    sessions.SweepExpired();
+                    try
+                    {
+                        await connections.SweepAsync();
+                    }
+                    catch (TimeoutException)
+                    {
+                        LogCleanupTimeout(logger);
+                    }
                 }
-                catch (TimeoutException)
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
-                    LogCleanupTimeout(logger);
+                    throw;
+                }
+                catch (Exception error)
+                {
+                    LogCleanupFailed(logger, error);
                 }
             }
         }

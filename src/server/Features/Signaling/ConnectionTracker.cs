@@ -224,32 +224,35 @@ public sealed partial class ConnectionTracker(
         Binding[] snapshot;
         lock (_gate) snapshot = [.. _bindings.Values];
 
-        foreach (var binding in snapshot)
-        {
-            if (!actors.IsCurrent(binding.ActorId, binding.CredentialId))
+        await Parallel.ForEachAsync(
+            snapshot,
+            new ParallelOptions { MaxDegreeOfParallelism = 8 },
+            async (binding, _) =>
             {
-                await InvalidateAsync(binding.ActorId, binding.CredentialId, "CREDENTIAL_EXPIRED");
-                continue;
-            }
-
-            Guid[] observed;
-            lock (_gate) observed = [.. binding.Observed];
-
-            foreach (var sessionId in observed)
-            {
-                try
+                if (!actors.IsCurrent(binding.ActorId, binding.CredentialId))
                 {
-                    sessions.RequireMember(binding.ActorId, sessionId);
+                    await InvalidateAsync(binding.ActorId, binding.CredentialId, "CREDENTIAL_EXPIRED");
+                    return;
                 }
-                catch (DomainException)
+
+                Guid[] observed;
+                lock (_gate) observed = [.. binding.Observed];
+
+                foreach (var sessionId in observed)
                 {
-                    lock (_gate) binding.Observed.Remove(sessionId);
-                    onSessionExpired(sessionId);
-                    await TryNotifyAsync(token =>
-                        hub.Clients.Client(binding.Context.ConnectionId).ControlSessionExpired(sessionId, "SESSION_EXPIRED", token));
+                    try
+                    {
+                        sessions.RequireMember(binding.ActorId, sessionId);
+                    }
+                    catch (DomainException)
+                    {
+                        lock (_gate) binding.Observed.Remove(sessionId);
+                        onSessionExpired(sessionId);
+                        await TryNotifyAsync(token =>
+                            hub.Clients.Client(binding.Context.ConnectionId).ControlSessionExpired(sessionId, "SESSION_EXPIRED", token));
+                    }
                 }
-            }
-        }
+            });
     }
 
     public object GetDiagnostics()
@@ -273,7 +276,7 @@ public sealed partial class ConnectionTracker(
 
     public async Task SendAsync(Func<CancellationToken, Task> operation)
     {
-        using var timeout = new CancellationTokenSource(options.SendTimeout);
+        using var timeout = new CancellationTokenSource(options.SendTimeout, clock);
         await operation(timeout.Token);
     }
 
