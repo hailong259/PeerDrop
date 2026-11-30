@@ -1,0 +1,24 @@
+services:
+  peerdrop:
+    environment:
+      PeerDrop__Turn__Server: ${PEERDROP_TURN_SERVER:?Set PEERDROP_TURN_SERVER to the reachable TURN hostname or IP}
+      PeerDrop__Turn__Secret: ${PEERDROP_TURN_SECRET:?Set PEERDROP_TURN_SECRET to a random secret of at least 32 characters}
+
+  coturn:
+    image: coturn/coturn:4.6.3@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888
+    restart: unless-stopped
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "49152-49200:49152-49200/udp"
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --fingerprint
+      - --lt-cred-mech
+      - --use-auth-secret
+      - --static-auth-secret=${PEERDROP_TURN_SECRET:?Set PEERDROP_TURN_SECRET to a random secret of at least 32 characters}
+      - --realm=${PEERDROP_TURN_REALM:-${PEERDROP_TURN_SERVER}}
+      - --min-port=49152
+      - --max-port=49200

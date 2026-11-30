@@ -77,6 +77,16 @@ docker compose -f compose.yaml -f compose.https.yaml up --build
 
 For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL.
 
+To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER` and a random `PEERDROP_TURN_SECRET` of at least 32 characters:
+
+```powershell
+$env:PEERDROP_TURN_SERVER = 'turn.example.com'
+$env:PEERDROP_TURN_SECRET = '<32+-char-random-secret>'
+docker compose -f compose.yaml -f compose.turn.yaml up --build
+```
+
+Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
+
 ## Troubleshooting
 
 | Observation | Check |

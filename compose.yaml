@@ -9,30 +9,9 @@ services:
       PeerDrop__PublicOrigin: ${PeerDrop__PublicOrigin:-http://localhost:8080}
       PeerDrop__StunUrls__0:
       PeerDrop__TrustedProxies__0:
-      PeerDrop__TurnServer: ${PEERDROP_TURN_SERVER:-localhost}
-      PeerDrop__TurnSecret: ${PEERDROP_TURN_SECRET:-insecure_development_turn_secret_only}
       PeerDrop__DataProtectionKeysDir: /home/app/.aspnet/DataProtection-Keys
     volumes:
       - peerdrop-data-protection:/home/app/.aspnet/DataProtection-Keys
-
-  coturn:
-    image: coturn/coturn:latest
-    restart: unless-stopped
-    ports:
-      - "3478:3478/tcp"
-      - "3478:3478/udp"
-      - "49152-49200:49152-49200/udp"
-    command:
-      - -n
-      - --log-file=stdout
-      - --listening-port=3478
-      - --fingerprint
-      - --lt-cred-mech
-      - --use-auth-secret
-      - --static-auth-secret=${PEERDROP_TURN_SECRET:-insecure_development_turn_secret_only}
-      - --realm=${PEERDROP_TURN_REALM:-localhost}
-      - --min-port=49152
-      - --max-port=49200
 
 volumes:
   peerdrop-data-protection:

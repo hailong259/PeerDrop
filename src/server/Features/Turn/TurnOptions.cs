@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Options;
+using PeerDrop.Server.Security;
 
 namespace PeerDrop.Server.Features.Turn;
 
@@ -52,5 +53,42 @@ public sealed partial class PostConfigureTurnOptions(
                 options.Secret = envSecret;
             }
         }
+    }
+}
+
+public sealed class TurnOptionsValidator(IHostEnvironment environment) : IValidateOptions<TurnOptions>
+{
+    public const string InsecureDevelopmentSecret = "insecure_development_turn_secret_only";
+    public const int MinimumProductionSecretLength = 32;
+
+    public ValidateOptionsResult Validate(string? name, TurnOptions options)
+    {
+        if (!environment.IsProduction() || string.IsNullOrEmpty(options.Secret))
+        {
+            return ValidateOptionsResult.Success;
+        }
+
+        List<string>? failures = null;
+
+        if (options.Secret.Length < MinimumProductionSecretLength)
+        {
+            (failures ??= []).Add($"PeerDrop:Turn:Secret must be at least {MinimumProductionSecretLength} characters in Production.");
+        }
+
+        if (string.Equals(options.Secret, InsecureDevelopmentSecret, StringComparison.OrdinalIgnoreCase))
+        {
+            (failures ??= []).Add("PeerDrop:Turn:Secret cannot use the insecure development default in Production.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.Server)
+            || string.Equals(options.Server, "localhost", StringComparison.OrdinalIgnoreCase)
+            || PublicOrigin.IsLoopbackHost(options.Server))
+        {
+            (failures ??= []).Add("PeerDrop:Turn:Server must be a non-localhost reachable hostname or IP in Production.");
+        }
+
+        return failures is null
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(failures);
     }
 }
