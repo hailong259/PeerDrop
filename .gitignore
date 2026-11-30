@@ -12,3 +12,10 @@ test-artifacts/
 *.key
 *.pfx
 .dotnet/
+.vs/
+.idea/
+*.user
+.env*
+*.pem
+*.crt
+coverage/

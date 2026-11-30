@@ -1,8 +1,8 @@
 using PeerDrop.Server.Features.Sessions;
-using Xunit;
 
 namespace PeerDrop.Server.Tests;
 
+[Trait("Layer", "Unit")]
 public sealed class QuickPairTests
 {
     [Fact]
