@@ -275,6 +275,14 @@ export const en: TranslationDictionary = {
     tooLarge: 'This text file is too large to preview (> 1 MB).',
     downloadFallback: 'Download file'
   },
+  errorBoundary: {
+    sectionTitle: 'This section could not be displayed',
+    sectionDescription: 'An unexpected interface error occurred. Active transfers keep running.',
+    reloadSection: 'Reload section',
+    rootTitle: 'Something went wrong',
+    rootDescription: 'PeerDrop ran into an unexpected interface error.',
+    reloadApp: 'Reload app'
+  },
   progress: {
     technicalStages: {
       idle: 'No file selected',

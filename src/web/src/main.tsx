@@ -3,13 +3,22 @@ import { createRoot } from 'react-dom/client';
 import App from './app/App';
 import { cleanupLegacyStorage } from './features/storage/legacy-cleanup';
 import { I18nProvider } from './i18n/I18nContext';
+import { ErrorBoundary, SectionErrorBoundary } from './shared/ErrorBoundary';
 
 cleanupLegacyStorage();
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <I18nProvider>
-      <App />
-    </I18nProvider>
+    <ErrorBoundary sectionName="app" variant="root" onReset={() => window.location.reload()}>
+      <I18nProvider>
+        <SectionErrorBoundary
+          sectionName="root"
+          variant="root"
+          onReset={() => window.location.reload()}
+        >
+          <App />
+        </SectionErrorBoundary>
+      </I18nProvider>
+    </ErrorBoundary>
   </React.StrictMode>
 );

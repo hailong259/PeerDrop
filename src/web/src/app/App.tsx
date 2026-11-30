@@ -8,6 +8,7 @@ import { SignalingClient } from '../features/pairing/signalr-client';
 import { MediaPreviewModal } from '../features/storage/MediaPreviewModal';
 import { TransferWorkspace } from '../features/transfer/TransferWorkspace';
 import { useI18n } from '../i18n/I18nContext';
+import { SectionErrorBoundary } from '../shared/ErrorBoundary';
 import '../styles/app.css';
 import '../styles/theme.css';
 import { AppHeader } from './AppHeader';
@@ -86,7 +87,11 @@ export default function App() {
   }, []);
 
   const isPaired = transferSession.isPaired;
-  const workspaceNode = <TransferWorkspace {...transferSession.workspaceProps} />;
+  const workspaceNode = (
+    <SectionErrorBoundary sectionName="transfer-workspace">
+      <TransferWorkspace {...transferSession.workspaceProps} />
+    </SectionErrorBoundary>
+  );
 
   return (
     <main>
@@ -102,19 +107,21 @@ export default function App() {
         onCycleTheme={cycleTheme}
       />
       {!isPaired && workspaceNode}
-      <PairingPanel
-        {...services}
-        deviceLabel={deviceLabel}
-        onDeviceLabelChange={handleDeviceLabelChange}
-        onSessionChange={peer.sessionChanged}
-        onUserClose={() => peer.closeConnection(true)}
-        onControlReset={() => setPair(null)}
-        canResetControl={
-          (!transferSession.fileActive && !transferSession.batchRunning) ||
-          !transferSession.dataOpen
-        }
-        onRequestCloseRef={closeSessionRef}
-      />
+      <SectionErrorBoundary sectionName="pairing-panel">
+        <PairingPanel
+          {...services}
+          deviceLabel={deviceLabel}
+          onDeviceLabelChange={handleDeviceLabelChange}
+          onSessionChange={peer.sessionChanged}
+          onUserClose={() => peer.closeConnection(true)}
+          onControlReset={() => setPair(null)}
+          canResetControl={
+            (!transferSession.fileActive && !transferSession.batchRunning) ||
+            !transferSession.dataOpen
+          }
+          onRequestCloseRef={closeSessionRef}
+        />
+      </SectionErrorBoundary>
       {isPaired && pair ? (
         <>
           <ConnectedPeerCard
@@ -130,11 +137,13 @@ export default function App() {
               void peer.retryPeerConnection();
             }}
           >
-            <DiagnosticsPanel
-              pc={peer.controller.current?.peerConnection ?? null}
-              transfer={transferSession.transfer}
-              progress={transferSession.displayProgress}
-            />
+            <SectionErrorBoundary sectionName="diagnostics-panel">
+              <DiagnosticsPanel
+                pc={peer.controller.current?.peerConnection ?? null}
+                transfer={transferSession.transfer}
+                progress={transferSession.displayProgress}
+              />
+            </SectionErrorBoundary>
           </ConnectedPeerCard>
           {workspaceNode}
         </>
@@ -152,13 +161,15 @@ export default function App() {
       <footer>
         <span>{t.app.footerNotice}</span>
         {isPaired && (
-          <DiagnosticsPanel
-            pc={peer.controller.current?.peerConnection ?? null}
-            transfer={transferSession.transfer}
-            progress={transferSession.displayProgress}
-            summaryLabel={t.app.footerDiagnosticsLabel}
-            className="footer-diagnostics"
-          />
+          <SectionErrorBoundary sectionName="footer-diagnostics" variant="inline">
+            <DiagnosticsPanel
+              pc={peer.controller.current?.peerConnection ?? null}
+              transfer={transferSession.transfer}
+              progress={transferSession.displayProgress}
+              summaryLabel={t.app.footerDiagnosticsLabel}
+              className="footer-diagnostics"
+            />
+          </SectionErrorBoundary>
         )}
       </footer>
     </main>

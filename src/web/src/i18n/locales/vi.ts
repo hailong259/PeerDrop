@@ -278,6 +278,14 @@ export const vi: TranslationDictionary = {
     tooLarge: 'File văn bản quá lớn để xem trước (> 1 MB).',
     downloadFallback: 'Tải file xuống'
   },
+  errorBoundary: {
+    sectionTitle: 'Không thể hiển thị phần này',
+    sectionDescription: 'Đã xảy ra lỗi giao diện ngoài ý muốn. Lượt truyền đang chạy vẫn được giữ.',
+    reloadSection: 'Tải lại phần này',
+    rootTitle: 'Đã xảy ra sự cố',
+    rootDescription: 'PeerDrop gặp lỗi giao diện ngoài ý muốn.',
+    reloadApp: 'Tải lại ứng dụng'
+  },
   progress: {
     technicalStages: {
       idle: 'Chưa chọn file',

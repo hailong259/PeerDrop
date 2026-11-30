@@ -227,6 +227,14 @@ export interface TranslationDictionary {
     tooLarge: string;
     downloadFallback: string;
   };
+  errorBoundary: {
+    sectionTitle: string;
+    sectionDescription: string;
+    reloadSection: string;
+    rootTitle: string;
+    rootDescription: string;
+    reloadApp: string;
+  };
   progress: {
     technicalStages: Record<TransferStage, string>;
     userSenderStages: Record<TransferStage, string>;
