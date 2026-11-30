@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createBatchTransferSession } from './batch-transfer-session';
-import { batchKvStore } from '../storage/batch-kv';
 import { releaseExportLeases } from '../storage/export';
 import type { StoragePort, TransferRecord } from '../storage/storage-types';
 import type { BatchOfferPermit, TransferPermit } from '../pairing/session-types';
@@ -202,84 +201,13 @@ describe('batch-transfer-session', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     releaseExportLeases();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    for (const s of await batchKvStore.listActiveSessions()) {
-      await batchKvStore.removeBatchSession(s.batchId);
-    }
   });
 
-  it('persists_batch_session_on_transferring_including_BATCH_RESUME_at_nonzero_index_and_removes_on_terminal', async () => {
-    const p = pairSessions();
-    const saveSpy = vi.spyOn(batchKvStore, 'saveBatchSession');
-    const removeSpy = vi.spyOn(batchKvStore, 'removeBatchSession');
-
-    const files = [
-      new File([new Uint8Array([1, 2, 3])], 'f1.bin'),
-      new File([new Uint8Array([4, 5, 6])], 'f2.bin')
-    ];
-    await p.senderSession.batch.offer(files);
-    const { batchId } = p.senderSession.batch.snapshot!;
-    await vi.waitFor(() =>
-      expect(p.receiverSession.batch.snapshot?.stage).toBe('awaiting-consent')
-    );
-
-    // Sender resumes via BATCH_RESUME directly at index 1 (currentIndex > 0)
-    p.senderSession.batch.onControl({
-      type: 'BATCH_RESUME',
-      epoch: p.epoch,
-      batchId,
-      completedIndices: [0],
-      nextIndex: 1
-    });
-    await vi.waitFor(() =>
-      expect(saveSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          batchId,
-          role: 'sender',
-          completedIndices: [0]
-        })
-      )
-    );
-
-    await p.senderSession.batch.cancel(true);
-    await vi.waitFor(() => expect(removeSpy).toHaveBeenCalledWith(batchId));
-    expect(await batchKvStore.getBatchSession(batchId)).toBeNull();
-
-    p.senderSession.dispose();
-    p.receiverSession.dispose();
-  });
-
-  it('serializes_markFileCompleted_behind_saveBatchSession_and_exports_mobile_download_started', async () => {
-    const events: string[] = [];
-    let resolveFirstSave!: () => void;
-    let firstSaveHeld = false;
-    const origSave = batchKvStore.saveBatchSession.bind(batchKvStore);
-    const origMark = batchKvStore.markFileCompleted.bind(batchKvStore);
-    vi.spyOn(batchKvStore, 'saveBatchSession').mockImplementation(async session => {
-      if (!firstSaveHeld) {
-        firstSaveHeld = true;
-        events.push('save:start');
-        await new Promise<void>(resolve => {
-          resolveFirstSave = resolve;
-        });
-        await origSave(session);
-        events.push('save:end');
-      } else {
-        events.push('save:update');
-        await origSave(session);
-      }
-    });
-    vi.spyOn(batchKvStore, 'markFileCompleted').mockImplementation(async (batchId, idx) => {
-      events.push(`mark:${idx}`);
-      await origMark(batchId, idx);
-    });
-    vi.spyOn(batchKvStore, 'removeBatchSession').mockImplementation(async () => {
-      events.push('remove');
-    });
-
+  it('exports_mobile_download_started_on_verified_batch_item', async () => {
     const p = pairSessions({ canChooseDirectory: () => false });
     await p.receiverSession.engine.waitForProtocol();
 
@@ -307,7 +235,6 @@ describe('batch-transfer-session', () => {
     });
     await p.receiverSession.batch.accept();
 
-    // Seed verified record in receiver storage for file 0
     await p.receiverStorage.api.create({
       protocolVersion: 2,
       transferId: id1,
@@ -321,7 +248,6 @@ describe('batch-transfer-session', () => {
     await p.receiverStorage.api.setStage(id1, 'verified');
     p.receiverStorage.records.get(id1)!.checkpoint = { durableOffset: 3, nextBlockIndex: 1 };
 
-    // Trigger saveCurrent while saveBatchSession is still pending
     p.receiverSession.batch.onFileProgress({
       transferId: id1,
       stage: 'verified',
@@ -334,22 +260,15 @@ describe('batch-transfer-session', () => {
       updatedAt: Date.now()
     });
     await vi.waitFor(() => expect(p.receiverSession.batch.snapshot?.currentIndex).toBe(1));
-    // markFileCompleted must wait until saveBatchSession finishes
-    expect(events).toEqual(['save:start']);
-
-    resolveFirstSave();
     await vi.waitFor(() =>
-      expect(events).toEqual(['save:start', 'save:end', 'mark:0', 'save:update'])
+      expect(p.receiverStorage.records.get(id1)?.stage).toBe('export-pending')
     );
-    expect((await batchKvStore.getBatchSession(batchId))?.completedIndices).toEqual([0]);
-    expect(p.receiverStorage.records.get(id1)?.stage).toBe('export-pending');
 
     p.senderSession.dispose();
     p.receiverSession.dispose();
   });
 
-  it('standalone_resume_save_does_not_corrupt_earlier_finished_batch', async () => {
-    const markSpy = vi.spyOn(batchKvStore, 'markFileCompleted');
+  it('standalone_resume_save_completes_without_corrupting_earlier_finished_batch', async () => {
     const onResumeSaved = vi.fn();
     const p = pairSessions({ canChooseDirectory: () => false, onResumeSaved });
     await p.receiverSession.engine.waitForProtocol();
@@ -398,7 +317,6 @@ describe('batch-transfer-session', () => {
       updatedAt: Date.now()
     });
     await vi.waitFor(() => expect(p.receiverSession.batch.snapshot?.stage).toBe('done'));
-    markSpy.mockClear();
 
     // Now perform a standalone resume save on mobile
     const idStandalone = randomUUID();
@@ -443,7 +361,7 @@ describe('batch-transfer-session', () => {
       updatedAt: Date.now()
     });
     await vi.waitFor(() => expect(onResumeSaved).toHaveBeenCalledWith(idStandalone));
-    expect(markSpy).not.toHaveBeenCalled();
+    expect(p.receiverSession.batch.snapshot?.stage).toBe('done');
 
     p.senderSession.dispose();
     p.receiverSession.dispose();

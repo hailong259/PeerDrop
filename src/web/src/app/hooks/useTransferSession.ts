@@ -4,7 +4,6 @@ import type { ConnectionRouteType } from '../../features/connection/route-inspec
 import { WakeLockManager } from '../../features/device/wake-lock';
 import type { BatchOfferPermit, TransferPermit } from '../../features/pairing/session-types';
 import type { SignalingClient } from '../../features/pairing/signalr-client';
-import { batchKvStore } from '../../features/storage/batch-kv';
 import {
   detectStorageCapabilities,
   requireStorageCapabilities
@@ -208,7 +207,6 @@ export function useTransferSession({
   useEffect(() => {
     let active = true;
     let client: OpfsClient | undefined;
-    void batchKvStore.listActiveSessions().catch(() => {});
     void detectStorageCapabilities()
       .then(capabilities => {
         requireStorageCapabilities(capabilities);

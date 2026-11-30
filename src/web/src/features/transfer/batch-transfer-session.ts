@@ -2,7 +2,6 @@ import type { BatchOfferPermit, TransferPermit } from '../pairing/session-types'
 import { directoryDestination } from '../storage/directory-destination';
 import { exportVerifiedFile } from '../storage/export';
 import type { StoragePort, TransferRecord } from '../storage/storage-types';
-import { batchKvStore } from '../storage/batch-kv';
 import { createBatchController, type BatchDependencies } from './batch-controller';
 import type { BatchSnapshot } from './batch-types';
 import type { ResumeAvailableEntry, TransferProgress } from './protocol-types';
@@ -34,11 +33,6 @@ interface SessionDependencies {
 
 export function createBatchTransferSession(deps: SessionDependencies) {
   let engine: TransferController;
-  let savedBatchId: string | null = null;
-  let kvChain = Promise.resolve();
-  const enqueueKv = (op: () => Promise<void>) => {
-    kvChain = kvChain.then(op).catch(() => {});
-  };
   const batch = createBatchController({
     epoch: deps.epoch,
     identity: deps.identity,
@@ -50,36 +44,6 @@ export function createBatchTransferSession(deps: SessionDependencies) {
     chooseDirectory: deps.chooseDirectory,
     canChooseDirectory: deps.canChooseDirectory,
     onState: snapshot => {
-      if (snapshot.stage === 'transferring' && savedBatchId !== snapshot.batchId) {
-        savedBatchId = snapshot.batchId;
-        enqueueKv(() =>
-          batchKvStore.saveBatchSession({
-            batchId: snapshot.batchId,
-            role: snapshot.direction === 'send' ? 'sender' : 'receiver',
-            folderName: snapshot.folderName,
-            completedIndices: snapshot.entries
-              .map((e, idx) => (e.stage === 'saved' ? idx : -1))
-              .filter(idx => idx >= 0),
-            files: snapshot.entries.map((e, index) => ({
-              index,
-              transferId: e.transferId,
-              name: e.name,
-              size: e.size,
-              status:
-                e.stage === 'saved'
-                  ? 'saved'
-                  : e.stage === 'failed'
-                    ? 'failed'
-                    : e.stage === 'transferring'
-                      ? 'transferring'
-                      : 'pending'
-            })),
-            updatedAt: Date.now()
-          })
-        );
-      } else if (['done', 'cancelled', 'rejected'].includes(snapshot.stage)) {
-        enqueueKv(() => batchKvStore.removeBatchSession(snapshot.batchId));
-      }
       deps.onBatchState?.(snapshot);
     },
     onResumeSaveError: deps.onResumeSaveError,
@@ -106,16 +70,6 @@ export function createBatchTransferSession(deps: SessionDependencies) {
         if (outcome.kind !== 'saved' && outcome.kind !== 'download-started')
           throw new Error(outcome.kind === 'failed' ? outcome.code : 'EXPORT_CANCELLED');
         const savedName = (await deps.storage.get(id))?.savedFileName ?? record.manifest.name;
-        const currentBatch = batch.snapshot;
-        if (
-          currentBatch &&
-          !['done', 'cancelled', 'rejected'].includes(currentBatch.stage) &&
-          currentBatch.entries[currentBatch.currentIndex]?.transferId === id
-        ) {
-          const batchId = currentBatch.batchId,
-            fileIndex = currentBatch.currentIndex;
-          enqueueKv(() => batchKvStore.markFileCompleted(batchId, fileIndex));
-        }
         return savedName;
       }
     }
