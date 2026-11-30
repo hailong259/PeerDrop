@@ -69,9 +69,12 @@ public sealed class SessionRegistry
         lock (_gate)
         {
             Sweep();
-            Charge("join:global", _limits.JoinGlobalPerMinute);
+            EnsureCanCharge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
+            EnsureCanCharge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
+            EnsureCanCharge("join:global", _limits.JoinGlobalPerMinute);
             Charge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
             Charge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
+            Charge("join:global", _limits.JoinGlobalPerMinute);
 
             var normalizedCode = NormalizeCode(code);
             if (!_invitations.TryGetValue(normalizedCode, out var sessionId))
@@ -383,6 +386,13 @@ public sealed class SessionRegistry
             if (pair.Value.Count == 0)
                 _budgets.Remove(pair.Key);
         }
+    }
+
+    private void EnsureCanCharge(string key, int limit)
+    {
+        var now = clock.GetUtcNow();
+        if (_budgets.TryGetValue(key, out var budget) && !budget.CanConsume(now, limit))
+            throw new DomainException("PAIRING_RATE_LIMITED", 429);
     }
 
     private void Charge(string key, int limit)

@@ -33,19 +33,19 @@ public static class SessionEndpoints
             }
             await connections.NotifyJoinAsync(outcome.Request!);
             return Results.Ok(outcome.Request);
-        });
+        }).RequireRateLimiting("pairing");
         group.MapPost("/sessions/{sessionId:guid}/requests/{requestId:guid}/approve", async (Guid sessionId, Guid requestId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
             var outcome = registry.ApproveWithPending(ActorAuthentication.ActorId(context.User), sessionId, requestId);
             await connections.NotifySessionAsync(outcome.Session);
             foreach (var request in outcome.Requests.Where(request => request.GuestId != outcome.Session.GuestId)) await connections.NotifyRequestResolvedAsync(request, "SESSION_PAIRED");
             return outcome.Session;
-        });
+        }).RequireRateLimiting("pairing");
         group.MapPost("/sessions/{sessionId:guid}/requests/{requestId:guid}/reject", async (Guid sessionId, Guid requestId, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
             var request = registry.RejectPending(ActorAuthentication.ActorId(context.User), sessionId, requestId);
             await connections.NotifyRequestResolvedAsync(request, "OWNER_REJECTED"); return Results.NoContent();
-        });
+        }).RequireRateLimiting("pairing");
         group.MapPost("/sessions/{sessionId:guid}/invitation", async (Guid sessionId, HttpContext context, SessionRegistry registry, SignalRConnections connections, PublicOrigin origin) =>
         {
             var outcome = registry.RefreshWithPending(ActorAuthentication.ActorId(context.User), sessionId);

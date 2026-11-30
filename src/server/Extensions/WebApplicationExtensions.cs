@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Options;
@@ -19,6 +20,20 @@ public static class WebApplicationExtensions
         app.UseMiddleware<ApiErrors>();
         app.UseForwardedHeaders();
 
+        if (app.Environment.IsEnvironment("Testing"))
+        {
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Headers.TryGetValue("X-Test-Remote-IP", out var ipHeader)
+                    && IPAddress.TryParse(ipHeader.ToString(), out var testIp))
+                {
+                    context.Connection.RemoteIpAddress = testIp;
+                }
+
+                await next();
+            });
+        }
+
         if (Directory.Exists(app.Environment.WebRootPath))
         {
             var contentTypes = new FileExtensionContentTypeProvider();
@@ -31,6 +46,7 @@ public static class WebApplicationExtensions
         app.UseAuthentication();
         app.UseMiddleware<OriginAndCsrf>();
         app.UseAuthorization();
+        app.UseRateLimiter();
 
         return app;
     }

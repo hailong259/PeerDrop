@@ -26,6 +26,6 @@ public static class TurnCredentialsEndpoint
             };
             var credentials = TurnTokenGenerator.Generate(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), urls);
             return Results.Ok(credentials);
-        });
+        }).RequireRateLimiting("turn-credentials");
     }
 }

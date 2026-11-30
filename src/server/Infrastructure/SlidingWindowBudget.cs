@@ -6,6 +6,12 @@ public sealed class SlidingWindowBudget(TimeSpan window)
 
     public int Count => _events.Count;
 
+    public bool CanConsume(DateTimeOffset now, int limit)
+    {
+        Trim(now);
+        return _events.Count < limit;
+    }
+
     public bool TryConsume(DateTimeOffset now, int limit)
     {
         Trim(now);

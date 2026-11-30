@@ -18,7 +18,7 @@ public static class ActorEndpoints
             if (issued is not null) SetCookie(context, issued, origin);
             context.User = ActorAuthentication.Principal(identity);
             return Reply(context, identity, antiforgery);
-        });
+        }).RequireRateLimiting("actor-create");
 
         app.MapGet("/api/actor", (HttpContext context, ActorRegistry registry, IAntiforgery antiforgery, PublicOrigin origin) =>
         {

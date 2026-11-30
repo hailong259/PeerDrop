@@ -11,18 +11,26 @@ public sealed record IssuedCredential(ActorIdentity Identity, string Value);
 
 public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? limitsOptions = null)
 {
-    private sealed record Entry(ActorIdentity Identity, byte[] Verifier);
+    private sealed class Entry(ActorIdentity identity, byte[] verifier, DateTimeOffset createdAt)
+    {
+        public ActorIdentity Identity { get; } = identity;
+        public byte[] Verifier { get; } = verifier;
+        public DateTimeOffset CreatedAt { get; } = createdAt;
+        public bool HasConnected { get; set; }
+    }
+
     private readonly LimitsOptions _limits = limitsOptions?.Value ?? new LimitsOptions();
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private readonly Dictionary<Guid, Entry> actors = [];
 
     public IssuedCredential Create()
     {
         lock (gate)
         {
-            foreach (var id in actors.Where(p => p.Value.Identity.ExpiresAt <= clock.GetUtcNow()).Select(p => p.Key).ToArray()) actors.Remove(id);
+            var now = clock.GetUtcNow();
+            foreach (var id in actors.Where(p => IsEvictableOnCreate(p.Value, now)).Select(p => p.Key).ToArray()) actors.Remove(id);
             if (actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
-            return Issue(Guid.NewGuid());
+            return Issue(Guid.NewGuid(), hasConnected: false);
         }
     }
 
@@ -32,15 +40,31 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         var verifier = SHA256.HashData(Encoding.ASCII.GetBytes(credential[33..]));
         lock (gate)
         {
-            return actors.TryGetValue(id, out var entry) && entry.Identity.ExpiresAt > clock.GetUtcNow()
+            var now = clock.GetUtcNow();
+            return actors.TryGetValue(id, out var entry) && entry.Identity.ExpiresAt > now
                 && CryptographicOperations.FixedTimeEquals(entry.Verifier, verifier) ? entry.Identity : null;
         }
     }
 
     public bool IsCurrent(Guid actorId, Guid credentialId)
     {
-        lock (gate) return actors.TryGetValue(actorId, out var entry)
-            && entry.Identity.CredentialId == credentialId && entry.Identity.ExpiresAt > clock.GetUtcNow();
+        lock (gate)
+        {
+            var now = clock.GetUtcNow();
+            return actors.TryGetValue(actorId, out var entry)
+                && entry.Identity.CredentialId == credentialId && entry.Identity.ExpiresAt > now;
+        }
+    }
+
+    public void MarkConnected(Guid actorId)
+    {
+        lock (gate)
+        {
+            if (actors.TryGetValue(actorId, out var entry))
+            {
+                entry.HasConnected = true;
+            }
+        }
     }
 
     public IssuedCredential Renew(Guid actorId, Guid credentialId)
@@ -48,15 +72,21 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         lock (gate)
         {
             if (!IsCurrent(actorId, credentialId)) throw new DomainException("UNAUTHENTICATED", 401);
-            return Issue(actorId);
+            var wasConnected = actors.TryGetValue(actorId, out var existing) && existing.HasConnected;
+            return Issue(actorId, wasConnected);
         }
     }
 
-    private IssuedCredential Issue(Guid actorId)
+    private bool IsEvictableOnCreate(Entry entry, DateTimeOffset now) =>
+        entry.Identity.ExpiresAt <= now
+        || (!entry.HasConnected && now >= entry.CreatedAt + _limits.UnconnectedActorTtl);
+
+    private IssuedCredential Issue(Guid actorId, bool hasConnected)
     {
+        var now = clock.GetUtcNow();
         var secret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var identity = new ActorIdentity(actorId, Guid.NewGuid(), clock.GetUtcNow() + _limits.ActorTtl);
-        actors[actorId] = new(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)));
+        var identity = new ActorIdentity(actorId, Guid.NewGuid(), now + _limits.ActorTtl);
+        actors[actorId] = new Entry(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)), now) { HasConnected = hasConnected };
         return new(identity, $"{actorId:N}.{secret}");
     }
 }

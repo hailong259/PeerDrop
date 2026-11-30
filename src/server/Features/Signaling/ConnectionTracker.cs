@@ -43,6 +43,7 @@ public sealed partial class ConnectionTracker(
                 throw new HubException("CONNECTION_CAPACITY");
 
             _bindings[actorId] = new(actorId, credentialId, context);
+            actors.MarkConnected(actorId);
         }
 
         if (previous is not null)

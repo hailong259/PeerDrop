@@ -12,6 +12,23 @@ public sealed class LimitsOptions
 
     public TimeSpan ActorTtl { get; set; } = TimeSpan.FromHours(24);
 
+    public TimeSpan UnconnectedActorTtl { get; set; } = TimeSpan.FromMinutes(2);
+
+    [Range(1, 100_000)]
+    public int ActorCreatePermitLimit { get; set; } = 20;
+
+    public TimeSpan ActorCreateWindow { get; set; } = TimeSpan.FromMinutes(1);
+
+    [Range(1, 100_000)]
+    public int PairingPermitLimit { get; set; } = 30;
+
+    public TimeSpan PairingWindow { get; set; } = TimeSpan.FromMinutes(1);
+
+    [Range(1, 100_000)]
+    public int TurnCredentialsPermitLimit { get; set; } = 30;
+
+    public TimeSpan TurnCredentialsWindow { get; set; } = TimeSpan.FromMinutes(1);
+
     [Range(1, 1_000_000)]
     public int MaxBindings { get; set; } = 100;
 
@@ -58,6 +75,18 @@ public sealed class LimitsOptionsValidator : IValidateOptions<LimitsOptions>
 
         if (options.ActorTtl <= TimeSpan.Zero)
             (failures ??= []).Add($"{nameof(LimitsOptions.ActorTtl)} must be positive.");
+
+        if (options.UnconnectedActorTtl <= TimeSpan.Zero)
+            (failures ??= []).Add($"{nameof(LimitsOptions.UnconnectedActorTtl)} must be positive.");
+
+        if (options.ActorCreateWindow <= TimeSpan.Zero)
+            (failures ??= []).Add($"{nameof(LimitsOptions.ActorCreateWindow)} must be positive.");
+
+        if (options.PairingWindow <= TimeSpan.Zero)
+            (failures ??= []).Add($"{nameof(LimitsOptions.PairingWindow)} must be positive.");
+
+        if (options.TurnCredentialsWindow <= TimeSpan.Zero)
+            (failures ??= []).Add($"{nameof(LimitsOptions.TurnCredentialsWindow)} must be positive.");
 
         if (options.RateWindow <= TimeSpan.Zero)
             (failures ??= []).Add($"{nameof(LimitsOptions.RateWindow)} must be positive.");

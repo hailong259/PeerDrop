@@ -1,8 +1,12 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
@@ -93,6 +97,68 @@ public static class ServiceCollectionExtensions
             .AddScheme<AuthenticationSchemeOptions, ActorAuthentication>(ActorAuthentication.SchemeName, _ => { });
         services.AddAuthorization();
 
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, cancellationToken) =>
+            {
+                var retryAfterSeconds = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+                    ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+                    : 60;
+                context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                await context.HttpContext.Response.WriteAsJsonAsync(
+                    new { code = "RATE_LIMITED", message = "RATE_LIMITED" },
+                    cancellationToken);
+            };
+
+            options.AddPolicy("actor-create", httpContext =>
+            {
+                var limits = httpContext.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+                var key = GetClientIpPartitionKey(httpContext);
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    key,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limits.ActorCreatePermitLimit,
+                        Window = limits.ActorCreateWindow,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+
+            options.AddPolicy("pairing", httpContext =>
+            {
+                var limits = httpContext.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+                var key = GetClientIpPartitionKey(httpContext);
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    key,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limits.PairingPermitLimit,
+                        Window = limits.PairingWindow,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+
+            options.AddPolicy("turn-credentials", httpContext =>
+            {
+                var limits = httpContext.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+                var key = httpContext.User.Identity?.IsAuthenticated == true
+                    ? $"actor:{ActorAuthentication.ActorId(httpContext.User):N}"
+                    : $"ip:{GetClientIpPartitionKey(httpContext)}";
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    key,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limits.TurnCredentialsPermitLimit,
+                        Window = limits.TurnCredentialsWindow,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    });
+            });
+        });
+
         services.AddSignalR(options =>
         {
             options.MaximumParallelInvocationsPerClient = 1;
@@ -120,5 +186,29 @@ public static class ServiceCollectionExtensions
         });
 
         return services;
+    }
+
+    internal static string GetClientIpPartitionKey(HttpContext context) =>
+        FormatIpPartitionKey(context.Connection.RemoteIpAddress);
+
+    internal static string FormatIpPartitionKey(IPAddress? address)
+    {
+        if (address is null)
+            return "unknown";
+
+        if (address.IsIPv4MappedToIPv6)
+            return address.MapToIPv4().ToString();
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            Span<byte> bytes = stackalloc byte[16];
+            if (address.TryWriteBytes(bytes, out _))
+            {
+                bytes[8..].Clear();
+                return $"{new IPAddress(bytes)}/64";
+            }
+        }
+
+        return address.ToString();
     }
 }
