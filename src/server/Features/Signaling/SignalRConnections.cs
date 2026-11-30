@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
+using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Signaling;
 
@@ -10,6 +12,23 @@ public sealed class SignalRConnections
     private readonly NegotiationCoordinator _negotiations;
     private readonly PermitIssuer _permits;
 
+    [ActivatorUtilitiesConstructor]
+    public SignalRConnections(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ActorRegistry actors,
+        SessionRegistry sessions,
+        TimeProvider clock,
+        IOptions<SignalingOptions> signalingOptions,
+        IOptions<LimitsOptions> limitsOptions,
+        ILogger<SignalRConnections> logger)
+    {
+        var options = signalingOptions.Value;
+        var limits = limitsOptions.Value;
+        _tracker = new ConnectionTracker(hub, actors, sessions, clock, options, limits, logger);
+        _negotiations = new NegotiationCoordinator(hub, _tracker, sessions, options, limits);
+        _permits = new PermitIssuer(hub, _tracker, sessions, clock, options, logger);
+    }
+
     public SignalRConnections(
         IHubContext<PeerHub, IPeerClient> hub,
         ActorRegistry actors,
@@ -17,10 +36,8 @@ public sealed class SignalRConnections
         TimeProvider clock,
         SignalingOptions options,
         ILogger<SignalRConnections> logger)
+        : this(hub, actors, sessions, clock, Options.Create(options), Options.Create(new LimitsOptions()), logger)
     {
-        _tracker = new ConnectionTracker(hub, actors, sessions, clock, options, logger);
-        _negotiations = new NegotiationCoordinator(hub, _tracker, sessions, options);
-        _permits = new PermitIssuer(hub, _tracker, sessions, clock, options, logger);
     }
 
     public Task RegisterAsync(HubCallerContext context) => _tracker.RegisterAsync(context);

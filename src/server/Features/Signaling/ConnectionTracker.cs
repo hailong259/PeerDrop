@@ -11,6 +11,7 @@ public sealed partial class ConnectionTracker(
     SessionRegistry sessions,
     TimeProvider clock,
     SignalingOptions options,
+    LimitsOptions limits,
     ILogger logger)
 {
     [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification cancelled after its write deadline")]
@@ -38,7 +39,7 @@ public sealed partial class ConnectionTracker(
                 throw new HubException("UNAUTHENTICATED");
 
             _bindings.TryGetValue(actorId, out previous);
-            if (_bindings.Count >= 100 && previous is null)
+            if (_bindings.Count >= limits.MaxBindings && previous is null)
                 throw new HubException("CONNECTION_CAPACITY");
 
             _bindings[actorId] = new(actorId, credentialId, context);

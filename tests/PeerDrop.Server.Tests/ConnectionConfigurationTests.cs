@@ -16,7 +16,7 @@ public sealed class ConnectionConfigurationTests
         await using var app = new ServerFixture();
         app.ConfigurationOverrides["PeerDrop:Sessions:PairedIdleTtl"] = "04:00:00";
         var hubOptions = app.Services.GetRequiredService<IOptions<HubOptions>>().Value;
-        var sessionOptions = app.Services.GetRequiredService<SessionOptions>();
+        var sessionOptions = app.Services.GetRequiredService<IOptions<SessionOptions>>().Value;
         Assert.Equal(TimeSpan.FromSeconds(15), hubOptions.KeepAliveInterval);
         Assert.Equal(TimeSpan.FromSeconds(90), hubOptions.ClientTimeoutInterval);
         Assert.Equal(TimeSpan.FromHours(4), sessionOptions.PairedIdleTtl);
@@ -39,7 +39,7 @@ public sealed class ConnectionConfigurationTests
     public async Task Non_stun_configuration_fails_startup(string url)
     {
         await using var app=new ServerFixture();app.ConfigurationOverrides["PeerDrop:StunUrls:0"]=url;
-        var error=Assert.Throws<InvalidOperationException>(()=>app.NewClient());
+        var error=Assert.Throws<OptionsValidationException>(()=>app.NewClient());
         Assert.Contains("STUN_ONLY",error.Message,StringComparison.Ordinal);
     }
 }

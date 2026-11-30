@@ -19,12 +19,42 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddPeerDropServices(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddOptions<PeerDropOptions>()
+            .BindConfiguration(PeerDropOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<PeerDropOptions>, PeerDropOptionsValidator>();
+
+        services.AddOptions<LimitsOptions>()
+            .BindConfiguration(LimitsOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<LimitsOptions>, LimitsOptionsValidator>();
+
+        services.AddOptions<SessionOpts>()
+            .BindConfiguration(SessionOpts.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionOpts>, SessionOptionsValidator>();
+
+        services.AddOptions<SignalingOptions>()
+            .BindConfiguration(SignalingOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SignalingOptions>, SignalingOptionsValidator>();
+
+        services.AddOptions<TurnOptions>()
+            .BindConfiguration(TurnOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IPostConfigureOptions<TurnOptions>, PostConfigureTurnOptions>();
+
         services.AddSingleton(sp =>
-            PublicOrigin.Parse(sp.GetRequiredService<IConfiguration>()["PeerDrop:PublicOrigin"]));
+            PublicOrigin.Parse(sp.GetRequiredService<IOptions<PeerDropOptions>>().Value.PublicOrigin));
 
         services.AddSingleton<TimeProvider>(sp =>
         {
-            var file = sp.GetRequiredService<IConfiguration>()["PeerDrop:TestClockFile"];
+            var file = sp.GetRequiredService<IOptions<PeerDropOptions>>().Value.TestClockFile;
             if (file is null)
                 return TimeProvider.System;
             if (!sp.GetRequiredService<IHostEnvironment>().IsEnvironment("Testing"))
@@ -33,21 +63,6 @@ public static class ServiceCollectionExtensions
         });
 
         services.AddSingleton<ActorRegistry>();
-        services.Configure<SessionOpts>(configuration.GetSection("PeerDrop:Sessions"));
-        services.AddSingleton(sp => sp.GetRequiredService<IOptions<SessionOpts>>().Value);
-        services.Configure<TurnOptions>(options =>
-        {
-            var turnSection = configuration.GetSection("PeerDrop:Turn");
-            options.Server = turnSection["Server"]
-                ?? configuration["PeerDrop:TurnServer"]
-                ?? configuration["PEERDROP_TURN_SERVER"]
-                ?? "localhost";
-            options.Secret = turnSection["Secret"]
-                ?? configuration["PeerDrop:TurnSecret"]
-                ?? configuration["PEERDROP_TURN_SECRET"];
-            if (int.TryParse(turnSection["TtlSeconds"], out var ttl) && ttl > 0)
-                options.TtlSeconds = ttl;
-        });
         services.AddSingleton<PairingCodeGenerator>();
         services.AddSingleton<SessionRegistry>();
         services.AddSingleton<SessionCleanupService>();
@@ -79,26 +94,27 @@ public static class ServiceCollectionExtensions
 
         services.AddSignalR(options =>
         {
-            options.MaximumReceiveMessageSize = 96 * 1024;
             options.MaximumParallelInvocationsPerClient = 1;
             options.KeepAliveInterval = TimeSpan.FromSeconds(15);
             options.ClientTimeoutInterval = TimeSpan.FromSeconds(90);
             options.AddFilter<PeerHubErrors>();
         });
+        services.AddOptions<HubOptions>().Configure<IOptions<LimitsOptions>>((options, limits) =>
+        {
+            options.MaximumReceiveMessageSize = limits.Value.MaxHubMessageBytes;
+        });
 
-        services.AddSingleton<SignalingOptions>();
         services.AddSingleton<SignalRConnections>();
 
-        services.AddOptions<ForwardedHeadersOptions>().Configure<PublicOrigin, IConfiguration>((options, origin, config) =>
+        services.AddOptions<ForwardedHeadersOptions>().Configure<PublicOrigin, IOptions<PeerDropOptions>>((options, origin, peerDrop) =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
             options.ForwardLimit = 1;
             options.AllowedHosts.Add(origin.Address.Host);
-            foreach (var address in config.GetSection("PeerDrop:TrustedProxies").Get<string[]>() ?? [])
+            foreach (var address in peerDrop.Value.TrustedProxies)
             {
-                if (!IPAddress.TryParse(address, out var proxy))
-                    throw new InvalidOperationException("PeerDrop:TrustedProxies must contain IP addresses.");
-                options.KnownProxies.Add(proxy);
+                if (IPAddress.TryParse(address, out var proxy))
+                    options.KnownProxies.Add(proxy);
             }
         });
 

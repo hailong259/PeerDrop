@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Sessions;
 
-public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator codes, SessionOptions options)
+public sealed class SessionRegistry
 {
     private sealed class Entry(SessionView view, Invitation invitation, DateTimeOffset now)
     {
@@ -13,11 +14,32 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         public Dictionary<Guid, JoinRequestView> Pending = [];
     }
 
-    private static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
+    private readonly TimeProvider clock;
+    private readonly PairingCodeGenerator codes;
+    private readonly SessionOptions options;
+    private readonly LimitsOptions _limits;
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Entry> _sessions = [];
     private readonly Dictionary<string, Guid> _invitations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SlidingWindowBudget> _budgets = new(StringComparer.Ordinal);
+
+    [ActivatorUtilitiesConstructor]
+    public SessionRegistry(
+        TimeProvider clock,
+        PairingCodeGenerator codes,
+        IOptions<SessionOptions> sessionOptions,
+        IOptions<LimitsOptions> limitsOptions)
+    {
+        this.clock = clock;
+        this.codes = codes;
+        this.options = sessionOptions.Value;
+        _limits = limitsOptions.Value;
+    }
+
+    public SessionRegistry(TimeProvider clock, PairingCodeGenerator codes, SessionOptions options)
+        : this(clock, codes, Options.Create(options), Options.Create(new LimitsOptions()))
+    {
+    }
 
     internal int TrackedRateKeys
     {
@@ -32,7 +54,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
             if (_sessions.Count >= options.MaxSessions)
                 throw new DomainException("SESSION_CAPACITY", 429);
 
-            Charge($"create:{ownerId}", 10);
+            Charge($"create:{ownerId}", _limits.SessionCreatePerActorPerMinute);
             var cleanLabel = ValidateAndTrimLabel(label);
             var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting", cleanLabel, "", directJoin);
             var invitation = NewInvitation();
@@ -47,16 +69,16 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         lock (_gate)
         {
             Sweep();
-            Charge("join:global", 100);
-            Charge($"ip:{sourceIp}", 5);
-            Charge($"actor:{guestId}", 10);
+            Charge("join:global", _limits.JoinGlobalPerMinute);
+            Charge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
+            Charge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
 
             var normalizedCode = NormalizeCode(code);
             if (!_invitations.TryGetValue(normalizedCode, out var sessionId))
                 throw new DomainException("INVITATION_INVALID", 400);
 
             var entry = _sessions[sessionId];
-            Charge($"session:{sessionId}", 10);
+            Charge($"session:{sessionId}", _limits.JoinPerSessionPerMinute);
             if (entry.View.OwnerId == guestId)
                 throw new DomainException("SELF_JOIN", 400);
             if (entry.View.State != "inviting")
@@ -76,7 +98,7 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
             if (existing is not null)
                 return new JoinOutcome(existing, null);
 
-            if (entry.Pending.Count >= 3)
+            if (entry.Pending.Count >= _limits.MaxPendingPerSession)
                 throw new DomainException("PENDING_CAPACITY", 429);
 
             var request = new JoinRequestView(
@@ -280,9 +302,9 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         }
     }
 
-    private static string ValidateAndTrimLabel(string label)
+    private string ValidateAndTrimLabel(string label)
     {
-        if (label.Length > 64)
+        if (label.Length > _limits.MaxLabelLength)
             throw new DomainException("DEVICE_LABEL_TOO_LONG", 400);
         return label.Trim();
     }
@@ -369,9 +391,9 @@ public sealed class SessionRegistry(TimeProvider clock, PairingCodeGenerator cod
         if (!_budgets.TryGetValue(key, out var budget))
         {
             // At most 100 global join attempts/minute, 100 actors/sessions, and 1000 create keys.
-            if (_budgets.Count >= 1400)
+            if (_budgets.Count >= _limits.MaxRateKeys)
                 throw new DomainException("RATE_CAPACITY", 429);
-            _budgets.Add(key, budget = new(RateWindow));
+            _budgets.Add(key, budget = new(_limits.RateWindow));
         }
 
         if (!budget.TryConsume(now, limit))

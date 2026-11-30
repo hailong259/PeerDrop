@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Infrastructure;
@@ -60,7 +61,7 @@ public sealed class BrowserClockSecurityTests
     {
         using var app = new ServerFixture(); app.ConfigurationOverrides["PeerDrop:TestClockFile"] = "unreachable-test-clock";
         using var production = app.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
-        var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        var error = Assert.Throws<OptionsValidationException>(() => production.CreateClient());
         Assert.Contains("TEST_CLOCK_REQUIRES_TESTING", error.Message, StringComparison.Ordinal);
     }
 }

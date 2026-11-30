@@ -9,7 +9,8 @@ public sealed class NegotiationCoordinator(
     IHubContext<PeerHub, IPeerClient> hub,
     ConnectionTracker tracker,
     SessionRegistry sessions,
-    SignalingOptions options)
+    SignalingOptions options,
+    LimitsOptions limits)
 {
     private sealed class Negotiation
     {
@@ -37,7 +38,7 @@ public sealed class NegotiationCoordinator(
         {
             if (!_negotiations.TryGetValue(sessionId, out var slot))
             {
-                if (_negotiations.Count >= 100)
+                if (_negotiations.Count >= limits.MaxNegotiations)
                     throw new DomainException("ATTEMPT_CAPACITY", 429);
                 _negotiations.Add(sessionId, slot = new());
             }

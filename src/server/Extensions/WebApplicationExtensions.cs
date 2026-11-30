@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Features.Signaling;
@@ -11,29 +12,8 @@ namespace PeerDrop.Server.Extensions;
 
 public static class WebApplicationExtensions
 {
-    public static string[] ValidateAndReadStunUrls(this IConfiguration configuration)
-    {
-        var stunUrls = (configuration.GetSection("PeerDrop:StunUrls").Get<string[]>() ?? [])
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-
-        if (stunUrls.Any(url =>
-            (!url.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("stuns:", StringComparison.OrdinalIgnoreCase))
-            || url.IndexOf(':') == url.Length - 1
-            || url.Any(char.IsWhiteSpace)
-            || url.Contains('@')))
-        {
-            throw new InvalidOperationException("STUN_ONLY: only STUN URLs without credentials are permitted");
-        }
-
-        return stunUrls;
-    }
-
     public static WebApplication UsePeerDropPipeline(this WebApplication app)
     {
-        if (app.Configuration["PeerDrop:TestClockFile"] is not null && !app.Environment.IsEnvironment("Testing"))
-            throw new InvalidOperationException("TEST_CLOCK_REQUIRES_TESTING");
-
         _ = app.Services.GetRequiredService<PublicOrigin>();
 
         app.UseMiddleware<ApiErrors>();
@@ -55,11 +35,12 @@ public static class WebApplicationExtensions
         return app;
     }
 
-    public static WebApplication MapPeerDropEndpoints(this WebApplication app, string[] stunUrls)
+    public static WebApplication MapPeerDropEndpoints(this WebApplication app)
     {
-        var instanceId = Guid.TryParse(app.Configuration["PeerDrop:InstanceId"], out var configuredInstance)
-            ? configuredInstance
-            : Guid.NewGuid();
+        var peerDrop = app.Services.GetRequiredService<IOptions<PeerDropOptions>>().Value;
+        var limits = app.Services.GetRequiredService<IOptions<LimitsOptions>>().Value;
+        var stunUrls = peerDrop.StunUrls.Distinct(StringComparer.Ordinal).ToArray();
+        var instanceId = peerDrop.InstanceId ?? Guid.NewGuid();
 
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
         app.MapHealthChecks("/health/ready", new HealthCheckOptions
@@ -85,8 +66,8 @@ public static class WebApplicationExtensions
         app.MapTurnCredentials();
         app.MapHub<PeerHub>("/hubs/peer", options =>
         {
-            options.ApplicationMaxBufferSize = 96 * 1024;
-            options.TransportMaxBufferSize = 96 * 1024;
+            options.ApplicationMaxBufferSize = limits.MaxHubMessageBytes;
+            options.TransportMaxBufferSize = limits.MaxHubMessageBytes;
         });
 
         return app;

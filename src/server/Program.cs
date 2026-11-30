@@ -4,10 +4,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddPeerDropServices(builder.Configuration);
 
 var app = builder.Build();
-var stunUrls = app.Configuration.ValidateAndReadStunUrls();
-
 app.UsePeerDropPipeline();
-app.MapPeerDropEndpoints(stunUrls);
+app.MapPeerDropEndpoints();
 app.Run();
 
 public partial class Program;

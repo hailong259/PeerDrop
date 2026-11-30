@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Actors;
@@ -8,9 +9,10 @@ namespace PeerDrop.Server.Features.Actors;
 public sealed record ActorIdentity(Guid ActorId, Guid CredentialId, DateTimeOffset ExpiresAt);
 public sealed record IssuedCredential(ActorIdentity Identity, string Value);
 
-public sealed class ActorRegistry(TimeProvider clock)
+public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? limitsOptions = null)
 {
     private sealed record Entry(ActorIdentity Identity, byte[] Verifier);
+    private readonly LimitsOptions _limits = limitsOptions?.Value ?? new LimitsOptions();
     private readonly object gate = new();
     private readonly Dictionary<Guid, Entry> actors = [];
 
@@ -19,7 +21,7 @@ public sealed class ActorRegistry(TimeProvider clock)
         lock (gate)
         {
             foreach (var id in actors.Where(p => p.Value.Identity.ExpiresAt <= clock.GetUtcNow()).Select(p => p.Key).ToArray()) actors.Remove(id);
-            if (actors.Count >= 100) throw new DomainException("ACTOR_CAPACITY", 429);
+            if (actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
             return Issue(Guid.NewGuid());
         }
     }
@@ -53,7 +55,7 @@ public sealed class ActorRegistry(TimeProvider clock)
     private IssuedCredential Issue(Guid actorId)
     {
         var secret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var identity = new ActorIdentity(actorId, Guid.NewGuid(), clock.GetUtcNow().AddHours(24));
+        var identity = new ActorIdentity(actorId, Guid.NewGuid(), clock.GetUtcNow() + _limits.ActorTtl);
         actors[actorId] = new(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)));
         return new(identity, $"{actorId:N}.{secret}");
     }
