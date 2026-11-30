@@ -17,7 +17,7 @@ public static class WebApplicationExtensions
     {
         _ = app.Services.GetRequiredService<PublicOrigin>();
 
-        app.UseMiddleware<ApiErrors>();
+        app.UseExceptionHandler();
         app.UseForwardedHeaders();
 
         if (app.Environment.IsEnvironment("Testing"))

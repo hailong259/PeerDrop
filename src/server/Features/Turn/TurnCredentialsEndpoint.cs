@@ -13,7 +13,10 @@ public static class TurnCredentialsEndpoint
             var options = turnOptions.Value;
             if (string.IsNullOrEmpty(options.Secret))
             {
-                return Results.NotFound(new { error = "TURN_NOT_CONFIGURED" });
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status404NotFound,
+                    title: "TURN_NOT_CONFIGURED",
+                    extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
             var server = string.IsNullOrWhiteSpace(options.Server) ? "localhost" : options.Server;

@@ -15,7 +15,13 @@ public static class SessionEndpoints
         {
             var actorId = ActorAuthentication.ActorId(context.User);
             var active = registry.FindActive(actorId, sessionId);
-            if (active is null) return Results.NotFound(new { error = "NO_ACTIVE_SESSION" });
+            if (active is null)
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status404NotFound,
+                    title: "NO_ACTIVE_SESSION",
+                    extensions: new Dictionary<string, object?> { ["code"] = "NO_ACTIVE_SESSION" });
+            }
             return Results.Ok(new { session = active });
         });
         group.MapPost("/sessions", (CreateBody? body, HttpContext context, SessionRegistry registry, PublicOrigin origin) =>

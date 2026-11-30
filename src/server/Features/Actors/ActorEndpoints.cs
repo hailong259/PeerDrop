@@ -10,8 +10,20 @@ public static class ActorEndpoints
     {
         app.MapPost("/api/actor", (HttpContext context, ActorRegistry registry, IAntiforgery antiforgery, PublicOrigin origin) =>
         {
-            if (context.Request.Headers["X-PeerDrop-Bootstrap"] != "1") return Results.StatusCode(403);
-            if (!context.Request.HasJsonContentType()) return Results.StatusCode(415);
+            if (context.Request.Headers["X-PeerDrop-Bootstrap"] != "1")
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status403Forbidden,
+                    title: "BOOTSTRAP_HEADER_REQUIRED",
+                    extensions: new Dictionary<string, object?> { ["code"] = "BOOTSTRAP_HEADER_REQUIRED" });
+            }
+            if (!context.Request.HasJsonContentType())
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status415UnsupportedMediaType,
+                    title: "UNSUPPORTED_MEDIA_TYPE",
+                    extensions: new Dictionary<string, object?> { ["code"] = "UNSUPPORTED_MEDIA_TYPE" });
+            }
             var existing = registry.Authenticate(context.Request.Cookies[origin.ActorCookieName] ?? "");
             var issued = existing is null ? registry.Create() : null;
             var identity = existing ?? issued!.Identity;

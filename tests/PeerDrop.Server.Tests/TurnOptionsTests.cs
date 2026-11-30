@@ -91,7 +91,7 @@ public sealed class TurnProductionSecurityTests
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
-        Assert.Equal("TURN_NOT_CONFIGURED", body.GetProperty("error").GetString());
+        Assert.Equal("TURN_NOT_CONFIGURED", body.GetProperty("code").GetString());
     }
 
     [Fact]

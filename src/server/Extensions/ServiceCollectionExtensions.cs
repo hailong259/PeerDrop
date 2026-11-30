@@ -93,6 +93,15 @@ public static class ServiceCollectionExtensions
             options.Cookie.Path = "/";
         });
 
+        services.AddProblemDetails(options =>
+        {
+            options.CustomizeProblemDetails = context =>
+            {
+                context.ProblemDetails.Extensions.TryAdd("traceId", context.HttpContext.TraceIdentifier);
+            };
+        });
+        services.AddExceptionHandler<ApiExceptionHandler>();
+
         services.AddAuthentication(ActorAuthentication.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ActorAuthentication>(ActorAuthentication.SchemeName, _ => { });
         services.AddAuthorization();
@@ -106,9 +115,17 @@ public static class ServiceCollectionExtensions
                     ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
                     : 60;
                 context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
-                await context.HttpContext.Response.WriteAsJsonAsync(
-                    new { code = "RATE_LIMITED", message = "RATE_LIMITED" },
-                    cancellationToken);
+                var problemDetails = context.HttpContext.RequestServices.GetRequiredService<IProblemDetailsService>();
+                await problemDetails.TryWriteAsync(new ProblemDetailsContext
+                {
+                    HttpContext = context.HttpContext,
+                    ProblemDetails =
+                    {
+                        Status = StatusCodes.Status429TooManyRequests,
+                        Title = "RATE_LIMITED",
+                        Extensions = { ["code"] = "RATE_LIMITED" }
+                    }
+                });
             };
 
             options.AddPolicy("actor-create", httpContext =>
