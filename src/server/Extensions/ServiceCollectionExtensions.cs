@@ -54,6 +54,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IPostConfigureOptions<TurnOptions>, PostConfigureTurnOptions>();
         services.AddSingleton<IValidateOptions<TurnOptions>, TurnOptionsValidator>();
 
+        services.AddOptions<SecurityHeadersOptions>()
+            .BindConfiguration(SecurityHeadersOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SecurityHeadersOptions>, SecurityHeadersOptionsValidator>();
+
         services.AddSingleton(sp =>
             PublicOrigin.Parse(sp.GetRequiredService<IOptions<PeerDropOptions>>().Value.PublicOrigin));
 

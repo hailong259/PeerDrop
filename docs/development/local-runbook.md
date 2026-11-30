@@ -75,7 +75,7 @@ $env:PEERDROP_CERT_DIR = 'C:/certs/peerdrop'
 docker compose -f compose.yaml -f compose.https.yaml up --build
 ```
 
-For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL.
+For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL. Because PeerDrop sets its own security headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cross-Origin-Opener-Policy`), do not duplicate or overwrite those headers at the reverse proxy.
 
 To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER` and a random `PEERDROP_TURN_SECRET` of at least 32 characters:
 

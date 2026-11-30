@@ -60,12 +60,20 @@ test('production_http_without_certs_and_https_with_test_ca', async ({
         });
       });
     const [owner, guest] = await Promise.all([ownerContext.newPage(), guestContext.newPage()]);
+    const cspViolations: string[] = [];
+    const pageErrors: string[] = [];
     const sockets = new Map([
       [owner, [] as string[]],
       [guest, [] as string[]]
     ]);
     const workers: string[] = [];
     for (const page of [owner, guest]) {
+      page.on('console', msg => {
+        if (msg.type() === 'error' && /content security policy|refused to/i.test(msg.text())) {
+          cspViolations.push(msg.text());
+        }
+      });
+      page.on('pageerror', err => pageErrors.push(err.message));
       page.on('websocket', socket => sockets.get(page)!.push(socket.url()));
       page.on('worker', worker => workers.push(worker.url()));
     }
@@ -161,6 +169,8 @@ test('production_http_without_certs_and_https_with_test_ca', async ({
     );
     expect(artifact.sha256).toBe(createHash('sha256').update(buffer).digest('hex'));
     expect(await readFile(testInfo.outputPath(name))).toEqual(buffer);
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
   } finally {
     await Promise.all([ownerContext.close(), guestContext.close()]);
   }
