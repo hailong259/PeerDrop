@@ -23,7 +23,7 @@ export function I18nProvider({
   children
 }: {
   locale?: Locale;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const [locale, setLocalState] = useState<Locale>(() => forcedLocale ?? getLocale());
 

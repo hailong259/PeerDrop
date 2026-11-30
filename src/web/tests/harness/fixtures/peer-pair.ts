@@ -22,7 +22,7 @@ export class PeerPair {
     browserName: 'chromium' | 'webkit',
     options: BrowserContextOptions,
     profileRoot: string,
-    beforeLoad?: (page: Page) => Promise<void>
+    beforeLoad?: (page: Page) => Promise<unknown>
   ) {
     const engine = browserName === 'webkit' ? webkit : chromium;
     const contexts: BrowserContext[] = [];

@@ -20,7 +20,7 @@ export interface FileManifest {
   protocolVersion: 1 | 2;
   transferId: string;
   size: number;
-  fastFingerprint: string;
+  fastFingerprint?: string;
   fullFileSha256?: string;
   integrityBlockSize: 1048576;
   name: string;

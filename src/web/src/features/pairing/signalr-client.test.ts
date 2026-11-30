@@ -8,7 +8,7 @@ const mockState = {
   stopImpl: vi.fn(async () => {
     mockState.hubState = 0;
   }),
-  invokeImpl: vi.fn(async () => {}),
+  invokeImpl: vi.fn<(method: string, ...args: unknown[]) => Promise<unknown>>(async () => {}),
   handlers: new Map<string, (...args: unknown[]) => void>(),
   oncloseCb: undefined as (() => void) | undefined,
   onreconnectingCb: undefined as (() => void) | undefined,

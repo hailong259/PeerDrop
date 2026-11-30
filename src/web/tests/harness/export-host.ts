@@ -31,7 +31,7 @@ export const exportHost = {
     });
     return {
       outcome,
-      record: (await storage.get(id)) ?? { stage: 'saved', savedFileName: outcome.savedFileName },
+      record: (await storage.get(id)) ?? { stage: 'saved', savedFileName: undefined },
       original: [...new Uint8Array(await (await existing.getFile()).arrayBuffer())]
     };
   },

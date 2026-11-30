@@ -31,7 +31,7 @@ export class LocalApp {
   readonly frontend: FrontendProcess;
   private peers = new Set<PeerPair>();
   private extraContexts = new Set<BrowserContext>();
-  beforePeerLoad?: (page: Page) => Promise<void>;
+  beforePeerLoad?: (page: Page) => Promise<unknown>;
   browserVersion: string | null = null;
   constructor(readonly options: LocalAppOptions) {
     this.origin = `https://localhost:${options.basePort}`;
