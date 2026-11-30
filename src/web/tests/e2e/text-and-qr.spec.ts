@@ -134,11 +134,56 @@ test('media_preview_modal_end_to_end', async ({ app }) => {
 
   await expect(dialog).not.toBeVisible();
 
-  // Also verify closing via backdrop click
+  // Also verify closing via backdrop click and Escape key
   await previewBtn.click();
   await expect(dialog).toBeVisible();
   await dialog.click({ position: { x: 10, y: 10 } });
   await expect(dialog).not.toBeVisible();
+
+  await previewBtn.click();
+  await expect(dialog).toBeVisible();
+  await peers.guest.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+});
+
+test('text_preview_escapes_script_and_pdf_preview_uses_unsandboxed_blob_iframe', async ({
+  app
+}) => {
+  const peers = await pairUi(app);
+  await fs.mkdir(app.artifactRoot, { recursive: true });
+  const evilPath = path.join(app.artifactRoot, 'evil.txt');
+  const payload = '<script>window.__xssExecuted = true;</script>';
+  await fs.writeFile(evilPath, payload, 'utf8');
+
+  await chooseAndOffer(peers.owner, evilPath);
+  await acceptBatch(peers.guest);
+  await Promise.all([peers.owner, peers.guest].map(expectVerified));
+
+  await peers.guest.getByTestId('preview-button').click();
+  const dialog = peers.guest.getByTestId('media-preview-dialog');
+  await expect(dialog).toBeVisible();
+  const pre = dialog.getByTestId('media-preview-text');
+  await expect(pre).toHaveText(payload);
+  await expect(dialog.locator('iframe')).toHaveCount(0);
+  expect(await peers.guest.evaluate(() => Reflect.get(window, '__xssExecuted'))).toBeUndefined();
+  await peers.guest.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+
+  const pdfPath = path.join(app.artifactRoot, 'sample.pdf');
+  const minimalPdf = '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n';
+  await fs.writeFile(pdfPath, minimalPdf, 'utf8');
+  await peers.owner.getByRole('button', { name: 'Start new transfer' }).click();
+  await chooseAndOffer(peers.owner, pdfPath);
+  await acceptBatch(peers.guest);
+  await Promise.all([peers.owner, peers.guest].map(expectVerified));
+
+  await peers.guest.getByTestId('preview-button').click();
+  await expect(dialog).toBeVisible();
+  const frame = dialog.locator('iframe');
+  await expect(frame).toBeVisible();
+  expect(await frame.getAttribute('sandbox')).toBeNull();
+  expect(await frame.getAttribute('src')).toMatch(/^blob:/);
+  await expect(dialog.getByRole('link', { name: 'Download file' })).toBeVisible();
 });
 
 test('qr_zoom_modal_click_dismiss', async ({ app }) => {

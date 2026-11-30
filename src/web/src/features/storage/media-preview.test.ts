@@ -7,12 +7,16 @@ describe('media-preview whitelist', () => {
     expect(canPreviewMedia('video/mp4', 'movie.mp4')).toBe(true);
     expect(canPreviewMedia('application/pdf', 'doc.pdf')).toBe(true);
     expect(canPreviewMedia('text/plain', 'notes.txt')).toBe(true);
+    expect(canPreviewMedia('text/plain; charset=utf-8', 'notes.txt')).toBe(true);
   });
 
-  it('rejects_dangerous_or_unsupported_extensions', () => {
+  it('rejects_dangerous_or_unsupported_extensions_and_unanchored_mimes', () => {
     expect(canPreviewMedia('application/x-msdownload', 'malware.exe')).toBe(false);
     expect(canPreviewMedia('text/plain', 'script.bat')).toBe(false);
     expect(canPreviewMedia('application/octet-stream', 'archive.zip')).toBe(false);
+    expect(canPreviewMedia('text/plain-html', 'evil.bin')).toBe(false);
+    expect(canPreviewMedia('application/pdf+html', 'evil.bin')).toBe(false);
+    expect(canPreviewMedia('image/pngx', 'evil.bin')).toBe(false);
   });
 
   it('identifies_preview_categories_correctly', () => {

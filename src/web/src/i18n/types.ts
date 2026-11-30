@@ -224,6 +224,8 @@ export interface TranslationDictionary {
   mediaPreview: {
     closeButton: string;
     unsupported: string;
+    tooLarge: string;
+    downloadFallback: string;
   };
   progress: {
     technicalStages: Record<TransferStage, string>;

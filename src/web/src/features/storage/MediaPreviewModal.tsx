@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { getPreviewCategory } from './media-preview';
+
+export const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024;
 
 export interface MediaPreviewModalProps {
   file: Blob | File;
@@ -16,42 +18,100 @@ export function MediaPreviewModal({
   onClose
 }: MediaPreviewModalProps) {
   const { t } = useI18n();
+  const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const category = useMemo(
     () => getPreviewCategory(mimeType || file.type, fileName),
     [mimeType, file.type, fileName]
   );
-  const url = useMemo(() => URL.createObjectURL(file), [file]);
+
+  const [urlEntry, setUrlEntry] = useState<{ file: Blob | File; url: string } | null>(null);
+  const [textEntry, setTextEntry] = useState<{ file: Blob | File; text: string } | null>(null);
+
+  const textTooLarge = category === 'text' && file.size > MAX_TEXT_PREVIEW_BYTES;
+  const objectUrl = urlEntry?.file === file ? urlEntry.url : null;
+  const textContent = textEntry?.file === file ? textEntry.text : null;
 
   useEffect(() => {
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [url]);
+    const dialog = dialogRef.current;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
+    if (dialog && !dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
       }
+    }
+
+    return () => {
+      if (dialog?.open) {
+        if (typeof dialog.close === 'function') {
+          dialog.close();
+        } else {
+          dialog.removeAttribute('open');
+        }
+      }
+      previousFocus?.focus?.();
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, []);
+
+  useEffect(() => {
+    if (category !== 'text' || textTooLarge) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    void file.text().then(text => {
+      if (!cancelled) {
+        setTextEntry({ file, text });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [category, file, textTooLarge]);
+
+  useEffect(() => {
+    if (
+      category !== 'image' &&
+      category !== 'video' &&
+      category !== 'audio' &&
+      category !== 'pdf'
+    ) {
+      return undefined;
+    }
+
+    let active = true;
+    const sourceBlob = category === 'pdf' ? new Blob([file], { type: 'application/pdf' }) : file;
+    const createdUrl = URL.createObjectURL(sourceBlob);
+    queueMicrotask(() => {
+      if (active) setUrlEntry({ file, url: createdUrl });
+    });
+    return () => {
+      active = false;
+      URL.revokeObjectURL(createdUrl);
+    };
+  }, [category, file]);
 
   return (
     <dialog
       ref={dialogRef}
-      open
+      aria-labelledby={titleId}
       className="media-preview-dialog"
       data-testid="media-preview-dialog"
+      onCancel={e => {
+        e.preventDefault();
+        onClose();
+      }}
       onClick={e => {
         if (e.target === dialogRef.current) onClose();
       }}
     >
       <div className="media-preview-content" onClick={e => e.stopPropagation()}>
         <header className="media-preview-header">
-          <span className="media-preview-title" title={fileName}>
+          <span id={titleId} className="media-preview-title" title={fileName}>
             {fileName}
           </span>
           <button type="button" className="secondary media-preview-close" onClick={onClose}>
@@ -60,23 +120,42 @@ export function MediaPreviewModal({
         </header>
 
         <div className="media-preview-body">
-          {category === 'image' && <img src={url} alt={fileName} className="media-preview-image" />}
-
-          {category === 'video' && (
-            <video controls autoPlay src={url} className="media-preview-video" />
+          {category === 'image' && objectUrl && (
+            <img src={objectUrl} alt={fileName} className="media-preview-image" />
           )}
 
-          {category === 'audio' && (
-            <audio controls autoPlay src={url} className="media-preview-audio" />
+          {category === 'video' && objectUrl && (
+            <video controls autoPlay src={objectUrl} className="media-preview-video" />
           )}
 
-          {(category === 'pdf' || category === 'text') && (
-            <iframe
-              src={url}
-              title={fileName}
-              sandbox="allow-scripts allow-same-origin"
-              className="media-preview-frame"
-            />
+          {category === 'audio' && objectUrl && (
+            <audio controls autoPlay src={objectUrl} className="media-preview-audio" />
+          )}
+
+          {category === 'pdf' && objectUrl && (
+            <div className="media-preview-pdf-wrap">
+              <iframe
+                src={objectUrl}
+                title={fileName}
+                className="media-preview-frame"
+                data-testid="media-preview-frame"
+              />
+              <a href={objectUrl} download={fileName} className="secondary media-preview-download">
+                {t.mediaPreview.downloadFallback}
+              </a>
+            </div>
+          )}
+
+          {category === 'text' && textTooLarge && (
+            <p className="media-preview-unsupported" data-testid="media-preview-too-large">
+              {t.mediaPreview.tooLarge}
+            </p>
+          )}
+
+          {category === 'text' && !textTooLarge && textContent !== null && (
+            <pre className="media-preview-text" data-testid="media-preview-text">
+              {textContent}
+            </pre>
           )}
 
           {!category && <p className="media-preview-unsupported">{t.mediaPreview.unsupported}</p>}

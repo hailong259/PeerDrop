@@ -274,7 +274,9 @@ export const vi: TranslationDictionary = {
   },
   mediaPreview: {
     closeButton: '✕ Đóng',
-    unsupported: 'Định dạng file này không hỗ trợ xem trước trực tiếp.'
+    unsupported: 'Định dạng file này không hỗ trợ xem trước trực tiếp.',
+    tooLarge: 'File văn bản quá lớn để xem trước (> 1 MB).',
+    downloadFallback: 'Tải file xuống'
   },
   progress: {
     technicalStages: {

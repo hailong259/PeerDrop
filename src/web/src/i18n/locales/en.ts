@@ -271,7 +271,9 @@ export const en: TranslationDictionary = {
   },
   mediaPreview: {
     closeButton: '✕ Close',
-    unsupported: 'Direct preview is not supported for this file format.'
+    unsupported: 'Direct preview is not supported for this file format.',
+    tooLarge: 'This text file is too large to preview (> 1 MB).',
+    downloadFallback: 'Download file'
   },
   progress: {
     technicalStages: {
