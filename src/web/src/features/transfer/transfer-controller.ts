@@ -284,6 +284,8 @@ class Controller implements TransferController {
   private protocolRetry: ReturnType<typeof setInterval>;
   private keepaliveTimer?: ReturnType<typeof setInterval>;
   private lastInboundAt = 0;
+  private lastKeepaliveTickAt = 0;
+  private stopLifecycleListeners?: () => void;
   private unsubscribeBuffer?: () => void;
   private progressPublisher: ProgressPublisher;
   private rates = new ProgressRateEstimator();
@@ -359,29 +361,71 @@ class Controller implements TransferController {
       this.deps.channel.readyState !== 'open'
     )
       return;
-    this.lastInboundAt = Date.now();
+    const initialNow = Date.now();
+    this.lastInboundAt = initialNow;
+    this.lastKeepaliveTickAt = initialNow;
+
+    const onTabResume = () => {
+      if (this.disposed || this.deps.channel.readyState !== 'open') {
+        this.stopKeepalive();
+        return;
+      }
+      const now = Date.now();
+      this.lastInboundAt = now;
+      this.lastKeepaliveTickAt = now;
+      this.sendKeepalivePing();
+    };
+
+    const doc = typeof document !== 'undefined' ? document : undefined;
+    if (doc && typeof doc.addEventListener === 'function') {
+      const handleVisibility = () => {
+        if (doc.visibilityState === 'visible') onTabResume();
+      };
+      doc.addEventListener('visibilitychange', handleVisibility);
+      doc.addEventListener('resume', onTabResume);
+      this.stopLifecycleListeners = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('visibilitychange', handleVisibility);
+          doc.removeEventListener('resume', onTabResume);
+        }
+      };
+    }
+
     this.keepaliveTimer = setInterval(() => {
       if (this.disposed || this.deps.channel.readyState !== 'open') {
         this.stopKeepalive();
         return;
       }
-      if (Date.now() - this.lastInboundAt >= KEEPALIVE_TIMEOUT_MS) {
+      const now = Date.now();
+      const elapsedSinceTick = now - this.lastKeepaliveTickAt;
+      this.lastKeepaliveTickAt = now;
+      if (elapsedSinceTick > KEEPALIVE_INTERVAL_MS * 2) {
+        this.lastInboundAt = now;
+        this.sendKeepalivePing();
+        return;
+      }
+      if (now - this.lastInboundAt >= KEEPALIVE_TIMEOUT_MS) {
         this.stopKeepalive();
         this.deps.channel.close();
         return;
       }
-      if (this.deps.channel.bufferedAmount <= HIGH_WATER) {
-        try {
-          this.control({ type: 'PING', epoch: this.deps.epoch });
-        } catch {}
-      }
+      this.sendKeepalivePing();
     }, KEEPALIVE_INTERVAL_MS);
+  }
+  private sendKeepalivePing() {
+    if (this.deps.channel.bufferedAmount <= HIGH_WATER) {
+      try {
+        this.control({ type: 'PING', epoch: this.deps.epoch });
+      } catch {}
+    }
   }
   private stopKeepalive() {
     if (this.keepaliveTimer !== undefined) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = undefined;
     }
+    this.stopLifecycleListeners?.();
+    this.stopLifecycleListeners = undefined;
   }
   get protocolMessageLimit() {
     return this.maxMessage;

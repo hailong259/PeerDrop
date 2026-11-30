@@ -350,3 +350,73 @@ it('closes_unresponsive_datachannel_after_keepalive_timeout', async () => {
   await vi.advanceTimersByTimeAsync(45000);
   expect(f.a.readyState).toBe('closed');
 });
+
+it('does_not_close_datachannel_when_tab_freezes_past_keepalive_timeout', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture();
+  await vi.advanceTimersByTimeAsync(10);
+
+  // Normal 15s keepalive tick
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(f.a.readyState).toBe('open');
+  const pingsBeforeFreeze = f.a.controls.filter(c => JSON.parse(c).type === 'PING').length;
+
+  // Simulate OS freezing the tab for 60s (Date.now jumps without timer ticks firing)
+  f.b.dropMessages = true;
+  vi.setSystemTime(Date.now() + 60_000);
+  await vi.advanceTimersByTimeAsync(15_000);
+
+  // Channel must stay open and send a fresh PING rather than closing
+  expect(f.a.readyState).toBe('open');
+  const pingsAfterWake = f.a.controls.filter(c => JSON.parse(c).type === 'PING').length;
+  expect(pingsAfterWake).toBeGreaterThan(pingsBeforeFreeze);
+
+  // If peer remains genuinely silent for 45s of steady ticks after wake, it closes
+  await vi.advanceTimersByTimeAsync(45_000);
+  expect(f.a.readyState).toBe('closed');
+});
+
+it('resets_keepalive_and_pings_on_visibilitychange_and_resume_events', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const listeners = new Map<string, Set<() => void>>();
+  let visibilityState: DocumentVisibilityState = 'hidden';
+  vi.stubGlobal('document', {
+    get visibilityState() {
+      return visibilityState;
+    },
+    addEventListener: (type: string, fn: () => void) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    }
+  });
+
+  try {
+    const f = fixture();
+    await vi.advanceTimersByTimeAsync(10);
+    f.b.dropMessages = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.a.readyState).toBe('open');
+
+    const pingsBefore = f.a.controls.filter(c => JSON.parse(c).type === 'PING').length;
+    visibilityState = 'visible';
+    for (const fn of listeners.get('visibilitychange') ?? []) fn();
+    expect(f.a.controls.filter(c => JSON.parse(c).type === 'PING').length).toBe(pingsBefore + 1);
+
+    // Because lastInboundAt was reset, advancing 30s does not close yet
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.a.readyState).toBe('open');
+
+    for (const fn of listeners.get('resume') ?? []) fn();
+    expect(f.a.controls.filter(c => JSON.parse(c).type === 'PING').length).toBe(pingsBefore + 4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
