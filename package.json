@@ -12,6 +12,7 @@
     "format": "npm run format --workspace @peerdrop/web",
     "format:check": "npm run format:check --workspace @peerdrop/web",
     "test": "npm run test:unit --workspace @peerdrop/web",
-    "test:unit": "npm run test:unit --workspace @peerdrop/web"
+    "test:unit": "npm run test:unit --workspace @peerdrop/web",
+    "test:coverage": "npm run test:coverage --workspace @peerdrop/web"
   }
 }

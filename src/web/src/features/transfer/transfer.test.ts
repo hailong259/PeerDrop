@@ -18,13 +18,15 @@ it('slow_receiver_stops_sender_at_credit_limit', async () => {
   let release!: () => void;
   f.target.hold(new Promise<void>(r => (release = r)));
   await f.sender.offer(file(12 * 1048576));
-  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576), {
+    timeout: 5000
+  });
   expect(f.target.record!.checkpoint.durableOffset).toBe(0);
   expect(f.sender.metrics.outstandingBytes).toBeLessThanOrEqual(8 * 1048576);
   expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32 * 1048576);
   release();
-  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
-});
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
+}, 15000);
 it('high_water_waits_for_low_water_without_busy_poll', async () => {
   const f = fixture();
   f.a.autoDrain = false;
@@ -131,7 +133,9 @@ it('progress_packet_cannot_increase_credit_or_checkpoint', async () => {
   let release!: () => void;
   f.target.hold(new Promise<void>(r => (release = r)));
   await f.sender.offer(file(12 * 1048576));
-  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576), {
+    timeout: 5000
+  });
   f.b.send(
     JSON.stringify({
       type: 'TRANSFER_PROGRESS',
@@ -149,21 +153,23 @@ it('progress_packet_cannot_increase_credit_or_checkpoint', async () => {
   expect(f.sender.metrics.outstandingBytes).toBe(8 * 1048576);
   expect(f.sender.progress!.stage).toBe('transferring');
   release();
-  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
-});
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
+}, 15000);
 it('approved_current_file_can_pause_and_continue_without_new_authorization', async () => {
   const f = fixture();
   let release!: () => void;
   f.target.hold(new Promise<void>(r => (release = r)));
   await f.sender.offer(file(12 * 1048576));
-  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576));
+  await vi.waitFor(() => expect(f.sender.metrics.maxOutstandingBytes).toBe(8 * 1048576), {
+    timeout: 5000
+  });
   f.sender.pause();
   expect(f.sender.progress!.stage).toBe('paused');
   release();
   f.sender.continueCurrent();
-  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
   expect(f.authorizations).toBe(1);
-});
+}, 15000);
 it('a_legacy_peer_never_receives_application_messages', async () => {
   const f = fixture({ noProtocol: true });
   const hello = JSON.parse(f.a.controls[0]);

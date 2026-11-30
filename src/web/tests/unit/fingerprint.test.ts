@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { computeFastFingerprint } from '../../src/features/transfer/fingerprint';
 
 describe('Fast Fingerprint', () => {
@@ -75,10 +75,20 @@ describe('Fast Fingerprint', () => {
     );
     expect(fp).not.toBe(fpTail);
 
-    // Latency benchmark: must complete in under 50ms in test environment
+    // Latency / I/O bound: only slices head and tail instead of hashing the full 10MB blob
+    let slicedBytes = 0;
+    const origSlice = blob.slice.bind(blob);
+    const sliceSpy = vi
+      .spyOn(blob, 'slice')
+      .mockImplementation((start = 0, end = blob.size, contentType) => {
+        slicedBytes += Math.max(0, end - start);
+        return origSlice(start, end, contentType);
+      });
     const start = performance.now();
     await computeFastFingerprint(blob, 'large.bin', size, 1000);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(slicedBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+    sliceSpy.mockRestore();
   });
 
   it('handles non-seekable tail slice error gracefully without crashing', async () => {
