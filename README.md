@@ -25,7 +25,7 @@ Browser A (Sender) ──[HTTPS/SignalR: Pairing, SDP/ICE, Permits]──▶ ASP
         └────────[WebRTC DTLS DataChannel: Binary Chunks & Control]──── Browser B (Receiver)
 ```
 
-- **Control Plane (`src/server`)**: Ephemeral actor authentication, session lifecycle, SignalR signaling hub (`/hubs/peer`), STUN/TURN configuration, and health/diagnostic endpoints (`/health/ready`, `/health/diag`).
+- **Control Plane (`src/server`)**: Ephemeral actor authentication, session lifecycle, SignalR signaling hub (`/hubs/peer`), STUN/TURN configuration, and health endpoints (`/health/live`, `/health/ready`; `/health/diag` in Development/Testing only).
 - **Data Plane (`src/web`)**: React 19 + TypeScript client implementing WebRTC negotiation, block-level SHA-256 framing, OPFS durable journaling, and File System Access directory export.
 
 See [docs/architecture/peerdrop-architecture.md](docs/architecture/peerdrop-architecture.md) for the full architecture specification.

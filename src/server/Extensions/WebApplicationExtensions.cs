@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.StaticFiles;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
@@ -60,8 +61,20 @@ public static class WebApplicationExtensions
             ? configuredInstance
             : Guid.NewGuid();
 
-        app.MapGet("/health/ready", () => new { service = "PeerDrop", instanceId });
-        app.MapGet("/health/diag", (SignalRConnections connections) => connections.GetDiagnostics());
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions
+        {
+            Predicate = check => check.Tags.Contains("ready"),
+            ResponseWriter = (context, _) =>
+            {
+                context.Response.ContentType = "application/json; charset=utf-8";
+                return context.Response.WriteAsJsonAsync(new { service = "PeerDrop", instanceId }, context.RequestAborted);
+            }
+        });
+        if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+        {
+            app.MapGet("/health/diag", (SignalRConnections connections) => connections.GetDiagnostics());
+        }
         app.MapActors();
         app.MapGet("/api/connection-config", () => new
         {

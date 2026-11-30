@@ -50,7 +50,9 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<PairingCodeGenerator>();
         services.AddSingleton<SessionRegistry>();
-        services.AddHostedService<SessionCleanupService>();
+        services.AddSingleton<SessionCleanupService>();
+        services.AddHostedService(sp => sp.GetRequiredService<SessionCleanupService>());
+        services.AddHealthChecks().AddCheck<PeerDropReadinessCheck>("peerdrop_ready", tags: ["ready"]);
 
         var dataProtection = services.AddDataProtection().SetApplicationName("PeerDrop");
         var dataProtectionKeysDir = configuration["PeerDrop:DataProtectionKeysDir"];
