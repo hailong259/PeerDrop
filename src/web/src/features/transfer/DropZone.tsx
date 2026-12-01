@@ -68,6 +68,8 @@ export function DropZone({
 
   return (
     <div className="dropzone-container">
+      {/* Keyboard users activate the nested file input; drag-and-drop is pointer-only. */}
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <label
         className={`dropzone ${hasFiles ? 'dropzone-compact' : ''} ${isDragging ? 'dropzone-active' : ''} ${!canSelect || disabled ? 'dropzone-disabled' : ''}`}
         onDragOver={handleDragOver}

@@ -89,7 +89,9 @@ export function usePeerConnection({
       if (active) setRouteType(type);
     };
     void check();
-    const interval = setInterval(check, 3000);
+    const interval = setInterval(() => {
+      void check();
+    }, 3000);
     return () => {
       active = false;
       clearInterval(interval);

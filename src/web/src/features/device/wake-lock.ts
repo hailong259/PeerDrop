@@ -32,7 +32,7 @@ export class WakeLockManager {
       if (this.sentinel) {
         return true;
       }
-      const sentinel = await (navigator as any).wakeLock.request('screen');
+      const sentinel = await navigator.wakeLock.request('screen');
       this.sentinel = sentinel;
       sentinel.addEventListener('release', () => {
         if (this.sentinel === sentinel) {

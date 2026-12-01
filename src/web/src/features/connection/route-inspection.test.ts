@@ -10,7 +10,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_detects_relay_candidate', async () => {
-    const stats = new Map<string, any>([
+    const stats = new Map<string, Record<string, unknown>>([
       [
         'pair1',
         {
@@ -28,7 +28,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_prefers_transport_selectedCandidatePairId_over_earlier_succeeded_pairs', async () => {
-    const stats = new Map<string, any>([
+    const stats = new Map<string, Record<string, unknown>>([
       [
         'stalePair',
         {
@@ -59,7 +59,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_prefers_nominated_pair_when_transport_stat_is_absent', async () => {
-    const stats = new Map<string, any>([
+    const stats = new Map<string, Record<string, unknown>>([
       [
         'candidatePair1',
         {
@@ -99,7 +99,7 @@ describe('route-inspection & ICE policy', () => {
       ['prflx', 'fd12:3456::1'],
       ['prflx', 'abc123.local']
     ] as const) {
-      const stats = new Map<string, any>([
+      const stats = new Map<string, Record<string, unknown>>([
         ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
         [
           'activePair',
@@ -121,7 +121,7 @@ describe('route-inspection & ICE policy', () => {
 
   it('inspectConnectionRoute_keeps_P2P_when_prflx_or_srflx_uses_public_address', async () => {
     for (const candidateType of ['prflx', 'srflx'] as const) {
-      const stats = new Map<string, any>([
+      const stats = new Map<string, Record<string, unknown>>([
         ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
         [
           'activePair',
@@ -142,7 +142,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_detects_TURN_even_if_relay_uses_local_ip', async () => {
-    const stats = new Map<string, any>([
+    const stats = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -162,7 +162,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_detects_LAN_when_peers_share_same_router_public_ip', async () => {
-    const hostToSrflxSameNat = new Map<string, any>([
+    const hostToSrflxSameNat = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -184,7 +184,7 @@ describe('route-inspection & ICE policy', () => {
       } as unknown as RTCPeerConnection)
     ).toBe('LAN');
 
-    const srflxHairpin = new Map<string, any>([
+    const srflxHairpin = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -207,7 +207,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_detects_LAN_when_prflx_uses_local_relatedAddress_or_omits_address_with_host', async () => {
-    const localRelated = new Map<string, any>([
+    const localRelated = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -236,7 +236,7 @@ describe('route-inspection & ICE policy', () => {
       } as unknown as RTCPeerConnection)
     ).toBe('LAN');
 
-    const maskedPrflx = new Map<string, any>([
+    const maskedPrflx = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -257,7 +257,7 @@ describe('route-inspection & ICE policy', () => {
       } as unknown as RTCPeerConnection)
     ).toBe('LAN');
 
-    const srflxToLocalHost = new Map<string, any>([
+    const srflxToLocalHost = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -280,7 +280,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_detects_LAN_when_another_succeeded_lan_pair_exists_in_stats', async () => {
-    const stats = new Map<string, any>([
+    const stats = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'srflxPair' }],
       [
         'srflxPair',
@@ -316,7 +316,7 @@ describe('route-inspection & ICE policy', () => {
   });
 
   it('inspectConnectionRoute_uses_low_lan_rtt_as_signal_without_false_positive_on_wan_rtt', async () => {
-    const lowRttStats = new Map<string, any>([
+    const lowRttStats = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',
@@ -338,7 +338,7 @@ describe('route-inspection & ICE policy', () => {
       } as unknown as RTCPeerConnection)
     ).toBe('LAN');
 
-    const wanRttStats = new Map<string, any>([
+    const wanRttStats = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
       [
         'activePair',

@@ -96,6 +96,8 @@ export function MediaPreviewModal({
   }, [category, file]);
 
   return (
+    // Keyboard dismissal uses Escape (onCancel) and the close button; onClick closes on backdrop click.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
@@ -109,7 +111,7 @@ export function MediaPreviewModal({
         if (e.target === dialogRef.current) onClose();
       }}
     >
-      <div className="media-preview-content" onClick={e => e.stopPropagation()}>
+      <div className="media-preview-content">
         <header className="media-preview-header">
           <span id={titleId} className="media-preview-title" title={fileName}>
             {fileName}
@@ -125,11 +127,15 @@ export function MediaPreviewModal({
           )}
 
           {category === 'video' && objectUrl && (
-            <video controls autoPlay src={objectUrl} className="media-preview-video" />
+            <video controls autoPlay src={objectUrl} className="media-preview-video">
+              <track kind="captions" />
+            </video>
           )}
 
           {category === 'audio' && objectUrl && (
-            <audio controls autoPlay src={objectUrl} className="media-preview-audio" />
+            <audio controls autoPlay src={objectUrl} className="media-preview-audio">
+              <track kind="captions" />
+            </audio>
           )}
 
           {category === 'pdf' && objectUrl && (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { getDictionary } from '../../i18n';
 import { useI18n } from '../../i18n/I18nContext';
@@ -57,6 +57,7 @@ export function PairingPanel({
   onRequestCloseRef
 }: Props) {
   const { locale, t, format } = useI18n();
+  const quickPairId = useId();
   const [actorId, setActorId] = useState('');
   const actorRef = useRef('');
   const [ready, setReady] = useState(false);
@@ -691,7 +692,11 @@ export function PairingPanel({
             ) : (
               <>
                 <p className="card-subtitle">{t.pairing.inviteSubtitle}</p>
-                <label className="quick-pair-toggle" data-enabled={directJoin ? 'true' : 'false'}>
+                <label
+                  htmlFor={quickPairId}
+                  className="quick-pair-toggle"
+                  data-enabled={directJoin ? 'true' : 'false'}
+                >
                   <span className="quick-pair-info">
                     <span className="quick-pair-icon" aria-hidden="true">
                       ⚡
@@ -709,7 +714,9 @@ export function PairingPanel({
                     </span>
                   </span>
                   <input
+                    id={quickPairId}
                     type="checkbox"
+                    aria-label={t.pairing.quickPairTitle}
                     className="quick-pair-checkbox"
                     checked={directJoin}
                     onChange={e => setDirectJoin(e.target.checked)}
@@ -792,6 +799,8 @@ export function PairingPanel({
       )}
 
       {qr && (
+        // Keyboard dismissal uses Escape (native dialog) and the Close button; onClick closes on backdrop click.
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
         <dialog
           ref={enlargedQr}
           className="qr-dialog"

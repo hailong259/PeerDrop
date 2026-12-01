@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { BatchController } from './batch-controller';
+import type { BatchMessage } from './batch-types';
 
 describe('Batch Backpressure', () => {
   it('receiver_sends_BATCH_STOP_when_export_queue_exceeds_threshold', () => {
-    const sent: any[] = [];
+    const sent: BatchMessage[] = [];
     const controller = new BatchController({
       epoch: '11111111-1111-4111-8111-111111111111',
       identity: { role: 'guest', localActorId: 'a', remoteActorId: 'b', sessionId: 's' },
@@ -13,7 +14,7 @@ describe('Batch Backpressure', () => {
       canAuthorize: () => true,
       authorizeBatchOffer: vi.fn(),
       canChooseDirectory: () => true,
-      chooseDirectory: vi.fn().mockResolvedValue({} as any)
+      chooseDirectory: vi.fn().mockResolvedValue({} as FileSystemDirectoryHandle)
     });
 
     controller.onMessage({

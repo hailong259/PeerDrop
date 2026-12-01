@@ -2,6 +2,31 @@ export type ConnectionRouteType = 'LAN' | 'P2P' | 'TURN';
 
 const LAN_RTT_THRESHOLD_SECONDS = 0.03;
 
+interface IceCandidateStats {
+  type?: string;
+  candidateType?: string;
+  address?: string;
+  ip?: string;
+  relatedAddress?: string;
+}
+
+interface CandidatePairStats extends RTCIceCandidatePairStats {
+  selected?: boolean;
+  nominated?: boolean;
+  localCandidateId: string;
+  remoteCandidateId: string;
+  currentRoundTripTime?: number;
+}
+
+interface TransportStats {
+  type: string;
+  selectedCandidatePairId?: string;
+}
+
+function asCandidate(report: unknown): IceCandidateStats | undefined {
+  return report && typeof report === 'object' ? (report as IceCandidateStats) : undefined;
+}
+
 function normalizeAddress(address: unknown): string {
   if (typeof address !== 'string') return '';
   const stripped = address
@@ -31,13 +56,13 @@ function isLocalAddress(address: unknown): boolean {
   return ipv4 === '::1' || /^fe[89ab][0-9a-f]:/.test(ipv4) || /^f[cd][0-9a-f]{2}:/.test(ipv4);
 }
 
-function hasExplicitAddress(cand: any): boolean {
+function hasExplicitAddress(cand: IceCandidateStats | undefined): boolean {
   return Boolean(
     normalizeAddress(cand?.address ?? cand?.ip) || normalizeAddress(cand?.relatedAddress)
   );
 }
 
-function isDirectLocalCandidate(cand: any): boolean {
+function isDirectLocalCandidate(cand: IceCandidateStats | undefined): boolean {
   if (!cand || cand.candidateType === 'relay') return false;
   if (cand.candidateType === 'host') return true;
   if (cand.candidateType === 'prflx' || cand.candidateType === 'srflx') {
@@ -46,7 +71,10 @@ function isDirectLocalCandidate(cand: any): boolean {
   return false;
 }
 
-function isLanCandidatePair(localCand: any, remoteCand: any): boolean {
+function isLanCandidatePair(
+  localCand: IceCandidateStats | undefined,
+  remoteCand: IceCandidateStats | undefined
+): boolean {
   if (!localCand || !remoteCand) return false;
   if (localCand.candidateType === 'relay' || remoteCand.candidateType === 'relay') return false;
   if (isDirectLocalCandidate(localCand) && isDirectLocalCandidate(remoteCand)) return true;
@@ -71,15 +99,20 @@ function isLanCandidatePair(localCand: any, remoteCand: any): boolean {
   return false;
 }
 
-function sharesRouterAddress(stats: RTCStatsReport, localCand: any, remoteCand: any): boolean {
+function sharesRouterAddress(
+  stats: RTCStatsReport,
+  localCand: IceCandidateStats | undefined,
+  remoteCand: IceCandidateStats | undefined
+): boolean {
   const remoteAddr = normalizeAddress(remoteCand?.address ?? remoteCand?.ip);
   const localPairAddr = normalizeAddress(localCand?.address ?? localCand?.ip);
   if (!remoteAddr) return false;
   if (localPairAddr && localPairAddr === remoteAddr) return true;
 
   for (const report of stats.values()) {
-    if (report.type === 'local-candidate' && report.candidateType !== 'relay') {
-      const candidateAddr = normalizeAddress(report.address ?? report.ip);
+    const candidate = asCandidate(report);
+    if (candidate?.type === 'local-candidate' && candidate.candidateType !== 'relay') {
+      const candidateAddr = normalizeAddress(candidate.address ?? candidate.ip);
       if (candidateAddr && candidateAddr === remoteAddr) return true;
     }
   }
@@ -88,33 +121,40 @@ function sharesRouterAddress(stats: RTCStatsReport, localCand: any, remoteCand: 
 
 function hasSucceededLanPair(stats: RTCStatsReport): boolean {
   for (const report of stats.values()) {
-    if (report.type === 'candidate-pair' && report.state === 'succeeded') {
-      const localCand = stats.get(report.localCandidateId);
-      const remoteCand = stats.get(report.remoteCandidateId);
-      if (isLanCandidatePair(localCand, remoteCand)) return true;
+    if (report.type === 'candidate-pair') {
+      const pair = report as CandidatePairStats;
+      if (pair.state === 'succeeded') {
+        const localCand = asCandidate(stats.get(pair.localCandidateId));
+        const remoteCand = asCandidate(stats.get(pair.remoteCandidateId));
+        if (isLanCandidatePair(localCand, remoteCand)) return true;
+      }
     }
   }
   return false;
 }
 
-function findSelectedPair(stats: RTCStatsReport): any {
-  let selectedByField: any = null;
-  let nominatedSucceeded: any = null;
-  let firstSucceeded: any = null;
-  let fallback: any = null;
+function findSelectedPair(stats: RTCStatsReport): CandidatePairStats | null {
+  let selectedByField: CandidatePairStats | null = null;
+  let nominatedSucceeded: CandidatePairStats | null = null;
+  let firstSucceeded: CandidatePairStats | null = null;
+  let fallback: CandidatePairStats | null = null;
 
   for (const report of stats.values()) {
-    if (report.type === 'transport' && typeof report.selectedCandidatePairId === 'string') {
-      const pair = stats.get(report.selectedCandidatePairId);
-      if (pair) return pair;
+    if (report.type === 'transport') {
+      const transport = report as TransportStats;
+      if (typeof transport.selectedCandidatePairId === 'string') {
+        const pair = stats.get(transport.selectedCandidatePairId) as CandidatePairStats | undefined;
+        if (pair) return pair;
+      }
     }
     if (report.type === 'candidate-pair') {
-      if (report.selected === true && !selectedByField) selectedByField = report;
-      if (report.state === 'succeeded') {
-        if (report.nominated === true && !nominatedSucceeded) nominatedSucceeded = report;
-        if (!firstSucceeded) firstSucceeded = report;
+      const pair = report as CandidatePairStats;
+      if (pair.selected === true && !selectedByField) selectedByField = pair;
+      if (pair.state === 'succeeded') {
+        if (pair.nominated === true && !nominatedSucceeded) nominatedSucceeded = pair;
+        if (!firstSucceeded) firstSucceeded = pair;
       }
-      if (!fallback) fallback = report;
+      if (!fallback) fallback = pair;
     }
   }
 
@@ -128,8 +168,8 @@ export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<Con
     const selectedPair = findSelectedPair(stats);
     if (!selectedPair) return 'P2P';
 
-    const localCand = stats.get(selectedPair.localCandidateId);
-    const remoteCand = stats.get(selectedPair.remoteCandidateId);
+    const localCand = asCandidate(stats.get(selectedPair.localCandidateId));
+    const remoteCand = asCandidate(stats.get(selectedPair.remoteCandidateId));
 
     if (localCand?.candidateType === 'relay' || remoteCand?.candidateType === 'relay') {
       return 'TURN';

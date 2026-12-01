@@ -89,6 +89,8 @@ export function ResumeSourcePrompt({
         </p>
       )}
 
+      {/* Keyboard users activate the nested file input; drag-and-drop is pointer-only. */}
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <label
         className={`resume-drop-picker ${dragging ? 'dropzone-active' : ''} ${isDisabled ? 'dropzone-disabled' : ''}`}
         onDragOver={e => {

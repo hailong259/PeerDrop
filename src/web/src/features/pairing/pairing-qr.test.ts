@@ -8,7 +8,7 @@ describe('Pairing QR Modal', () => {
         closed = true;
       }
     };
-    const handleClick = (e: any) => {
+    const handleClick = (e: { target: unknown }) => {
       if (e.target === dialog) dialog.close();
     };
     handleClick({ target: dialog });

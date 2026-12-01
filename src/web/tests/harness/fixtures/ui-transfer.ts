@@ -75,11 +75,10 @@ export async function storedFile(context: BrowserContext, origin: string, name: 
           );
           if (!record) return null;
           return { stage: record.stage, ...(await h.storageSnapshot(record.manifest.transferId)) };
-        } catch (error: any) {
-          if (
-            attempt < 24 &&
-            (error?.message === 'STORAGE_LOCKED' || error?.name === 'StorageError')
-          ) {
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : undefined;
+          const errName = error instanceof Error ? error.name : undefined;
+          if (attempt < 24 && (message === 'STORAGE_LOCKED' || errName === 'StorageError')) {
             await new Promise(r => setTimeout(r, 150));
             continue;
           }

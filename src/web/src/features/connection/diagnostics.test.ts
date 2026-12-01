@@ -7,7 +7,12 @@ function pc(rows: Record<string, unknown>[]) {
   return {
     connectionState: 'connected',
     iceConnectionState: 'completed',
-    getStats: vi.fn(async () => new Map(rows.map((row, index) => [String(row.id ?? index), row])))
+    getStats: vi.fn(
+      async () =>
+        new Map(
+          rows.map((row, index) => [typeof row.id === 'string' ? row.id : String(index), row])
+        )
+    )
   } as unknown as RTCPeerConnection;
 }
 it('missing_stats_fields_are_displayed_as_unknown', async () => {

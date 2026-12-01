@@ -80,7 +80,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
           <button
             type="button"
             className="secondary copy-btn"
-            onClick={handleCopy}
+            onClick={() => void handleCopy()}
             data-testid="copy-received-text-btn"
           >
             {copied ? t.textShare.copied : t.textShare.copy}
@@ -140,7 +140,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
           data-testid="send-text-btn"
           aria-label={t.textShare.sendAria}
           className="btn btn-primary text-share-btn"
-          onClick={handleSend}
+          onClick={() => void handleSend()}
           disabled={!ready || !text.trim() || sending}
         >
           {sending ? t.textShare.sending : t.textShare.sendButton}
@@ -154,7 +154,7 @@ export const TextShareCard: React.FC<TextShareCardProps> = ({
             <button
               type="button"
               className="btn btn-secondary btn-sm copy-btn"
-              onClick={handleCopy}
+              onClick={() => void handleCopy()}
               data-testid="copy-received-text-btn"
             >
               {copied ? t.textShare.copied : t.textShare.copyWithIcon}

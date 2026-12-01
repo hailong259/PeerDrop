@@ -50,7 +50,9 @@ function candidate(original: string, collision: number): string {
   const suffix = ` (${collision})`;
   const stem = lastDot > 0 ? original.slice(0, lastDot) : original;
   return (
-    [...stem].slice(0, Math.max(1, 200 - extension.length - suffix.length)).join('') +
+    Array.from(stem)
+      .slice(0, Math.max(1, 200 - extension.length - suffix.length))
+      .join('') +
     suffix +
     extension
   );
@@ -60,8 +62,11 @@ export function directoryDestination(directory: FileSystemDirectoryHandle): Nati
   return {
     authorizedDirectory: true,
     async chooseDestination(original) {
-      const query = (directory as DirectoryPermission).queryPermission;
-      if (query && (await query.call(directory, { mode: 'readwrite' })) !== 'granted')
+      const dirWithPermission = directory as DirectoryPermission;
+      if (
+        dirWithPermission.queryPermission &&
+        (await dirWithPermission.queryPermission({ mode: 'readwrite' })) !== 'granted'
+      )
         throw new DOMException('Directory permission revoked', 'NotAllowedError');
       const name = safeExportName(original);
       for (let index = 0; index < 1000; index++) {

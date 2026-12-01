@@ -1240,7 +1240,8 @@ header {
 }
 
 .cancel-confirm-box {
-  margin-top: 0.85rem;
+  margin: 0.85rem 0 0;
+  min-inline-size: 0;
   padding: 0.9rem;
   border-radius: 0.85rem;
   background: var(--pd-warning-bg);

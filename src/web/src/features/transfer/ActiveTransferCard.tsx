@@ -400,9 +400,7 @@ export function ActiveTransferCard({
       data-stage={cardDataStage}
     >
       {autoResumedNotice && !waitingForSenderResume && (
-        <div className="auto-resumed-banner" role="status">
-          {`✓ ${autoResumedNotice}`}
-        </div>
+        <output className="auto-resumed-banner">{`✓ ${autoResumedNotice}`}</output>
       )}
 
       <div
@@ -572,11 +570,7 @@ export function ActiveTransferCard({
         )}
 
       {cancelConfirm && canCancel ? (
-        <div
-          className="cancel-confirm-box"
-          role="group"
-          aria-label={t.activeCard.cancelConfirmAria}
-        >
+        <fieldset className="cancel-confirm-box" aria-label={t.activeCard.cancelConfirmAria}>
           <p className="cancel-confirm-title">{t.activeCard.cancelConfirmTitle}</p>
           <p className="cancel-confirm-desc">
             {format(t.activeCard.cancelConfirmDesc, { percent })}
@@ -602,7 +596,7 @@ export function ActiveTransferCard({
               {t.activeCard.cancelBack}
             </button>
           </div>
-        </div>
+        </fieldset>
       ) : hasActionButtons ? (
         <div className="actions transfer-card-actions">
           {canPauseOrResume && (

@@ -31,7 +31,7 @@ export function safeExportName(name: string) {
   })
     .join('')
     .replace(/^[. ]+|[. ]+$/g, '');
-  const points = [...cleaned];
+  const points = Array.from(cleaned);
   let bytes = 0;
   const encoder = new TextEncoder();
   const bounded =
