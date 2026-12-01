@@ -10,7 +10,7 @@ const add=(counts,status)=>{counts.total++;counts[status==='passed'?'passed':sta
 const classLayers=new Map();
 for(const name of await readdir(path.join(root,'tests/PeerDrop.Server.Tests'))){
   if(!name.endsWith('.cs'))continue;const source=await readFile(path.join(root,'tests/PeerDrop.Server.Tests',name),'utf8');
-  for(const match of source.matchAll(/\[Trait\(\s*"Layer"\s*,\s*"(Unit|Integration|Harness)"\s*\)\][\s\S]*?public sealed class (\w+)/g))classLayers.set(match[2],match[1]);
+  for(const match of source.matchAll(/\[Trait\(\s*"Layer"\s*,\s*"(Unit|Integration|Harness)"\s*\)\][\s\S]*?public sealed (?:partial )?class (\w+)/g))classLayers.set(match[2],match[1]);
 }
 const server={Unit:counter(),Integration:counter(),Harness:counter()},trx=await readFile(path.join(reports,'server-All.trx'),'utf8');
 for(const row of trx.matchAll(/<UnitTestResult\b[^>]+>/g)){
