@@ -4,15 +4,47 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      npm-dependencies:
+        patterns:
+          - '*'
   - package-ecosystem: nuget
     directory: /
     schedule:
       interval: weekly
+    groups:
+      nuget-dependencies:
+        patterns:
+          - '*'
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    groups:
+      docker-root:
+        patterns:
+          - '*'
+  - package-ecosystem: docker
+    directory: /scripts
+    schedule:
+      interval: weekly
+    groups:
+      docker-scripts:
+        patterns:
+          - '*'
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker-compose-images:
+        patterns:
+          - '*'
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - '*'

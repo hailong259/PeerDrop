@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Modular backend services (`ConnectionTracker`, `NegotiationCoordinator`, `PermitIssuer`, `SlidingWindowBudget`, `Extensions/`) and frontend app hooks (`useTheme`, `usePeerConnection`, `useTransferSession`).
 
 ### Changed
+- **Breaking (Docker tags):** Container builds from `main` now publish `:edge` and `:sha-<short>` instead of `:latest`; `:latest`, `:<version>`, and `:<major>.<minor>` are now published exclusively from verified `v*` release tags with SBOM, SLSA provenance (`mode=max`), and keyless Cosign signatures.
 - Standardized package management on `npm` workspaces (removed duplicate `pnpm-lock.yaml` lockfiles).
 - Replaced `.superpowers/` runner cache references in `scripts/` with `.cache/`.
 - Consolidated CSS styles and removed inline JSX styles across connection, preview, and device banner components.
