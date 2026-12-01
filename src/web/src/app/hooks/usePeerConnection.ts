@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { candidateFaultBoundary } from '../../features/connection/connection-signaling';
 import type { ConnectionState } from '../../features/connection/connection-types';
-import { PeerConnectionController } from '../../features/connection/peer-connection';
+import type { PeerConnectionController } from '../../features/connection/peer-connection';
 import {
   inspectConnectionRoute,
   type ConnectionRouteType
@@ -124,7 +124,10 @@ export function usePeerConnection({
       isConnecting.current = true;
       void (async () => {
         try {
-          const configuration = await api.connectionConfig(true);
+          const [{ PeerConnectionController }, configuration] = await Promise.all([
+            import('../../features/connection/peer-connection'),
+            api.connectionConfig(true)
+          ]);
           if (ticket !== generation.current) return;
           const faults = getTestFaults();
           const activeSignaling = faults?.dropCandidates

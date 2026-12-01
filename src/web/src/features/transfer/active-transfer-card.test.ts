@@ -22,9 +22,12 @@ const singleProgress: TransferProgress = {
   updatedAt: Date.now()
 };
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 describe('ActiveTransferCard', () => {
   it('renders exactly 1 progress element for a 1-file transfer with KB/MB units and no batch list', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b1',
@@ -75,7 +78,7 @@ describe('ActiveTransferCard', () => {
       entries,
       folderName: 'Downloads'
     };
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot,
         progress: { ...singleProgress, transferId: 't1' },
@@ -110,7 +113,7 @@ describe('ActiveTransferCard', () => {
       currentIndex: 1,
       entries
     };
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot,
         progress: { ...singleProgress, transferId: 't1' },
@@ -128,7 +131,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('renders plain consumer waiting state when receiver is waiting for sender to pick file on resume', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, stage: 'awaiting-consent' },
@@ -151,7 +154,7 @@ describe('ActiveTransferCard', () => {
       { transferId: 't1', name: 'a.jpg', size: 1048576, stage: 'saved' as const },
       { transferId: 't2', name: 'b.jpg', size: 1048576, stage: 'saved' as const }
     ];
-    const sendHtml = renderToString(
+    const sendHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: { batchId: 'b4', direction: 'send', stage: 'done', currentIndex: 1, entries },
         progress: { ...singleProgress, stage: 'saved', bytesReceived: 1048576 },
@@ -167,7 +170,7 @@ describe('ActiveTransferCard', () => {
     expect(sendHtml).toContain('100%');
     expect(sendHtml).toContain('Start new transfer');
 
-    const receiveHtml = renderToString(
+    const receiveHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b5',
@@ -199,7 +202,7 @@ describe('ActiveTransferCard', () => {
       stage: 'verified',
       bytesReceived: 1048576
     };
-    const receiverHtml = renderToString(
+    const receiverHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b6',
@@ -227,7 +230,7 @@ describe('ActiveTransferCard', () => {
     );
     expect(receiverHtml).toContain('Choose folder &amp; save again');
 
-    const senderHtml = renderToString(
+    const senderHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b7',
@@ -258,7 +261,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('renders autoResumedNotice and friendly error message for errorCode', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: singleProgress,
@@ -278,7 +281,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('renders resume button and dashed speed when isPaused is true', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, stage: 'paused', bytesPerSecond: 0, etaSeconds: null },
@@ -296,7 +299,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('also renders resume button and dashed speed when isPaused is true even if progress stage is transferring', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: singleProgress,
@@ -313,7 +316,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('clamps percentages safely when totals are zero or non-finite', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: {
@@ -433,7 +436,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('hides pause button when snapshot is awaiting-consent and progress is null', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-consent',
@@ -455,7 +458,7 @@ describe('ActiveTransferCard', () => {
   });
 
   it('renders stopped batch cancel button, standalone failed exit button, and disables pause/resume when dataOpen is false', () => {
-    const stoppedBatchHtml = renderToString(
+    const stoppedBatchHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-stop-ui',
@@ -474,7 +477,7 @@ describe('ActiveTransferCard', () => {
     );
     expect(stoppedBatchHtml).toContain('>Cancel<');
 
-    const failedStandaloneHtml = renderToString(
+    const failedStandaloneHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, stage: 'failed' },
@@ -489,7 +492,7 @@ describe('ActiveTransferCard', () => {
     );
     expect(failedStandaloneHtml).toContain('Start new transfer');
 
-    const closedChannelPausedHtml = renderToString(
+    const closedChannelPausedHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: singleProgress,
@@ -507,7 +510,7 @@ describe('ActiveTransferCard', () => {
       /<button type="button" class="secondary" disabled="">▶ Resume<\/button>/
     );
 
-    const closedChannelActiveHtml = renderToString(
+    const closedChannelActiveHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: singleProgress,
@@ -539,7 +542,7 @@ describe('ActiveTransferCard', () => {
       { transferId: 't4', name: 'pic-4.jpg', size: 1048576, stage: 'queued' as const },
       { transferId: 't5', name: 'pic-5.jpg', size: 1048576, stage: 'queued' as const }
     ];
-    const pausedBatchHtml = renderToString(
+    const pausedBatchHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-paused-batch',
@@ -588,7 +591,7 @@ describe('ActiveTransferCard', () => {
     );
     expect(viPausedHtml).toContain('⏸ Đang tạm dừng · 1 / 5 file');
 
-    const userCancelledHtml = renderToString(
+    const userCancelledHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-user-cancel',
@@ -611,7 +614,7 @@ describe('ActiveTransferCard', () => {
     expect(userCancelledHtml).not.toContain('role="alert"');
     expect(userCancelledHtml).not.toContain('transfer-card-actions');
 
-    const peerCancelledHtml = renderToString(
+    const peerCancelledHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-peer-cancel',
@@ -632,7 +635,7 @@ describe('ActiveTransferCard', () => {
     expect(peerCancelledHtml).toContain('data-error-code="PEER_CANCELLED"');
     expect(peerCancelledHtml).toContain('cancelled the transfer.');
 
-    const receiverRejectedHtml = renderToString(
+    const receiverRejectedHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-rx-reject',
@@ -653,7 +656,7 @@ describe('ActiveTransferCard', () => {
     expect(receiverRejectedHtml).not.toContain('role="alert"');
     expect(receiverRejectedHtml).not.toContain('declined the transfer.');
 
-    const senderRejectedHtml = renderToString(
+    const senderRejectedHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-tx-reject',
@@ -674,7 +677,7 @@ describe('ActiveTransferCard', () => {
     expect(senderRejectedHtml).toContain('data-error-code="USER_REJECTED"');
     expect(senderRejectedHtml).toContain('declined the transfer.');
 
-    const singleFolderHtml = renderToString(
+    const singleFolderHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: {
           batchId: 'b-single-folder',
@@ -702,7 +705,7 @@ describe('ActiveTransferCard', () => {
     );
     expect(singleFolderHtml).toContain('512 KB / 1 MB · Save folder: Downloads');
 
-    const clampedSingleHtml = renderToString(
+    const clampedSingleHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, bytesReceived: 2_000_000 },
@@ -717,7 +720,7 @@ describe('ActiveTransferCard', () => {
     expect(clampedSingleHtml).toContain('1 MB / 1 MB');
     expect(clampedSingleHtml).toContain('100%');
 
-    const waitingNoticeSuppressedHtml = renderToString(
+    const waitingNoticeSuppressedHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, stage: 'awaiting-consent' },
@@ -734,7 +737,7 @@ describe('ActiveTransferCard', () => {
     expect(waitingNoticeSuppressedHtml).toContain('Waiting for Laptop to re-select file');
     expect(waitingNoticeSuppressedHtml).not.toContain('auto-resumed-banner');
 
-    const receiverVerifiedErrorHtml = renderToString(
+    const receiverVerifiedErrorHtml = renderEn(
       React.createElement(ActiveTransferCard, {
         snapshot: null,
         progress: { ...singleProgress, stage: 'verified' },

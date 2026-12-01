@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18nContext';
 import { TextShareCard, copyToClipboard } from './TextShareCard';
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 describe('TextShareCard clipboard helper and render modes', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -18,7 +21,7 @@ describe('TextShareCard clipboard helper and render modes', () => {
   });
 
   it('renders full compose card in default tab mode with accessible controls', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(TextShareCard, {
         onSend: async () => {},
         lastReceivedText: 'Hello PeerDrop',
@@ -50,7 +53,7 @@ describe('TextShareCard clipboard helper and render modes', () => {
   });
 
   it('renders compact toast bar only when lastReceivedText is non-null in toast mode', () => {
-    const emptyToastHtml = renderToString(
+    const emptyToastHtml = renderEn(
       React.createElement(TextShareCard, {
         mode: 'toast',
         onSend: async () => {},
@@ -60,7 +63,7 @@ describe('TextShareCard clipboard helper and render modes', () => {
     );
     expect(emptyToastHtml).toBe('');
 
-    const toastHtml = renderToString(
+    const toastHtml = renderEn(
       React.createElement(TextShareCard, {
         mode: 'toast',
         onSend: async () => {},

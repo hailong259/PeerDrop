@@ -1,6 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
+import { I18nProvider } from '../../i18n/I18nContext';
 import { readConnectionDiagnostics, redactDiagnostics } from './diagnostics';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 function pc(rows: Record<string, unknown>[]) {
@@ -148,19 +149,27 @@ it('invalid_scalars_and_getters_cannot_smuggle_sensitive_values', () => {
 });
 it('diagnostics_panel_renders_default_error_summary_and_custom_footer_summary_without_nesting', () => {
   const defaultHtml = renderToString(
-    React.createElement(DiagnosticsPanel, { pc: null, transfer: null, progress: null })
+    React.createElement(
+      I18nProvider,
+      { locale: 'en' },
+      React.createElement(DiagnosticsPanel, { pc: null, transfer: null, progress: null })
+    )
   );
   expect(defaultHtml).toContain('class="connection-diagnostics"');
   expect(defaultHtml).toContain('<summary>Error details</summary>');
 
   const footerHtml = renderToString(
-    React.createElement(DiagnosticsPanel, {
-      pc: null,
-      transfer: null,
-      progress: null,
-      summaryLabel: 'Connection details',
-      className: 'footer-diagnostics'
-    })
+    React.createElement(
+      I18nProvider,
+      { locale: 'en' },
+      React.createElement(DiagnosticsPanel, {
+        pc: null,
+        transfer: null,
+        progress: null,
+        summaryLabel: 'Connection details',
+        className: 'footer-diagnostics'
+      })
+    )
   );
   expect(footerHtml).toContain('class="connection-diagnostics footer-diagnostics"');
   expect(footerHtml).toContain('<summary>Connection details</summary>');

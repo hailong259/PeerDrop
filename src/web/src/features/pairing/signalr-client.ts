@@ -1,10 +1,4 @@
-import {
-  HubConnectionBuilder,
-  HttpTransportType,
-  HubConnectionState,
-  LogLevel,
-  type HubConnection
-} from '@microsoft/signalr';
+import type { HubConnection } from '@microsoft/signalr';
 import { ApiError, SessionClient } from './session-client';
 import { HubEvents, HubMethods, parseHubErrorCode, type HubMethodName } from './signalr-contract';
 import type {
@@ -37,6 +31,7 @@ const SIGNALR_KEEPALIVE_MS = 15000;
 const SIGNALR_CLIENT_TIMEOUT_MS = 90000;
 
 export class SignalingClient {
+  private signalR?: typeof import('@microsoft/signalr');
   private connection?: HubConnection;
   private starting?: Promise<void>;
   private restarting?: Promise<void>;
@@ -62,7 +57,11 @@ export class SignalingClient {
     });
   }
   get canSignal() {
-    return this.connection?.state === HubConnectionState.Connected && this.authorityValid;
+    return (
+      !!this.signalR &&
+      this.connection?.state === this.signalR.HubConnectionState.Connected &&
+      this.authorityValid
+    );
   }
   get observedSessionId() {
     return this.observed;
@@ -84,7 +83,12 @@ export class SignalingClient {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
       if (!this.canAutoReconnect()) return;
-      if (this.connection?.state === HubConnectionState.Connected && this.authorityValid) return;
+      if (
+        this.signalR &&
+        this.connection?.state === this.signalR.HubConnectionState.Connected &&
+        this.authorityValid
+      )
+        return;
       void this.start().catch(() => {
         if (this.canAutoReconnect()) this.scheduleReconnect();
       });
@@ -93,21 +97,22 @@ export class SignalingClient {
   private checkAndRecover = () => {
     if (!this.canAutoReconnect()) return;
     this.reconnectAttempt = 0;
+    const states = this.signalR?.HubConnectionState;
     const state = this.connection?.state;
-    if (!this.connection || state === HubConnectionState.Disconnected) {
+    if (!this.connection || !states || state === states.Disconnected) {
       this.clearReconnectTimer();
       void this.start().catch(() => {
         if (this.canAutoReconnect()) this.scheduleReconnect();
       });
       return;
     }
-    if (state === HubConnectionState.Reconnecting) {
+    if (state === states.Reconnecting) {
       void this.restartFromStale().catch(() => {
         if (this.canAutoReconnect()) this.scheduleReconnect();
       });
       return;
     }
-    if (state === HubConnectionState.Connected && this.observed) {
+    if (state === states.Connected && this.observed) {
       void this.probeHeartbeat(this.observed).catch(() => {});
     }
   };
@@ -194,15 +199,13 @@ export class SignalingClient {
         this.canAutoReconnect() &&
         ['HEARTBEAT_TIMEOUT', 'SIGNALING_ERROR', 'SIGNALING_UNAVAILABLE'].includes(code)
       ) {
+        const states = this.signalR?.HubConnectionState;
         const current = this.connection?.state;
-        if (
-          current === HubConnectionState.Connected ||
-          current === HubConnectionState.Reconnecting
-        ) {
+        if (states && (current === states.Connected || current === states.Reconnecting)) {
           void this.restartFromStale().catch(() => {
             if (this.canAutoReconnect()) this.scheduleReconnect();
           });
-        } else if (!this.connection || current === HubConnectionState.Disconnected) {
+        } else if (!this.connection || !states || current === states.Disconnected) {
           void this.start().catch(() => {
             if (this.canAutoReconnect()) this.scheduleReconnect();
           });
@@ -249,7 +252,8 @@ export class SignalingClient {
     this.sessionExpired = false;
     this.clearReconnectTimer();
     this.bindVisibility();
-    if (this.connection?.state === HubConnectionState.Connected) return Promise.resolve();
+    if (this.signalR && this.connection?.state === this.signalR.HubConnectionState.Connected)
+      return Promise.resolve();
     return (this.starting ??= this.connect().finally(() => {
       this.starting = undefined;
     }));
@@ -260,14 +264,15 @@ export class SignalingClient {
     this.connection = undefined;
     await previous?.stop();
     this.state('connecting');
-    const connection = new HubConnectionBuilder()
+    const signalR = (this.signalR ??= await import('@microsoft/signalr'));
+    const connection = new signalR.HubConnectionBuilder()
       .withUrl('/hubs/peer', {
-        transport: HttpTransportType.WebSockets,
+        transport: signalR.HttpTransportType.WebSockets,
         headers: { 'X-CSRF-TOKEN': this.api.csrfToken },
         withCredentials: true
       })
       .withAutomaticReconnect([0, 1000, 2000, 5000, 10000, 15000])
-      .configureLogging(LogLevel.Warning)
+      .configureLogging(signalR.LogLevel.Warning)
       .build();
     connection.keepAliveIntervalInMilliseconds = SIGNALR_KEEPALIVE_MS;
     connection.serverTimeoutInMilliseconds = SIGNALR_CLIENT_TIMEOUT_MS;
@@ -401,7 +406,7 @@ export class SignalingClient {
     return this.invoke<BatchOfferPermit>(HubMethods.AuthorizeBatchOffer, sessionId, batchId);
   }
   private async invoke<T>(method: HubMethodName, ...args: unknown[]): Promise<T> {
-    if (this.connection?.state !== HubConnectionState.Connected)
+    if (!this.signalR || this.connection?.state !== this.signalR.HubConnectionState.Connected)
       throw new ApiError('SIGNALING_UNAVAILABLE', 0);
     try {
       return await this.connection.invoke<T>(method, ...args);

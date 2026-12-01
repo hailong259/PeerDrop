@@ -1,5 +1,4 @@
 import { en } from './locales/en';
-import { vi } from './locales/vi';
 import type { Locale, TranslationDictionary } from './types';
 
 export type { Locale, TranslationDictionary } from './types';
@@ -7,8 +6,10 @@ export type { Locale, TranslationDictionary } from './types';
 export const LOCALE_STORAGE_KEY = 'peerdrop-locale';
 export const DEFAULT_LOCALE: Locale = 'en';
 
-const dictionaries: Record<Locale, TranslationDictionary> = { en, vi };
+const dictionaries: Partial<Record<Locale, TranslationDictionary>> = { en };
+let pendingViLoad: Promise<TranslationDictionary> | null = null;
 const listeners = new Set<(locale: Locale) => void>();
+const pluralRulesCache = new Map<string, Intl.PluralRules>();
 
 function readStoredLocale(): Locale {
   if (typeof localStorage === 'undefined') return DEFAULT_LOCALE;
@@ -26,7 +27,20 @@ export function getLocale(): Locale {
   return activeLocale;
 }
 
-export function setLocale(next: Locale): void {
+export async function ensureLocale(locale: Locale): Promise<TranslationDictionary> {
+  const existing = dictionaries[locale];
+  if (existing) return existing;
+  if (locale === 'vi') {
+    pendingViLoad ??= import('./locales/vi').then(mod => {
+      dictionaries.vi = mod.vi;
+      return mod.vi;
+    });
+    return pendingViLoad;
+  }
+  return en;
+}
+
+function applyLocale(next: Locale): void {
   activeLocale = next;
   if (typeof localStorage !== 'undefined') {
     try {
@@ -43,8 +57,18 @@ export function setLocale(next: Locale): void {
   }
 }
 
+export function setLocale(next: Locale): void {
+  if (dictionaries[next]) {
+    applyLocale(next);
+    return;
+  }
+  void ensureLocale(next).then(() => {
+    applyLocale(next);
+  });
+}
+
 export function getDictionary(locale: Locale = activeLocale): TranslationDictionary {
-  return dictionaries[locale] ?? dictionaries[DEFAULT_LOCALE];
+  return dictionaries[locale] ?? en;
 }
 
 export function subscribeLocale(listener: (locale: Locale) => void): () => void {
@@ -61,7 +85,16 @@ export function formatMessage(template: string, values?: Record<string, string |
   );
 }
 
+function getPluralRules(tag: string): Intl.PluralRules {
+  let rules = pluralRulesCache.get(tag);
+  if (!rules) {
+    rules = new Intl.PluralRules(tag);
+    pluralRulesCache.set(tag, rules);
+  }
+  return rules;
+}
+
 export function pluralFileUnit(locale: Locale, count: number): string {
   if (locale === 'vi') return 'file';
-  return count === 1 ? 'file' : 'files';
+  return getPluralRules('en-US').select(count) === 'one' ? 'file' : 'files';
 }

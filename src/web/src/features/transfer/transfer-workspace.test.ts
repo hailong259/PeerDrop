@@ -30,6 +30,9 @@ const sampleRecord: TransferRecord = {
   locator: '550e8400-e29b-41d4-a716-446655440000.partial'
 };
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 describe('TransferWorkspace', () => {
   const baseProps: TransferWorkspaceProps = {
     paired: true,
@@ -65,7 +68,7 @@ describe('TransferWorkspace', () => {
   };
 
   it('returns null when unpaired with nothing to show and separates resume vs workspace dismissal', () => {
-    const emptyUnpairedHtml = renderToString(
+    const emptyUnpairedHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         paired: false
@@ -73,7 +76,7 @@ describe('TransferWorkspace', () => {
     );
     expect(emptyUnpairedHtml).toBe('');
 
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         paired: false,
@@ -91,7 +94,7 @@ describe('TransferWorkspace', () => {
     expect(html).not.toContain('Send Files');
     expect(html).not.toContain('Choose files to send');
 
-    const isolatedResumeErrHtml = renderToString(
+    const isolatedResumeErrHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         paired: false,
@@ -103,7 +106,7 @@ describe('TransferWorkspace', () => {
     expect(isolatedResumeErrHtml).toContain('data-error-code="CHANNEL_CLOSED"');
     expect(isolatedResumeErrHtml).not.toContain('Got it');
 
-    const workspaceErrHtml = renderToString(
+    const workspaceErrHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         paired: false,
@@ -116,7 +119,7 @@ describe('TransferWorkspace', () => {
   });
 
   it('shows WAI-ARIA file/text tabs, DropZone, compact incoming text toast, resume hints, and dismissible workspaceError when idle', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         unfinishedRecords: [sampleRecord],
@@ -161,7 +164,7 @@ describe('TransferWorkspace', () => {
     expect(viHtml).toContain('📁 Gửi File');
     expect(viHtml).toContain('Mỗi lượt chỉ gửi tối đa 1.024 file.');
 
-    const noDismissHtml = renderToString(
+    const noDismissHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         lastReceivedText: null,
@@ -174,7 +177,7 @@ describe('TransferWorkspace', () => {
   });
 
   it('renders ResumeSourcePrompt instead of tabs/DropZone while sender is picking resume file and respects disabled gating', () => {
-    const enabledHtml = renderToString(
+    const enabledHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         resumeRequest: sampleRecord,
@@ -199,7 +202,7 @@ describe('TransferWorkspace', () => {
     expect(enabledHtml).not.toContain('Send Message');
     expect(enabledHtml).not.toContain('Choose files to send');
 
-    const disabledHtml = renderToString(
+    const disabledHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canOffer: false,
@@ -222,7 +225,7 @@ describe('TransferWorkspace', () => {
       /<input type="file" aria-label="Re-select file to resume sending" disabled=""\/>/
     );
 
-    const authorizedActiveHtml = renderToString(
+    const authorizedActiveHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canOffer: false,
@@ -245,7 +248,7 @@ describe('TransferWorkspace', () => {
       /<input type="file" aria-label="Re-select file to resume sending"\/>/
     );
 
-    const unauthorizedResumeHtml = renderToString(
+    const unauthorizedResumeHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canOffer: false,
@@ -268,7 +271,7 @@ describe('TransferWorkspace', () => {
       /<input type="file" aria-label="Re-select file to resume sending" disabled=""\/>/
     );
 
-    const closedChannelResumeHtml = renderToString(
+    const closedChannelResumeHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canOffer: false,
@@ -292,7 +295,7 @@ describe('TransferWorkspace', () => {
       /<input type="file" aria-label="Re-select file to resume sending" disabled=""\/>/
     );
 
-    const preparingResumeHtml = renderToString(
+    const preparingResumeHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canOffer: false,
@@ -324,7 +327,7 @@ describe('TransferWorkspace', () => {
       stage: 'queued' as const
     }));
 
-    const desktopHtml = renderToString(
+    const desktopHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         canChooseDirectory: true,
@@ -354,7 +357,7 @@ describe('TransferWorkspace', () => {
     expect(desktopHtml).toContain('Could not open folder picker');
     expect(desktopHtml).toContain('Got it');
 
-    const mobileBigHtml = renderToString(
+    const mobileBigHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         peerName: undefined,
@@ -384,7 +387,7 @@ describe('TransferWorkspace', () => {
   });
 
   it('renders ActiveTransferCard for active/finished transfers, propagates standalone resumeError fallback, and returns receiver pre-accept rejection to idle', () => {
-    const activeBatchHtml = renderToString(
+    const activeBatchHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         snapshot: {
@@ -412,7 +415,7 @@ describe('TransferWorkspace', () => {
     expect(activeBatchHtml).not.toContain('Send Message');
     expect(activeBatchHtml).not.toContain('Choose files to send');
 
-    const resumedSendingHtml = renderToString(
+    const resumedSendingHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         resumeRequest: sampleRecord,
@@ -432,7 +435,7 @@ describe('TransferWorkspace', () => {
     expect(resumedSendingHtml).toContain('data-testid="active-transfer-card"');
     expect(resumedSendingHtml).not.toContain('data-testid="resume-source-request"');
 
-    const standaloneResumeFailHtml = renderToString(
+    const standaloneResumeFailHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         resumeRequest: sampleRecord,
@@ -453,7 +456,7 @@ describe('TransferWorkspace', () => {
     expect(standaloneResumeFailHtml).toContain('data-testid="active-transfer-card"');
     expect(standaloneResumeFailHtml).toContain('data-error-code="CHANNEL_CLOSED"');
 
-    const receiverRejectedHtml = renderToString(
+    const receiverRejectedHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         snapshot: {
@@ -470,7 +473,7 @@ describe('TransferWorkspace', () => {
     expect(receiverRejectedHtml).not.toContain('data-testid="active-transfer-card"');
     expect(receiverRejectedHtml).not.toContain('declined the transfer');
 
-    const finishedHtml = renderToString(
+    const finishedHtml = renderEn(
       React.createElement(TransferWorkspace, {
         ...baseProps,
         snapshot: {

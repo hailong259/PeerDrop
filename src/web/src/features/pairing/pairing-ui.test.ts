@@ -14,9 +14,12 @@ const mockSignaling = {
   canSignal: true
 } as unknown as SignalingClient;
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 describe('PairingPanel UI', () => {
   it('PairingPanel renders English default and Vietnamese when configured', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(PairingPanel, {
         api: mockApi,
         signaling: mockSignaling
@@ -41,7 +44,7 @@ describe('PairingPanel UI', () => {
   });
 
   it('PairingPanel checks Quick pair (Auto-approve) by default', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(PairingPanel, {
         api: mockApi,
         signaling: mockSignaling
@@ -67,7 +70,7 @@ describe('PairingPanel UI', () => {
   });
 
   it('PairingPanel syncs controlled deviceLabel prop into rendered device input', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(PairingPanel, {
         api: mockApi,
         signaling: mockSignaling,
@@ -96,7 +99,7 @@ describe('PairingPanel UI', () => {
 
   it('PairingPanel accepts onRequestCloseRef prop without error', () => {
     const closeRef = { current: null };
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(PairingPanel, {
         api: mockApi,
         signaling: mockSignaling,

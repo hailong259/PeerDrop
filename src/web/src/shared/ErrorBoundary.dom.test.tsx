@@ -88,4 +88,15 @@ describe('ErrorBoundary (DOM)', () => {
     expect(screen.getByRole('alert')).toHaveClass('error-boundary-root');
     expect(screen.getByRole('button', { name: 'Reload section' })).toBeInTheDocument();
   });
+
+  it('throws in dev mode when SectionErrorBoundary uses useI18n outside I18nProvider', async () => {
+    const { SectionErrorBoundary } = await import('./ErrorBoundary');
+    expect(() =>
+      render(
+        <SectionErrorBoundary sectionName="missing-provider">
+          <span>ok</span>
+        </SectionErrorBoundary>
+      )
+    ).toThrow('useI18n must be used within an I18nProvider.');
+  });
 });

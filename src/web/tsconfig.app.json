@@ -16,7 +16,10 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@test-harness/*": ["./src/app/test-boundary-stubs.ts"]
+    }
   },
   "include": ["src"],
   "exclude": ["src/**/*worker.ts", "src/**/*.test.ts", "src/**/*.test.tsx"]

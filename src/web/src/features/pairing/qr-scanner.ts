@@ -31,7 +31,7 @@ export async function scanInvitation(
   signal: AbortSignal
 ): Promise<string> {
   if (import.meta.env.MODE === 'test') {
-    const { testQrFrame } = await import('../../../tests/harness/app-qr-frame-boundary');
+    const { testQrFrame } = await import('@test-harness/app-qr-frame-boundary');
     const frame = await testQrFrame();
     signal.throwIfAborted();
     if (frame) {

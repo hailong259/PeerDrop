@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LOCALE,
+  ensureLocale,
   formatMessage,
   getDictionary,
   getLocale,
   LOCALE_STORAGE_KEY,
+  pluralFileUnit,
   setLocale,
   subscribeLocale
 } from './index';
@@ -83,5 +85,13 @@ describe('i18n', () => {
       'Hello Peer, 3 items'
     );
     expect(formatMessage('Keep {missing}')).toBe('Keep {missing}');
+  });
+
+  it('pluralizes file units with Intl.PluralRules and resolves ensureLocale cleanly', async () => {
+    expect(pluralFileUnit('en', 0)).toBe('files');
+    expect(pluralFileUnit('en', 1)).toBe('file');
+    expect(pluralFileUnit('en', 2)).toBe('files');
+    expect(pluralFileUnit('vi', 2)).toBe('file');
+    expect((await ensureLocale('vi')).common.understood).toBe('Đã hiểu');
   });
 });

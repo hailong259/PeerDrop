@@ -12,7 +12,7 @@ export function getTestFaults(): TestFaults | undefined {
 
 export async function createApplicationStorageClient(): Promise<OpfsClient> {
   if (import.meta.env.MODE === 'test') {
-    const boundary = await import('../../tests/harness/app-storage-boundary');
+    const boundary = await import('@test-harness/app-storage-boundary');
     return boundary.createApplicationStorage();
   }
   return new OpfsClient();

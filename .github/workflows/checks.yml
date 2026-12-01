@@ -49,6 +49,9 @@ jobs:
       - name: Verify no test harness leakage in production build
         run: node scripts/check-prod-build.mjs
 
+      - name: Verify bundle size budget
+        run: node scripts/check-bundle-budget.mjs
+
   server:
     name: Server Build & Tests
     runs-on: ubuntu-latest

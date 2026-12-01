@@ -1,6 +1,12 @@
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@test-harness': path.resolve(import.meta.dirname, 'tests/harness')
+    }
+  },
   test: {
     projects: [
       {
@@ -8,7 +14,8 @@ export default defineConfig({
           name: 'node',
           include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
           exclude: ['**/*.dom.test.tsx'],
-          environment: 'node'
+          environment: 'node',
+          setupFiles: ['tests/node-setup.ts']
         }
       },
       {

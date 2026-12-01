@@ -1,12 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectedPeerCard } from '../features/connection/ConnectedPeerCard';
-import { DiagnosticsPanel } from '../features/connection/DiagnosticsPanel';
 import { InAppBrowserBanner } from '../features/device/InAppBrowserBanner';
 import { labelKey, PairingPanel, savedLabel } from '../features/pairing/PairingPanel';
 import { SessionClient } from '../features/pairing/session-client';
 import { SignalingClient } from '../features/pairing/signalr-client';
-import { MediaPreviewModal } from '../features/storage/MediaPreviewModal';
-import { TransferWorkspace } from '../features/transfer/TransferWorkspace';
 import { useI18n } from '../i18n/I18nContext';
 import { SectionErrorBoundary } from '../shared/ErrorBoundary';
 import '../styles/app.css';
@@ -17,6 +14,16 @@ import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { usePeerConnection, type PairState } from './hooks/usePeerConnection';
 import { useTheme } from './hooks/useTheme';
 import { useTransferSession } from './hooks/useTransferSession';
+
+const DiagnosticsPanel = lazy(() =>
+  import('../features/connection/DiagnosticsPanel').then(m => ({ default: m.DiagnosticsPanel }))
+);
+const MediaPreviewModal = lazy(() =>
+  import('../features/storage/MediaPreviewModal').then(m => ({ default: m.MediaPreviewModal }))
+);
+const TransferWorkspace = lazy(() =>
+  import('../features/transfer/TransferWorkspace').then(m => ({ default: m.TransferWorkspace }))
+);
 
 export default function App() {
   const { t } = useI18n();
@@ -87,9 +94,17 @@ export default function App() {
   }, []);
 
   const isPaired = transferSession.isPaired;
+  const showUnpairedWorkspace =
+    !isPaired &&
+    (transferSession.workspaceProps.unfinishedRecords.length > 0 ||
+      Boolean(
+        transferSession.workspaceProps.resumeError || transferSession.workspaceProps.workspaceError
+      ));
   const workspaceNode = (
     <SectionErrorBoundary sectionName="transfer-workspace">
-      <TransferWorkspace {...transferSession.workspaceProps} />
+      <Suspense fallback={null}>
+        <TransferWorkspace {...transferSession.workspaceProps} />
+      </Suspense>
     </SectionErrorBoundary>
   );
 
@@ -106,7 +121,7 @@ export default function App() {
         themePref={themePref}
         onCycleTheme={cycleTheme}
       />
-      {!isPaired && workspaceNode}
+      {showUnpairedWorkspace && workspaceNode}
       <SectionErrorBoundary sectionName="pairing-panel">
         <PairingPanel
           {...services}
@@ -138,11 +153,13 @@ export default function App() {
             }}
           >
             <SectionErrorBoundary sectionName="diagnostics-panel">
-              <DiagnosticsPanel
-                pc={peer.peerConnection}
-                transfer={transferSession.transfer}
-                progress={transferSession.displayProgress}
-              />
+              <Suspense fallback={null}>
+                <DiagnosticsPanel
+                  pc={peer.peerConnection}
+                  transfer={transferSession.transfer}
+                  progress={transferSession.displayProgress}
+                />
+              </Suspense>
             </SectionErrorBoundary>
           </ConnectedPeerCard>
           {workspaceNode}
@@ -151,24 +168,28 @@ export default function App() {
         <StandbyZone />
       )}
       {transferSession.preview && (
-        <MediaPreviewModal
-          file={transferSession.preview.file}
-          fileName={transferSession.preview.name}
-          mimeType={transferSession.preview.mimeType}
-          onClose={() => transferSession.setPreview(null)}
-        />
+        <Suspense fallback={null}>
+          <MediaPreviewModal
+            file={transferSession.preview.file}
+            fileName={transferSession.preview.name}
+            mimeType={transferSession.preview.mimeType}
+            onClose={() => transferSession.setPreview(null)}
+          />
+        </Suspense>
       )}
       <footer>
         <span>{t.app.footerNotice}</span>
         {isPaired && (
           <SectionErrorBoundary sectionName="footer-diagnostics" variant="inline">
-            <DiagnosticsPanel
-              pc={peer.peerConnection}
-              transfer={transferSession.transfer}
-              progress={transferSession.displayProgress}
-              summaryLabel={t.app.footerDiagnosticsLabel}
-              className="footer-diagnostics"
-            />
+            <Suspense fallback={null}>
+              <DiagnosticsPanel
+                pc={peer.peerConnection}
+                transfer={transferSession.transfer}
+                progress={transferSession.displayProgress}
+                summaryLabel={t.app.footerDiagnosticsLabel}
+                className="footer-diagnostics"
+              />
+            </Suspense>
           </SectionErrorBoundary>
         )}
       </footer>

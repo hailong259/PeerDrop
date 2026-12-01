@@ -25,6 +25,9 @@ const sampleRecord: TransferRecord = {
   locator: '550e8400-e29b-41d4-a716-446655440000.partial'
 };
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 describe('Resume UI & friendly errors', () => {
   it('formats SOURCE_MISMATCH with exact file context and maps known/unknown/inherited error codes', () => {
     const msg = formatFriendlyError('SOURCE_MISMATCH', {
@@ -75,7 +78,7 @@ describe('Resume UI & friendly errors', () => {
   });
 
   it('ResumeBanner renders null when empty and displays pre-pair guidance vs Continue button states when paired', () => {
-    const emptyHtml = renderToString(
+    const emptyHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [],
         paired: true,
@@ -87,7 +90,7 @@ describe('Resume UI & friendly errors', () => {
     );
     expect(emptyHtml).toBe('');
 
-    const unpairedHtml = renderToString(
+    const unpairedHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [sampleRecord],
         paired: false,
@@ -104,7 +107,7 @@ describe('Resume UI & friendly errors', () => {
     expect(unpairedHtml).toContain('Pair again with the sender');
     expect(unpairedHtml).not.toContain('>Resume download<');
 
-    const pairedHtml = renderToString(
+    const pairedHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [sampleRecord],
         paired: true,
@@ -133,7 +136,7 @@ describe('Resume UI & friendly errors', () => {
     );
     expect(viPairedHtml).toContain('Tiếp tục tải');
 
-    const cannotResumeHtml = renderToString(
+    const cannotResumeHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [sampleRecord],
         paired: true,
@@ -146,7 +149,7 @@ describe('Resume UI & friendly errors', () => {
     expect(cannotResumeHtml).toMatch(/<button type="button" disabled="">Resume download<\/button>/);
     expect(cannotResumeHtml).toMatch(/<button type="button" class="secondary">Delete<\/button>/);
 
-    const busyHtml = renderToString(
+    const busyHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [sampleRecord],
         paired: true,
@@ -163,7 +166,7 @@ describe('Resume UI & friendly errors', () => {
   });
 
   it('ResumeBanner displays deduplicated remote resume hints and error banner across paired/unpaired states', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ResumeBanner, {
         records: [],
         remoteFiles: [
@@ -187,7 +190,7 @@ describe('Resume UI & friendly errors', () => {
     expect(html).toContain('data-error-code="PARTIAL_NOT_FOUND"');
     expect(html).toContain('Got it');
 
-    const unpairedRemoteHtml = renderToString(
+    const unpairedRemoteHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [],
         remoteFiles: [{ transferId: 't1', name: 'a.mp4', size: 1000, durableOffset: 250 }],
@@ -200,7 +203,7 @@ describe('Resume UI & friendly errors', () => {
     );
     expect(unpairedRemoteHtml).toBe('');
 
-    const unpairedErrorHtml = renderToString(
+    const unpairedErrorHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [],
         paired: false,
@@ -216,7 +219,7 @@ describe('Resume UI & friendly errors', () => {
     expect(unpairedErrorHtml).toContain('dropped temporarily');
     expect(unpairedErrorHtml).not.toContain('Got it');
 
-    const mixedHtml = renderToString(
+    const mixedHtml = renderEn(
       React.createElement(ResumeBanner, {
         records: [sampleRecord],
         remoteFiles: [
@@ -246,7 +249,7 @@ describe('Resume UI & friendly errors', () => {
   });
 
   it('ResumeSourcePrompt uses 1-tap file picker, distinct aria-labels, disabled states, and error rendering', () => {
-    const html = renderToString(
+    const html = renderEn(
       React.createElement(ResumeSourcePrompt, {
         record: sampleRecord,
         disabled: false,
@@ -267,7 +270,7 @@ describe('Resume UI & friendly errors', () => {
     expect(html).toContain('Decline resume');
     expect(html).toContain('role="alert"');
 
-    const disabledNoErrorHtml = renderToString(
+    const disabledNoErrorHtml = renderEn(
       React.createElement(ResumeSourcePrompt, {
         record: sampleRecord,
         disabled: true,

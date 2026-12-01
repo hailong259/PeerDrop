@@ -22,8 +22,7 @@ export async function chooseReceiveDirectory(): Promise<FileSystemDirectoryHandl
   if (import.meta.env.MODE === 'test') {
     const override = Reflect.get(globalThis, '__PEERDROP_TEST_DIRECTORY_MODE__');
     if (typeof override === 'string' && override !== 'unsupported') {
-      const { testReceiveDirectory } =
-        await import('../../../tests/harness/app-directory-picker-boundary');
+      const { testReceiveDirectory } = await import('@test-harness/app-directory-picker-boundary');
       return testReceiveDirectory(override);
     }
   }

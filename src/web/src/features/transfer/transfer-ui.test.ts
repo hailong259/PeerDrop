@@ -5,8 +5,11 @@ import { I18nProvider } from '../../i18n/I18nContext';
 import { ConnectedPeerCard } from '../connection/ConnectedPeerCard';
 import { DropZone } from './DropZone';
 
+const renderEn = (element: React.ReactElement) =>
+  renderToString(React.createElement(I18nProvider, { locale: 'en' }, element));
+
 it('ConnectedPeerCard renders peer name, avatar, and correct status badge', () => {
-  const html = renderToString(
+  const html = renderEn(
     React.createElement(ConnectedPeerCard, {
       peerName: "Alice's Device",
       connectionState: 'connected',
@@ -20,7 +23,7 @@ it('ConnectedPeerCard renders peer name, avatar, and correct status badge', () =
 });
 
 it('ConnectedPeerCard renders transferring status, route badges, and retry button on failure', () => {
-  const transferringHtml = renderToString(
+  const transferringHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       peerName: 'Alice',
       connectionState: 'connected',
@@ -31,7 +34,7 @@ it('ConnectedPeerCard renders transferring status, route badges, and retry butto
   expect(transferringHtml).toContain('Transferring data');
   expect(transferringHtml).toContain('Same-network Wi-Fi');
 
-  const p2pHtml = renderToString(
+  const p2pHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'connected',
       routeType: 'P2P'
@@ -39,7 +42,7 @@ it('ConnectedPeerCard renders transferring status, route badges, and retry butto
   );
   expect(p2pHtml).toContain('Internet P2P');
 
-  const turnHtml = renderToString(
+  const turnHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'connected',
       routeType: 'TURN'
@@ -47,7 +50,7 @@ it('ConnectedPeerCard renders transferring status, route badges, and retry butto
   );
   expect(turnHtml).toContain('Via TURN relay (max 300 MB)');
 
-  const failedHtml = renderToString(
+  const failedHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'failed',
       isOwner: true,
@@ -59,7 +62,7 @@ it('ConnectedPeerCard renders transferring status, route badges, and retry butto
   expect(failedHtml).toContain('Retry direct connection');
   expect(failedHtml).not.toContain('status-transferring');
 
-  const guestFailedHtml = renderToString(
+  const guestFailedHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'failed',
       isOwner: false,
@@ -71,7 +74,7 @@ it('ConnectedPeerCard renders transferring status, route badges, and retry butto
 });
 
 it('ConnectedPeerCard renders reconnecting countdown when recovering and supports Vietnamese locale', () => {
-  const html = renderToString(
+  const html = renderEn(
     React.createElement(ConnectedPeerCard, {
       peerName: 'Bob',
       connectionState: 'recovering',
@@ -98,7 +101,7 @@ it('ConnectedPeerCard renders reconnecting countdown when recovering and support
 });
 
 it('ConnectedPeerCard renders "Close session" for owner and "Disconnect" for guest', () => {
-  const ownerHtml = renderToString(
+  const ownerHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'connected',
       isOwner: true,
@@ -109,7 +112,7 @@ it('ConnectedPeerCard renders "Close session" for owner and "Disconnect" for gue
   expect(ownerHtml).toContain('aria-label="Close session"');
   expect(ownerHtml).not.toContain('Disconnect');
 
-  const guestHtml = renderToString(
+  const guestHtml = renderEn(
     React.createElement(ConnectedPeerCard, {
       connectionState: 'connected',
       isOwner: false,
@@ -122,7 +125,7 @@ it('ConnectedPeerCard renders "Close session" for owner and "Disconnect" for gue
 });
 
 it('DropZone renders drop target and file selection input', () => {
-  const html = renderToString(
+  const html = renderEn(
     React.createElement(DropZone, {
       canOffer: true,
       onFilesSelected: () => {},
@@ -135,7 +138,7 @@ it('DropZone renders drop target and file selection input', () => {
 });
 
 it('DropZone keeps file input enabled when canSelect is true even if canOffer is false', () => {
-  const html = renderToString(
+  const html = renderEn(
     React.createElement(DropZone, {
       canOffer: false,
       canSelect: true,
@@ -152,7 +155,7 @@ it('DropZone keeps file input enabled when canSelect is true even if canOffer is
 it('DropZone renders compact staged view, clear/remove actions, and disables input when canSelect is false', () => {
   const f1 = new File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
   const f2 = new File(['abcdef'], 'video.mp4', { type: 'video/mp4' });
-  const stagedHtml = renderToString(
+  const stagedHtml = renderEn(
     React.createElement(DropZone, {
       canOffer: true,
       canSelect: true,
@@ -174,7 +177,7 @@ it('DropZone renders compact staged view, clear/remove actions, and disables inp
   const sendMatch = stagedHtml.match(/<button[^>]*data-testid="send-batch"[^>]*>/);
   expect(sendMatch?.[0]).not.toContain('disabled');
 
-  const disabledInputHtml = renderToString(
+  const disabledInputHtml = renderEn(
     React.createElement(DropZone, {
       canOffer: true,
       canSelect: false,
@@ -188,7 +191,7 @@ it('DropZone renders compact staged view, clear/remove actions, and disables inp
 
   const dup1 = new File(['abc'], 'photo.jpg', { type: 'image/jpeg' });
   const dup2 = new File(['abcdef'], 'photo.jpg', { type: 'image/jpeg' });
-  const dupHtml = renderToString(
+  const dupHtml = renderEn(
     React.createElement(DropZone, {
       canOffer: true,
       canSelect: true,

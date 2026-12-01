@@ -16,7 +16,10 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["node", "vitest", "@playwright/test", "vite/client"]
+    "types": ["node", "vitest", "@playwright/test", "vite/client"],
+    "paths": {
+      "@test-harness/*": ["./tests/harness/*"]
+    }
   },
   "include": [
     "src/**/*.test.ts",

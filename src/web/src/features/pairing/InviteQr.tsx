@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import { useI18n } from '../../i18n/I18nContext';
 import { copyToClipboard } from '../../shared/clipboard';
 import type { Invitation } from './session-types';
@@ -51,11 +50,14 @@ export function InviteQr({
   useEffect(() => {
     let active = true;
     if (invitationUrl) {
-      void QRCode.toDataURL(invitationUrl, {
-        width: 220,
-        margin: 2,
-        errorCorrectionLevel: 'M'
-      })
+      void import('qrcode')
+        .then(({ default: QRCode }) =>
+          QRCode.toDataURL(invitationUrl, {
+            width: 220,
+            margin: 2,
+            errorCorrectionLevel: 'M'
+          })
+        )
         .then(value => {
           if (active) setQrState({ url: invitationUrl, dataUrl: value });
         })

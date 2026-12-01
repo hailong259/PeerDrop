@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
+  ensureLocale,
   formatMessage,
   getDictionary,
   getLocale,
@@ -26,10 +27,22 @@ export function I18nProvider({
   children?: ReactNode;
 }) {
   const [locale, setLocalState] = useState<Locale>(() => forcedLocale ?? getLocale());
+  const [, setVersion] = useState(0);
 
   useEffect(() => {
-    if (forcedLocale) return;
-    return subscribeLocale(setLocalState);
+    if (forcedLocale) {
+      let active = true;
+      void ensureLocale(forcedLocale).then(() => {
+        if (active) setVersion(v => v + 1);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    return subscribeLocale(next => {
+      setLocalState(next);
+      setVersion(v => v + 1);
+    });
   }, [forcedLocale]);
 
   useEffect(() => {
@@ -39,17 +52,20 @@ export function I18nProvider({
   }, [forcedLocale, locale]);
 
   const effectiveLocale = forcedLocale ?? locale;
+  const dictionary = getDictionary(effectiveLocale);
   const value = useMemo<I18nContextValue>(
     () => ({
       locale: effectiveLocale,
       setLocale: next => {
         updateGlobalLocale(next);
-        setLocalState(next);
+        if (next === 'en') {
+          setLocalState(next);
+        }
       },
-      t: getDictionary(effectiveLocale),
+      t: dictionary,
       format: formatMessage
     }),
-    [effectiveLocale]
+    [effectiveLocale, dictionary]
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
@@ -58,6 +74,9 @@ export function I18nProvider({
 export function useI18n(): I18nContextValue {
   const context = useContext(I18nContext);
   if (context) return context;
+  if (import.meta.env.DEV) {
+    throw new Error('useI18n must be used within an I18nProvider.');
+  }
   const locale = getLocale();
   return {
     locale,

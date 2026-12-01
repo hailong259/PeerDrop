@@ -13,7 +13,7 @@ import {
 import type { OpfsClient } from '../../features/storage/opfs-client';
 import type { TransferRecord } from '../../features/storage/storage-types';
 import type { BatchController } from '../../features/transfer/batch-controller';
-import { createBatchTransferSession } from '../../features/transfer/batch-transfer-session';
+import type { createBatchTransferSession } from '../../features/transfer/batch-transfer-session';
 import type { BatchSnapshot } from '../../features/transfer/batch-types';
 import { UiProgressCoalescer } from '../../features/transfer/progress';
 import type {
@@ -208,6 +208,10 @@ export function useTransferEngine({
           }
         });
         textController.current = textCtrl;
+
+        const { createBatchTransferSession } =
+          await import('../../features/transfer/batch-transfer-session');
+        if (!active) return;
 
         adapter = createBatchTransferSession({
           channel: transport.channel,
