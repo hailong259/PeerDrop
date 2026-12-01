@@ -95,6 +95,8 @@ export default function App() {
   }, []);
 
   const isPaired = transferSession.isPaired;
+  // TransferWorkspace returns null when unpaired without unfinished records or errors;
+  // gating mount here avoids fetching the lazy TransferWorkspace chunk unnecessarily on initial load.
   const showUnpairedWorkspace =
     !isPaired &&
     (transferSession.workspaceProps.unfinishedRecords.length > 0 ||

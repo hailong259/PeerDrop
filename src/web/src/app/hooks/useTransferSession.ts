@@ -249,7 +249,7 @@ export function useTransferSession({
     onRetrySave: () => engine.batch?.retrySave(),
     onResumeQueue: () => engine.batch?.resumeQueue(),
     onStartNew: () => {
-      engine.resetEngineStates(false);
+      engine.resetEngineStates(false, false);
       resume.setAutoResumedPercent(null);
       resume.dismissResumeError();
     },

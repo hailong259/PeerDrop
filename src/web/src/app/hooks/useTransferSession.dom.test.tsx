@@ -22,6 +22,7 @@ const mockControl = vi.hoisted(() => ({
     onProgress?: (value: TransferProgress) => void;
     onResumeOffer?: (record: TransferRecord) => void;
     onBatchState?: (snapshot: unknown) => void;
+    onResumeSaved?: (transferId: string) => void;
   } | null,
   mockBatch: {
     offer: vi.fn(async () => {}),
@@ -312,5 +313,76 @@ describe('useTransferSession behavior (DOM)', () => {
     });
     expect(result.current.workspaceProps.resumeRequest).toBeNull();
     expect(result.current.preview).toBeNull();
+  });
+
+  it('onStartNew resets progress, snapshot, and errors without clearing lastSaved', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const maxMessageBytes = () => 65536;
+    const pair = makePair('session-1');
+    const transport = makeTransport(pair.session);
+
+    const { result } = renderHook(
+      () =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+
+    act(() => {
+      mockControl.latestBatchCallbacks?.onResumeSaved?.('t-saved-1');
+      mockControl.latestBatchCallbacks?.onProgress?.({
+        transferId: 't-saved-1',
+        bytesQueued: 100,
+        bytesReceived: 100,
+        durableOffset: 100,
+        totalBytes: 100,
+        stage: 'verified',
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      });
+    });
+
+    await waitFor(() => expect(result.current.displayProgress?.stage).toBe('saved'));
+
+    act(() => {
+      result.current.workspaceProps.onStartNew?.();
+    });
+
+    expect(result.current.displayProgress).toBeNull();
+    expect(result.current.workspaceProps.snapshot).toBeNull();
+    expect(result.current.workspaceProps.autoResumedNotice).toBeNull();
+    expect(result.current.workspaceProps.resumeError).toBe('');
+    expect(result.current.workspaceProps.workspaceError).toBe('');
+
+    // lastSaved remains set, so a verified progress event for that transferId still resolves as saved.
+    act(() => {
+      mockControl.latestBatchCallbacks?.onProgress?.({
+        transferId: 't-saved-1',
+        bytesQueued: 100,
+        bytesReceived: 100,
+        durableOffset: 100,
+        totalBytes: 100,
+        stage: 'verified',
+        bytesPerSecond: null,
+        etaSeconds: null,
+        updatedAt: Date.now()
+      });
+    });
+
+    await waitFor(() => expect(result.current.displayProgress).not.toBeNull());
+    expect(result.current.displayProgress?.stage).toBe('saved');
   });
 });

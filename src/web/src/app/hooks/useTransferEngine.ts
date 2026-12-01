@@ -498,10 +498,12 @@ export function useTransferEngine({
     await textController.current.sendText(text);
   }, []);
 
-  const resetEngineStates = useCallback((includeSessionWide: boolean) => {
+  const resetEngineStates = useCallback((includeSessionWide: boolean, clearLastSaved = true) => {
     setBatchSnapshot(null);
     setProgress(null);
-    setLastSaved(null);
+    if (clearLastSaved) {
+      setLastSaved(null);
+    }
     setStorageError('');
     if (includeSessionWide) {
       setLastReceivedText(null);

@@ -313,4 +313,15 @@ describe('App lazy loading & error boundary isolation (DOM)', () => {
       controls.resolvePendingWorkspace?.();
     });
   });
+
+  it('does not import TransferWorkspace chunk or render unpaired workspace when unpaired with no unfinished records or errors', async () => {
+    controls.hasPreview = false;
+    controls.isPaired = false;
+    await renderApp('en');
+
+    expect(screen.getByText('Direct File Transfer Workspace')).toBeInTheDocument();
+    expect(screen.queryByTestId('mock-workspace')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-error-boundary="transfer-workspace"]')).toBeNull();
+    expect(controls.workspaceImportAttempts).toBe(0);
+  });
 });
