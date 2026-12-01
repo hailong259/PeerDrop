@@ -3,16 +3,20 @@ name: Checks
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   web:
     name: Web Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
@@ -27,29 +31,36 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit tests
-        run: npm run test:unit
+      - name: Unit tests & coverage
+        run: npm run test:coverage
+
+      - name: Upload web coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-coverage
+          path: src/web/coverage
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Production build
         run: npm run build
 
       - name: Verify no test harness leakage in production build
-        run: |
-          test ! -f src/web/dist/tests/harness/host.html
-          if grep -R -E -q '__PEERDROP_TEST_FAULTS__|__PEERDROP_TEST_QR_PNG__|__PEERDROP_TEST_DIRECTORY_MODE__|testPauseAt|testQuotaAt|testBoundary' src/web/dist; then
-            echo "Test controls leaked into production build" >&2
-            exit 1
-          fi
+        run: node scripts/check-prod-build.mjs
 
   server:
     name: Server Build & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
 
       - name: Restore (.NET locked mode)
         run: dotnet restore PeerDrop.slnx --locked-mode
@@ -58,34 +69,46 @@ jobs:
         run: dotnet build PeerDrop.slnx --configuration Release --no-restore
 
       - name: Run All Server Tests
-        run: dotnet test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj --configuration Release --no-build
+        run: dotnet test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj --configuration Release --no-build --collect:"XPlat Code Coverage" --results-directory TestResults/coverage
+
+      - name: Upload server coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-coverage
+          path: TestResults/coverage
+          if-no-files-found: ignore
+          retention-days: 14
 
   browser:
     name: Browser (${{ matrix.layer }})
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         layer: [Integration, Harness, E2E, Compatibility]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
 
       - name: Cache .NET SDK archive for test container
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/runner/docker/dotnet-sdk.tar.gz
           key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
 
       - name: Run Browser Tests (${{ matrix.layer }})
+        env:
+          PEERDROP_SKIP_SERVER_TESTS: 'true'
         run: pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer ${{ matrix.layer }}
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-${{ matrix.layer }}-artifacts
           path: test-artifacts
@@ -94,15 +117,16 @@ jobs:
   compose:
     name: Production Compose Smoke Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
 
       - name: Cache .NET SDK archive for test container
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/runner/docker/dotnet-sdk.tar.gz
           key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
@@ -112,7 +136,7 @@ jobs:
 
       - name: Upload failure artifacts
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compose-artifacts
           path: test-artifacts/compose

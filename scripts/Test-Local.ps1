@@ -19,7 +19,11 @@ try {
         '--mount',"type=bind,source=$repoRoot,target=/workspace",
         '--mount','type=volume,target=/workspace/node_modules',
         '--mount','type=volume,target=/workspace/test-artifacts/profiles',
-        '--env',"PEERDROP_TEST_BASE_PORT=$BasePort",$runnerMeta.tag,
+        '--env',"PEERDROP_TEST_BASE_PORT=$BasePort")
+    if ($env:PEERDROP_SKIP_SERVER_TESTS) {
+        $containerArgs += @('--env',"PEERDROP_SKIP_SERVER_TESTS=$($env:PEERDROP_SKIP_SERVER_TESTS)")
+    }
+    $containerArgs += @($runnerMeta.tag,
         'bash','-c','cp /workspace/scripts/run-browser-container.sh /tmp/peerdrop-test-run.sh && exec bash /tmp/peerdrop-test-run.sh "$@"','peerdrop-test',$Layer) + $TestFiles
     & docker @containerArgs
     $result = $LASTEXITCODE
