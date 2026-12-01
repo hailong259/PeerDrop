@@ -105,4 +105,19 @@ public sealed class TurnProductionSecurityTests
         using var response = await actor.Client.GetAsync("/api/turn-credentials", Token);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
+
+    [Fact]
+    public async Task Blank_turn_server_in_non_production_returns_404_turn_not_configured()
+    {
+        await using var app = new ServerFixture();
+        app.ConfigurationOverrides["PeerDrop:Turn:Server"] = "";
+        app.ConfigurationOverrides["PeerDrop:Turn:Secret"] = "local-dev-turn-secret";
+
+        var actor = await app.CreateActorAsync();
+        using var response = await actor.Client.GetAsync("/api/turn-credentials", Token);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal("TURN_NOT_CONFIGURED", body.GetProperty("code").GetString());
+    }
 }

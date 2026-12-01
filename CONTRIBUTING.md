@@ -32,7 +32,7 @@ Thank you for your interest in contributing to PeerDrop!
 ## Code Standards
 
 - **Formatting & Linting**:
-  - Frontend (`src/web`): Oxlint type-aware + `jsx-a11y` (`npm run lint -- --deny-warnings`), Prettier (`npm run format:check`), and TypeScript project checks (`npm run typecheck`).
+  - Frontend (`src/web`): Oxlint type-aware + `jsx-a11y` (`npm run lint`), Prettier (`npm run format:check`), and TypeScript project checks (`npm run typecheck`).
   - Backend (`src/server` & `tests/`): `.editorconfig`, `NuGetAuditMode=all`, `EnforceCodeStyleInBuild`, and Roslyn analyzers (`TreatWarningsAsErrors` enabled).
 - **Internationalization (i18n)**:
   - All user-facing UI strings belong in `src/web/src/i18n/locales/en.ts` and `src/web/src/i18n/locales/vi.ts`.

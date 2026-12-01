@@ -7,16 +7,16 @@
 
 Publishing `:latest` automatically on every push to `main` mixes unreleased development commits with stable releases and bypasses explicit deployment review. Public container distribution also requires vulnerability scanning, dependency transparency, and cryptographic verification.
 
-## Decision
+## Considered Options
 
-- Split [`.github/workflows/cd.yml`](../../.github/workflows/cd.yml) publishing semantics:
-  - `main` pushes publish `:edge` and `:sha-<short>` only.
-  - Annotated `v*` tags (`verify-release-ref` gate) publish semantic version tags (`:X.Y.Z`, `:X.Y`) and `:latest`.
-- Gate image pushes behind the GitHub `production` deployment environment for manual approval.
-- Run **Trivy** vulnerability scanning before push, attach **SPDX SBOM** (`sbom: true`) and **SLSA provenance** (`provenance: mode=max`) via Buildx, and sign pushed manifests with **keyless Cosign** (`id-token: write`).
-- Pin every GitHub Action in CI/CD workflows by full 40-character commit SHA.
+1. **Split `main` (`:edge`, `:sha-<short>`) from verified `v*` tag releases (`:latest`, `:X.Y.Z`, `:X.Y`), gated behind Trivy multi-arch scans, `production` approval, SBOM/SLSA provenance, and keyless Cosign signing.**
+2. **Continue auto-publishing `:latest` on every commit to `main` without attestation.**
 
-## Consequences
+## Decision Outcome
 
-- Breaking tag behavior change: downstream consumers pulling `:latest` only receive approved tagged releases; automated tracking of `main` uses `:edge`.
-- Consumers can verify image provenance and signatures directly against Sigstore/Cosign before deploying.
+Chosen option: **Option 1** — split [`.github/workflows/cd.yml`](../../.github/workflows/cd.yml) publishing semantics so `main` pushes publish `:edge` and `:sha-<short>` only, while annotated `v*` tags (`verify-release-ref`) publish semantic version tags and `:latest`, gated by the GitHub `production` environment, multi-arch per-platform **Trivy** scans on staging digests, **SPDX SBOM** + **SLSA provenance** (`mode=max`), **keyless Cosign** signing, and SHA-pinned GitHub Actions.
+
+### Consequences
+
+- **Pros:** Consumers pulling `:latest` only receive approved tagged releases and can verify SBOM, provenance, and Cosign signatures against Sigstore before deploying; automated tracking of `main` still works via `:edge`.
+- **Cons:** Releasing `:latest` requires tagging and manual `production` environment approval; multi-arch promotion requires a temporary staging tag before promoting verified digests.

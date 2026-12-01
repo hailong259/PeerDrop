@@ -9,13 +9,19 @@
 
 At the same time, we evaluated enabling every strict compiler flag in `tsconfig.*.json` (`isolatedModules`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`).
 
-## Decision
+## Considered Options
 
-- Retain **Oxlint** with **`oxlint-tsgolint`** and run `oxlint --type-aware --deny-warnings src tests` with `jsx-a11y` and type-aware correctness rules enabled.
-- Enable `isolatedModules`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, and `noUncheckedIndexedAccess` across app, worker, and test `tsconfig` projects (`tsc -b`).
-- **Defer `exactOptionalPropertyTypes`** for now: running `tsc --exactOptionalPropertyTypes -p tsconfig.app.json` surfaced 115 diagnostics from prop forwarding patterns (passing `prop?: T` values typed as `T | undefined` down to component props), which would add noisy explicit `| undefined` annotations across UI wrappers for minimal bug-prevention gain.
+1. **Oxlint + `oxlint-tsgolint` (`--deny-warnings`) paired with strict TypeScript flags while deferring `exactOptionalPropertyTypes`.**
+2. **ESLint + `typescript-eslint` with full `exactOptionalPropertyTypes` enabled.**
+3. **Basic non-type-aware syntax linting only.**
 
-## Consequences
+## Decision Outcome
 
-- Linting runs in ~600 ms across ~200 files with zero ESLint/TS-native version friction and zero tolerated warnings.
-- Array/record indexing is strictly checked via `noUncheckedIndexedAccess` without introducing invasive optional-prop churn.
+Chosen option: **Option 1** — retain **Oxlint** with **`oxlint-tsgolint`** running `oxlint --type-aware --deny-warnings src tests` (`jsx-a11y` and type-aware correctness rules enabled), enable `isolatedModules`, `verbatimModuleSyntax`, `noFallthroughCasesInSwitch`, `noImplicitOverride`, `noUnusedLocals`, `noUnusedParameters`, and `noUncheckedIndexedAccess` across `tsconfig` projects (`tsc -b`), and defer `exactOptionalPropertyTypes`.
+
+Running `tsc --exactOptionalPropertyTypes -p tsconfig.app.json` surfaced 115 diagnostics from prop forwarding patterns (passing `prop?: T` values typed as `T | undefined` down to component props), which would add noisy explicit `| undefined` annotations across UI wrappers for minimal bug-prevention gain.
+
+### Consequences
+
+- **Pros:** Linting runs in under a second across 200+ files with zero ESLint/TS-native version friction and zero tolerated warnings; array/record indexing is strictly checked via `noUncheckedIndexedAccess` without invasive optional-prop churn.
+- **Cons:** Callers distinguishing between an omitted optional property and an explicit `undefined` value are not enforced at the type level by `exactOptionalPropertyTypes`.

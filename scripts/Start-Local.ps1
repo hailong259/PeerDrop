@@ -1,3 +1,4 @@
+#Requires -Version 7
 [CmdletBinding()]
 param(
     [string]$PublicOrigin = 'http://localhost:5173',

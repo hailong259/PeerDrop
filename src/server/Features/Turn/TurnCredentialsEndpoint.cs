@@ -11,7 +11,7 @@ public static class TurnCredentialsEndpoint
         group.MapGet("/turn-credentials", (HttpContext context, IOptions<TurnOptions> turnOptions, TimeProvider clock) =>
         {
             var options = turnOptions.Value;
-            if (string.IsNullOrEmpty(options.Secret))
+            if (string.IsNullOrEmpty(options.Secret) || string.IsNullOrWhiteSpace(options.Server))
             {
                 return TypedResults.Problem(
                     statusCode: StatusCodes.Status404NotFound,
@@ -19,7 +19,7 @@ public static class TurnCredentialsEndpoint
                     extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
-            var server = string.IsNullOrWhiteSpace(options.Server) ? "localhost" : options.Server;
+            var server = options.Server;
 
             var actorId = ActorAuthentication.ActorId(context.User);
             var urls = new[]

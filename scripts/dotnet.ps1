@@ -1,3 +1,4 @@
+#Requires -Version 7
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $dotnetName = if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' }

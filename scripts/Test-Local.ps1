@@ -1,3 +1,4 @@
+#Requires -Version 7
 [CmdletBinding()]
 param(
     [ValidateSet('All','Unit','Integration','E2E','Harness','Compatibility')][string]$Layer = 'All',
