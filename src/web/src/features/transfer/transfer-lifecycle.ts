@@ -1,0 +1,121 @@
+import type { ProgressPublisher } from './progress';
+import type { KeepaliveMonitor } from './keepalive';
+import type { ProtocolHandshake } from './protocol-handshake';
+import { isTerminalStage, type Active, type TransferContext } from './transfer-types';
+
+export interface LifecycleTargets {
+  keepalive: KeepaliveMonitor;
+  handshake: ProtocolHandshake;
+  progressPublisher: ProgressPublisher;
+}
+
+export function applyPauseState(ctx: TransferContext, a: Active, paused: boolean) {
+  a.paused = paused;
+  a.stage = paused
+    ? 'paused'
+    : a.mode === 'send' && a.queued === a.manifest!.size && a.durable === a.manifest!.size
+      ? 'verifying'
+      : 'transferring';
+  ctx.publish();
+  ctx.changed();
+}
+
+export async function cancelTransfer(ctx: TransferContext, keepPartial: boolean, notify: boolean) {
+  const a = ctx.active;
+  if (!a) return;
+  if (isTerminalStage(a.stage)) {
+    ctx.deps.channel.close();
+    return;
+  }
+  if (notify) {
+    try {
+      ctx.control({ type: 'CANCEL', ...ctx.identity(a), keepPartial });
+    } catch {}
+  }
+  a.senderHasher?.destroy();
+  a.receiverHasher?.destroy();
+  a.cancelKeep = keepPartial;
+  a.stage = 'cancelled';
+  a.abort.abort();
+  ctx.publish();
+  ctx.changed();
+  ctx.deps.channel.close();
+  if (a.mode === 'receive' && (a.stored || a.storagePending) && ctx.deps.storage.interrupt) {
+    a.interrupting = ctx.deps.storage.interrupt(a.id);
+    await a.interrupting;
+    a.block = undefined;
+    ctx.setMemory('receive-block', 0);
+    a.stored = !!(await ctx.deps.storage.get(a.id));
+  }
+  await cleanupCancelledTransfer(ctx, a);
+}
+
+export function cleanupCancelledTransfer(ctx: TransferContext, a: Active): Promise<void> {
+  if (!a.stored) return Promise.resolve();
+  return (a.cleanup ??= (async () => {
+    if (a.cancelKeep === false) await ctx.deps.storage.discard(a.id);
+    else {
+      await ctx.deps.storage.setStage(a.id, 'cancelled');
+      await ctx.deps.storage.close(a.id);
+    }
+  })());
+}
+
+export async function handleAbortedStorageCleanup(ctx: TransferContext, a: Active) {
+  await a.interrupting?.catch(() => {});
+  if (a.stored) {
+    if (a.cancelKeep !== undefined) await cleanupCancelledTransfer(ctx, a);
+    else await ctx.deps.storage.close(a.id).catch(() => {});
+  }
+}
+
+export function failTransfer(
+  ctx: TransferContext,
+  targets: Pick<LifecycleTargets, 'keepalive' | 'progressPublisher'>,
+  code: string,
+  notify = true
+) {
+  const a = ctx.active;
+  if (ctx.disposed || (a && isTerminalStage(a.stage))) return;
+  if (a) {
+    a.senderHasher?.destroy();
+    a.receiverHasher?.destroy();
+    a.stage = 'failed';
+    a.abort.abort();
+    if (notify) {
+      try {
+        ctx.control({ type: 'ERROR', ...ctx.identity(a), code });
+      } catch {}
+    }
+    ctx.publish();
+    if (a.stored) {
+      void ctx.deps.storage
+        .setStage(a.id, 'failed')
+        .then(() => ctx.deps.storage.close(a.id))
+        .catch(() => {});
+    }
+  }
+  ctx.lifetime.abort(new Error(code));
+  ctx.changed();
+  targets.keepalive.stop();
+  targets.progressPublisher.stop();
+  ctx.deps.channel.close();
+}
+
+export function handleChannelClosed(ctx: TransferContext, targets: LifecycleTargets) {
+  targets.keepalive.stop();
+  targets.progressPublisher.stop();
+  targets.handshake.handleChannelClosed();
+  ctx.lifetime.abort(new Error('CHANNEL_CLOSED'));
+  ctx.changed();
+  const a = ctx.active;
+  if (!a || isTerminalStage(a.stage)) return;
+  a.senderHasher?.destroy();
+  a.receiverHasher?.destroy();
+  a.paused = true;
+  a.stage = 'paused';
+  a.abort.abort(new Error('CHANNEL_CLOSED'));
+  ctx.publish();
+  ctx.changed();
+  if (a.stored) void ctx.deps.storage.close(a.id).catch(() => {});
+}
