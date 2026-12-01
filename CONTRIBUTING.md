@@ -4,7 +4,7 @@ Thank you for your interest in contributing to PeerDrop!
 
 ## Prerequisites
 
-- **Node.js** 22+ and **npm** 10+ (this repository standardizes on `npm` workspaces)
+- **Node.js** 26+ and **npm** 10+ (see [`.nvmrc`](.nvmrc) and root `package.json`)
 - **.NET 10 SDK** (matching [global.json](global.json)) or **Docker Desktop** (Linux containers)
 - **PowerShell 7 (`pwsh`)** and **Git** (for local and containerized test runners)
 
@@ -32,8 +32,8 @@ Thank you for your interest in contributing to PeerDrop!
 ## Code Standards
 
 - **Formatting & Linting**:
-  - Frontend (`src/web`): Oxlint + Prettier (`npm run lint`, `npm run format:check`, `npm run typecheck`).
-  - Backend (`src/server` & `tests/`): `.editorconfig` + Roslyn analyzers (`TreatWarningsAsErrors` enabled).
+  - Frontend (`src/web`): Oxlint type-aware + `jsx-a11y` (`npm run lint -- --deny-warnings`), Prettier (`npm run format:check`), and TypeScript project checks (`npm run typecheck`).
+  - Backend (`src/server` & `tests/`): `.editorconfig`, `NuGetAuditMode=all`, `EnforceCodeStyleInBuild`, and Roslyn analyzers (`TreatWarningsAsErrors` enabled).
 - **Internationalization (i18n)**:
   - All user-facing UI strings belong in `src/web/src/i18n/locales/en.ts` and `src/web/src/i18n/locales/vi.ts`.
   - Keep translation keys strictly in sync (`npm run test:unit` runs `i18n.test.ts` to verify key parity).
@@ -42,21 +42,18 @@ Thank you for your interest in contributing to PeerDrop!
 
 ## Verification Before Opening a PR
 
-Run all fast checks locally:
+Run the full fast check suite locally (lint, format, typecheck, coverage, bundle budget, and `.NET` Release build + tests):
 
 ```sh
-npm run lint
-npm run format:check
-npm run typecheck
-npm run test:unit
-npm run build
+npm run check
 ```
 
-Run server and browser acceptance gates (via Docker):
+Run containerized browser acceptance gates (via Docker):
 
-```powershell
-pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Unit
-pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer All
+```sh
+npm run test:gate -- -Layer Unit
+npm run test:gate -- -Layer All
+npm run test:compose
 ```
 
 ## Pull Request Process

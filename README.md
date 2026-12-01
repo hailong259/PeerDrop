@@ -56,45 +56,44 @@ docker run --rm -p 8080:8080 -e PeerDrop__PublicOrigin=http://localhost:8080 <do
 
 ### Local Development
 
-Prerequisites: **Node.js 22+**, **.NET 10 SDK** (see [global.json](global.json)), and **PowerShell 7 (`pwsh`)**.
+Prerequisites: **Node.js 26+** (see [`.nvmrc`](.nvmrc)), **.NET 10 SDK** (see [global.json](global.json)), and **PowerShell 7 (`pwsh`)**.
 
 ```powershell
 npm ci
 pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx
-pwsh -NoProfile -NonInteractive -File scripts/Start-Local.ps1
+npm run start:local
 ```
 
 The Vite frontend runs at `http://localhost:5173` and proxies `/api`, `/health`, and `/hubs` to the ASP.NET Core backend at `http://127.0.0.1:5080`.
 
 ## Verification
 
-### Fast Frontend Checks
+### Fast Local Checks
 
 ```sh
-npm run lint
-npm run format:check
-npm run typecheck
-npm run test:unit
-npm run build
+npm run check
 ```
+
+Runs Oxlint (`--type-aware --deny-warnings`), Prettier formatting check, TypeScript project build checks (`tsc -b`), Vitest unit/DOM coverage thresholds, production bundle leakage + size budget checks, and `.NET` Release build + tests.
 
 ### Containerized Acceptance Gates
 
 Requires Docker Desktop (Linux containers), PowerShell 7, Node/npm, and Git:
 
-```powershell
-pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer Unit
-pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer All
-pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
+```sh
+npm run test:gate -- -Layer Unit
+npm run test:gate -- -Layer All
+npm run test:compose
 ```
 
 ## Documentation
 
 - [Documentation Index](docs/README.md)
 - [System Architecture](docs/architecture/peerdrop-architecture.md)
+- [Architecture Decision Records](docs/adr/README.md)
 - [Local Runbook & Verification Gates](docs/development/local-runbook.md)
 - [Local SDK & HTTPS Setup](docs/development/local-https.md)
-- [Implementation Decisions](docs/development/implementation-decisions.md)
+- [Releasing PeerDrop](docs/development/releasing.md)
 
 ## Contributing & Security
 

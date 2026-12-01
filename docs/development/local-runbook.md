@@ -13,7 +13,7 @@ pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 
 `Test-Local.ps1` runs locked .NET restore/build, TypeScript checks, normal/test builds, server and frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. `Test-Compose.ps1` exercises the Production image over loopback HTTP, direct HTTPS with a disposable CA, and non-loopback HTTP. Both check the normal build for test-control leakage. The browser trust store belongs to the disposable container.
 
-The Docker image is `peerdrop-tests:pw1.65.0-sdk10.0.115` (Playwright 1.65.0, SDK 10.0.115, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
+The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.115` (Playwright 1.65.1, SDK 10.0.115, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
 
 ## Focused gates
 
@@ -39,12 +39,12 @@ Each fixture starts and waits for its own backend/frontend instance. `app.backen
 
 ## Interactive local development
 
-Install the verified Windows SDK into ignored `.dotnet` as described in the [local SDK and TLS setup](local-https.md). Build the app and start the launcher.
+Install the pinned .NET 10 SDK on `PATH` or into ignored `.dotnet/` as described in the [local SDK and TLS setup](local-https.md). Build the app and start the launcher.
 
 ```powershell
-npm.cmd ci
+npm ci
 pwsh -NoProfile -NonInteractive -File scripts/dotnet.ps1 build PeerDrop.slnx
-pwsh -NoProfile -File scripts/Start-Local.ps1
+npm run start:local
 ```
 
 The default origin is `http://localhost:5173`. The backend runs at `http://127.0.0.1:5080`. To use HTTPS locally, pass a certificate the browser trusts and whose SAN matches the origin hostname.
@@ -94,7 +94,7 @@ Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its co
 | TLS/readiness failure | Docker is running; chosen ports are free; retain setup log. Do not bypass TLS validation. |
 | Direct connection fails | Inspect local candidate type/protocol/RTT from the connection panel; a missing stat remains unknown. No TURN/upload fallback is attempted. |
 | Signaling unavailable mid-file | Keep both pages visible. The current approved file can finish on a healthy DataChannel. The next file waits for signaling authorization. |
-| Browser reopened | Open **Tiếp tục file chưa hoàn tất**, re-pair if needed, and choose the partial file and destination directory. The sender reselects the original source. PeerDrop checks the full source hash and the retained prefix. |
+| Browser reopened | Open **Resume unfinished files**, re-pair if needed, and choose the partial file and destination directory. The sender reselects the original source. PeerDrop checks the full source hash and the retained prefix. |
 | Download started | Verify the downloaded file, then explicitly confirm saved. The retained browser copy is removed only on request. |
 | Storage missing/locked/full | Keep the source; close a competing writer or free space. Deleted browser data cannot be resumed. |
 

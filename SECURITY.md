@@ -14,10 +14,12 @@ PeerDrop is designed around strict separation between signaling and data transfe
 
 - **Direct P2P Data Plane**: File bytes and text messages travel directly between browsers over WebRTC DTLS-encrypted `RTCDataChannel`s—never stored on or proxied through the ASP.NET Core signaling server.
 - **Ephemeral Actor Credentials**: Browser sessions authenticate with short-lived, cryptographically random tokens stored in `HttpOnly`, `SameSite=Strict` cookies (`__Host-peerdrop` over HTTPS).
-- **Origin & CSRF Enforcement**: All `/api` and `/hubs` routes enforce `PublicOrigin` host/origin validation and `X-CSRF-TOKEN` antiforgery checks.
+- **Origin, CSRF & Security Header Enforcement**: All `/api` and `/hubs` routes enforce `PublicOrigin` host/origin validation and `X-CSRF-TOKEN` checks; every response carries strict `Content-Security-Policy` (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and `Strict-Transport-Security` (when `PublicOrigin` uses HTTPS).
+- **Rate Limits & Bounded State**: Per-IP and per-actor sliding-window rate limiters plus validated startup `PeerDrop:Limits` caps protect memory and signaling endpoints; `/health/diag` is disabled in Production.
 - **Single-Use Transfer Permits**: File and batch offers require short-lived, actor-bound SignalR permits before data transfer begins.
-- **Integrity Verification**: Every transferred block and completed file is verified with SHA-256 (`@noble/hashes` inside a dedicated Web Worker) before export/confirmation.
-- **STUN-Only / Bounded TURN Policy**: By default, only local host candidates and credential-free `stun:`/`stuns:` URLs are permitted unless TURN relay is explicitly configured.
+- **Integrity Verification**: Every transferred block and completed file is verified with SHA-256 (`@noble/hashes` and WebCrypto inside dedicated Web Workers) before export/confirmation; untrusted text and PDF previews use size-bounded escaped `<pre>` blocks and fixed-MIME Blob isolation without `<iframe sandbox="allow-scripts allow-same-origin">`.
+- **STUN-Only / Bounded TURN Policy**: By default, only local host candidates and credential-free `stun:`/`stuns:` URLs are permitted; optional `compose.turn.yaml` TURN credentials validate against weak/default secrets on startup and reject relay transfers above 300 MiB.
+- **Hardened Supply Chain & Container**: Release container images run non-root on chiseled Ubuntu (`read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`), pinned by digest and accompanied by Trivy scans, SPDX SBOMs, SLSA provenance, and keyless Cosign signatures.
 
 ## Reporting a Vulnerability
 

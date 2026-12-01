@@ -11,9 +11,6 @@
 
 ## Verification Checklist
 
-- [ ] `npm run lint` & `npm run format:check` pass
-- [ ] `npm run typecheck` passes
-- [ ] `npm run test:unit` passes
-- [ ] `npm run build` succeeds without test-control leakage
-- [ ] Relevant server / E2E tests pass or are updated
-- [ ] Documentation & i18n keys (`en` + `vi`) updated if applicable
+- [ ] `npm run check` passes (lint, format, typecheck, coverage, bundle budget, .NET Release build & tests)
+- [ ] Relevant containerized browser/compose tests pass (`npm run test:gate` / `npm run test:compose`)
+- [ ] Documentation, ADRs, & i18n keys (`en` + `vi`) updated if applicable
