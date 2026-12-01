@@ -33,14 +33,16 @@ public sealed class SecurityHeaders(
         ? $"max-age={(long)securityOptions.Value.HstsMaxAge.TotalSeconds}"
         : null;
 
-    public async Task InvokeAsync(HttpContext context)
+    public Task InvokeAsync(HttpContext context)
     {
-        ApplyHeaders(context.Response);
-        await next(context);
-        if (!context.Response.HasStarted)
+        context.Response.OnStarting(static state =>
         {
-            ApplyHeaders(context.Response);
-        }
+            var (response, middleware) = ((HttpResponse, SecurityHeaders))state;
+            middleware.ApplyHeaders(response);
+            return Task.CompletedTask;
+        }, (context.Response, this));
+
+        return next(context);
     }
 
     private void ApplyHeaders(HttpResponse response)
