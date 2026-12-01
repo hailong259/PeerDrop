@@ -16,6 +16,11 @@ public static class WebApplicationExtensions
     public static WebApplication UsePeerDropPipeline(this WebApplication app)
     {
         _ = app.Services.GetRequiredService<PublicOrigin>();
+        var metrics = app.Services.GetRequiredService<PeerDropMetrics>();
+        var sessions = app.Services.GetRequiredService<SessionRegistry>();
+        var tracker = app.Services.GetRequiredService<ConnectionTracker>();
+        metrics.ObserveActiveSessions(() => sessions.ActiveSessionCount);
+        metrics.ObserveActiveBindings(() => tracker.ActiveBindingCount);
 
         app.UseForwardedHeaders();
         app.UseMiddleware<SecurityHeaders>();

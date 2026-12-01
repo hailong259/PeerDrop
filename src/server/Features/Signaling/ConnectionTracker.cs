@@ -15,6 +15,7 @@ public sealed partial class ConnectionTracker
     private readonly SignalingOptions options;
     private readonly LimitsOptions limits;
     private readonly ILogger logger;
+    private readonly PeerDropMetrics? metrics;
 
     [ActivatorUtilitiesConstructor]
     public ConnectionTracker(
@@ -24,8 +25,9 @@ public sealed partial class ConnectionTracker
         TimeProvider clock,
         IOptions<SignalingOptions> signalingOptions,
         IOptions<LimitsOptions> limitsOptions,
-        ILogger<ConnectionTracker> logger)
-        : this(hub, actors, sessions, clock, signalingOptions.Value, limitsOptions.Value, (ILogger)logger)
+        ILogger<ConnectionTracker> logger,
+        PeerDropMetrics? metrics = null)
+        : this(hub, actors, sessions, clock, signalingOptions.Value, limitsOptions.Value, (ILogger)logger, metrics)
     {
     }
 
@@ -36,7 +38,8 @@ public sealed partial class ConnectionTracker
         TimeProvider clock,
         SignalingOptions options,
         LimitsOptions limits,
-        ILogger logger)
+        ILogger logger,
+        PeerDropMetrics? metrics = null)
     {
         this.hub = hub;
         this.actors = actors;
@@ -45,6 +48,12 @@ public sealed partial class ConnectionTracker
         this.options = options;
         this.limits = limits;
         this.logger = logger;
+        this.metrics = metrics;
+    }
+
+    internal int ActiveBindingCount
+    {
+        get { lock (_gate) return _bindings.Count; }
     }
     [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification cancelled after its write deadline")]
     private static partial void LogNotificationCancelled(ILogger logger);
@@ -114,7 +123,10 @@ public sealed partial class ConnectionTracker
             }
 
             if (!binding.Calls.TryConsume(clock.GetUtcNow(), options.MaxCallsPerMinute))
+            {
+                metrics?.RecordRateLimitRejected("signaling");
                 throw new DomainException("SIGNALING_RATE_LIMITED", 429);
+            }
 
             return binding;
         }
@@ -153,7 +165,10 @@ public sealed partial class ConnectionTracker
             }
 
             if (!binding.Calls.TryConsume(clock.GetUtcNow(), options.MaxCallsPerMinute))
+            {
+                metrics?.RecordRateLimitRejected("signaling");
                 throw new DomainException("SIGNALING_RATE_LIMITED", 429);
+            }
 
             session = sessions.RequireMember(binding.ActorId, sessionId);
             binding.Observed.Add(sessionId);
@@ -316,6 +331,7 @@ public sealed partial class ConnectionTracker
         }
         catch (OperationCanceledException)
         {
+            metrics?.RecordNotificationTimeout();
             LogNotificationCancelled(logger);
         }
     }

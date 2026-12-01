@@ -18,6 +18,7 @@ public sealed class SessionRegistry
     private readonly PairingCodeGenerator codes;
     private readonly SessionOptions options;
     private readonly LimitsOptions _limits;
+    private readonly PeerDropMetrics? _metrics;
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Entry> _sessions = [];
     private readonly Dictionary<string, Guid> _invitations = new(StringComparer.Ordinal);
@@ -28,17 +29,24 @@ public sealed class SessionRegistry
         TimeProvider clock,
         PairingCodeGenerator codes,
         IOptions<SessionOptions> sessionOptions,
-        IOptions<LimitsOptions> limitsOptions)
+        IOptions<LimitsOptions> limitsOptions,
+        PeerDropMetrics? metrics = null)
     {
         this.clock = clock;
         this.codes = codes;
         this.options = sessionOptions.Value;
         _limits = limitsOptions.Value;
+        _metrics = metrics;
     }
 
     public SessionRegistry(TimeProvider clock, PairingCodeGenerator codes, SessionOptions options)
         : this(clock, codes, Options.Create(options), Options.Create(new LimitsOptions()))
     {
+    }
+
+    internal int ActiveSessionCount
+    {
+        get { lock (_gate) return _sessions.Count; }
     }
 
     internal int TrackedRateKeys
@@ -425,7 +433,10 @@ public sealed class SessionRegistry
     {
         var now = clock.GetUtcNow();
         if (_budgets.TryGetValue(key, out var budget) && !budget.CanConsume(now, limit))
+        {
+            _metrics?.RecordRateLimitRejected("pairing-registry");
             throw new DomainException("PAIRING_RATE_LIMITED", 429);
+        }
     }
 
     private void Charge(string key, int limit)
@@ -440,6 +451,9 @@ public sealed class SessionRegistry
         }
 
         if (!budget.TryConsume(now, limit))
+        {
+            _metrics?.RecordRateLimitRejected("pairing-registry");
             throw new DomainException("PAIRING_RATE_LIMITED", 429);
+        }
     }
 }

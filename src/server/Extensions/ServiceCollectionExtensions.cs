@@ -9,6 +9,10 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Features.Signaling;
@@ -73,6 +77,23 @@ public static class ServiceCollectionExtensions
             return new FileOffsetTimeProvider(file);
         });
 
+        services.AddSingleton<PeerDropMetrics>();
+
+        var otel = services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService("PeerDrop"))
+            .WithMetrics(metrics => metrics
+                .AddAspNetCoreInstrumentation()
+                .AddMeter("Microsoft.AspNetCore.SignalR.Server")
+                .AddMeter(PeerDropMetrics.MeterName))
+            .WithTracing(tracing => tracing
+                .AddAspNetCoreInstrumentation()
+                .AddSource("Microsoft.AspNetCore.SignalR.Server"));
+
+        if (!string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        {
+            otel.UseOtlpExporter();
+        }
+
         services.AddSingleton<ActorRegistry>();
         services.AddSingleton<PairingCodeGenerator>();
         services.AddSingleton<SessionRegistry>();
@@ -121,6 +142,8 @@ public static class ServiceCollectionExtensions
                     ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
                     : 60;
                 context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                var policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName ?? "unknown";
+                context.HttpContext.RequestServices.GetService<PeerDropMetrics>()?.RecordRateLimitRejected(policy);
                 var problemDetails = context.HttpContext.RequestServices.GetRequiredService<IProblemDetailsService>();
                 await problemDetails.TryWriteAsync(new ProblemDetailsContext
                 {
