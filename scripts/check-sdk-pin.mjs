@@ -12,6 +12,9 @@ const pinVersion = sdkPin?.version;
 if (!globalVersion || globalVersion !== pinVersion) {
   throw new Error(`SDK mismatch: global.json (${globalVersion}) != sdk-pin.json (${pinVersion}).`);
 }
+if (!/^[a-f0-9]{128}$/.test(sdkPin?.sha512 ?? '')) {
+  throw new Error('sdk-pin.json sha512 must be a 128-character lowercase hex SHA-512 digest.');
+}
 
 const sdkMatch = /mcr\.microsoft\.com\/dotnet\/sdk:([0-9]+\.[0-9]+\.[0-9]+)-noble@(sha256:[a-f0-9]{64})/.exec(
   dockerfile
