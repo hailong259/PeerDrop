@@ -1,10 +1,13 @@
+import { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SignalingClient } from '../../features/pairing/signalr-client';
 import type { SessionView } from '../../features/pairing/session-types';
 import type { TransferRecord } from '../../features/storage/storage-types';
 import type { TransferProgress } from '../../features/transfer/protocol-types';
+import { createBatchTransferSession } from '../../features/transfer/batch-transfer-session';
 import { I18nProvider } from '../../i18n/I18nContext';
+import { createApplicationStorageClient } from '../test-boundary';
 import type { ActiveTransport, PairState } from './usePeerConnection';
 
 const mockControl = vi.hoisted(() => ({
@@ -23,6 +26,7 @@ const mockControl = vi.hoisted(() => ({
     onResumeOffer?: (record: TransferRecord) => void;
     onBatchState?: (snapshot: unknown) => void;
     onResumeSaved?: (transferId: string) => void;
+    onResumeSaveError?: (code: string) => void;
   } | null,
   mockBatch: {
     offer: vi.fn(async () => {}),
@@ -113,6 +117,7 @@ vi.mock('../../features/transfer/batch-transfer-session', () => ({
   })
 }));
 
+import { useTransferEngine } from './useTransferEngine';
 import { useTransferSession } from './useTransferSession';
 
 function makeSignaling(): SignalingClient {
@@ -384,5 +389,337 @@ describe('useTransferSession behavior (DOM)', () => {
 
     await waitFor(() => expect(result.current.displayProgress).not.toBeNull());
     expect(result.current.displayProgress?.stage).toBe('saved');
+  });
+
+  it('resets transfer and error state when transport changes', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const maxMessageBytes = () => 65536;
+    const pair = makePair('session-1');
+    const transport1 = makeTransport(pair.session);
+    const transport2: ActiveTransport = {
+      ...transport1,
+      epoch: '22222222-2222-4222-8222-222222222222',
+      channel: { readyState: 'open' } as RTCDataChannel
+    };
+
+    const { result, rerender } = renderHook(
+      ({ t }: { t: ActiveTransport }) =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport: t,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes
+        }),
+      { initialProps: { t: transport1 }, wrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+    const initialDispose = vi.mocked(createBatchTransferSession).mock.results[0]?.value.dispose;
+
+    act(() => {
+      mockControl.latestBatchCallbacks?.onProgress?.({
+        transferId: 't-1',
+        bytesQueued: 50,
+        bytesReceived: 50,
+        durableOffset: 0,
+        totalBytes: 100,
+        stage: 'transferring',
+        bytesPerSecond: 100,
+        etaSeconds: 1,
+        updatedAt: Date.now()
+      });
+    });
+    await waitFor(() => expect(result.current.progress).not.toBeNull());
+
+    rerender({ t: transport2 });
+    expect(result.current.progress).toBeNull();
+    expect(result.current.workspaceProps.snapshot).toBeNull();
+    expect(initialDispose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(vi.mocked(createBatchTransferSession)).toHaveBeenCalledTimes(2));
+  });
+
+  it('resets session-scoped pending files, preview, and resume state when session id changes', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const maxMessageBytes = () => 65536;
+    const pair1 = makePair('session-1');
+    const transport1 = makeTransport(pair1.session);
+    const pair2 = makePair('session-2');
+    const transport2 = makeTransport(pair2.session);
+
+    const { result, rerender } = renderHook(
+      ({ p, t }: { p: PairState; t: ActiveTransport }) =>
+        useTransferSession({
+          signaling,
+          pair: p,
+          transport: t,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes
+        }),
+      { initialProps: { p: pair1, t: transport1 }, wrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+
+    const dt = {
+      0: new File(['abc'], 'a.txt'),
+      length: 1,
+      item: () => null
+    } as unknown as FileList;
+    act(() => {
+      result.current.workspaceProps.onFilesSelected(dt);
+      mockControl.latestBatchCallbacks?.onResumeOffer?.(sampleRecord);
+    });
+    expect(result.current.workspaceProps.pendingFiles).toHaveLength(1);
+    expect(result.current.workspaceProps.resumeRequest).toEqual(sampleRecord);
+
+    rerender({ p: pair2, t: transport2 });
+    expect(result.current.workspaceProps.pendingFiles).toHaveLength(0);
+    expect(result.current.workspaceProps.resumeRequest).toBeNull();
+    expect(result.current.preview).toBeNull();
+  });
+
+  it('auto-resumes an interrupted receive via consumeInterrupted and client.recover on transport reconnect', async () => {
+    const recoverMock = vi.fn(async () => sampleRecord);
+    vi.mocked(createApplicationStorageClient).mockImplementation(
+      async () =>
+        ({
+          list: vi.fn(async () => []),
+          discard: vi.fn(async () => {}),
+          recover: recoverMock,
+          getFile: vi.fn(async () => new File(['hi'], 'hi.txt', { type: 'text/plain' })),
+          dispose: vi.fn()
+        }) as never
+    );
+
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const maxMessageBytes = () => 65536;
+    const pair = makePair('session-1');
+    const transport1 = makeTransport(pair.session);
+    const transport2: ActiveTransport = {
+      ...transport1,
+      epoch: '33333333-3333-4333-8333-333333333333'
+    };
+
+    const { result, rerender } = renderHook(
+      ({ t }: { t: ActiveTransport | null }) =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport: t,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes
+        }),
+      { initialProps: { t: transport1 as ActiveTransport | null }, wrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+
+    // Simulate active receive reaching durableOffset > 0 (not yet verified/saved).
+    mockControl.mockBatch.snapshot = {
+      batchId: 'b-1',
+      direction: 'receive',
+      stage: 'transferring',
+      currentIndex: 0,
+      entries: [
+        {
+          transferId: 't-1',
+          name: 'report.txt',
+          size: 100,
+          stage: 'transferring',
+          progress: {
+            transferId: 't-1',
+            bytesQueued: 50,
+            bytesReceived: 50,
+            durableOffset: 50,
+            totalBytes: 100,
+            stage: 'transferring',
+            bytesPerSecond: 10,
+            etaSeconds: 5,
+            updatedAt: Date.now()
+          }
+        }
+      ]
+    };
+    act(() => {
+      mockControl.latestBatchCallbacks?.onBatchState?.(mockControl.mockBatch.snapshot);
+    });
+
+    // Drop transport briefly (marks interrupted in cache), then reconnect new transport while still paired.
+    rerender({ t: null });
+    rerender({ t: transport2 });
+
+    await waitFor(() => expect(recoverMock).toHaveBeenCalledWith('t-1'));
+    await waitFor(() =>
+      expect(mockControl.mockBatch.resumeRecord).toHaveBeenCalledWith(
+        sampleRecord,
+        expect.objectContaining({ allowPicker: false })
+      )
+    );
+    await waitFor(() => expect(result.current.workspaceProps.autoResumedNotice).toContain('50%'));
+  });
+
+  it('previews received file from selected directory and falls back to history storage', async () => {
+    const historyFile = new File(['from-history'], 'hist.txt', { type: 'text/plain' });
+
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const pair = makePair('session-1');
+    const transport = makeTransport(pair.session);
+
+    const { result } = renderHook(
+      () =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes: () => 65536
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+    await waitFor(() => expect(mockControl.opfsInstances.length).toBeGreaterThan(0));
+    const historyClient = mockControl.opfsInstances[0]!;
+    historyClient.getFile.mockResolvedValueOnce(historyFile);
+
+    const dirFile = new File(['from-dir'], 'dir.txt', { type: 'text/plain' });
+    act(() => {
+      mockControl.latestBatchCallbacks?.onBatchState?.({
+        batchId: 'b-rx',
+        direction: 'receive',
+        stage: 'done',
+        currentIndex: 0,
+        entries: [{ transferId: 't-dir', name: 'dir.txt', size: 8, stage: 'saved' }]
+      });
+    });
+
+    mockControl.mockBatch.currentDirectory = {
+      name: 'Downloads',
+      getFileHandle: vi.fn(async () => ({
+        getFile: vi.fn(async () => dirFile)
+      }))
+    } as unknown as FileSystemDirectoryHandle;
+
+    await act(async () => {
+      await result.current.workspaceProps.onPreview?.({
+        transferId: 't-dir',
+        name: 'dir.txt',
+        size: 8,
+        stage: 'saved'
+      });
+    });
+    expect(result.current.preview?.file).toBe(dirFile);
+
+    // Without directory handle, preview falls back to history storage.
+    mockControl.mockBatch.currentDirectory = undefined;
+    await act(async () => {
+      await result.current.workspaceProps.onPreview?.({
+        transferId: 't-hist',
+        name: 'hist.txt',
+        size: 12,
+        stage: 'saved'
+      });
+    });
+    expect(historyClient.getFile).toHaveBeenCalledWith('t-hist');
+    expect(result.current.preview?.file).toBe(historyFile);
+  });
+
+  it('initializes and disposes cleanly under React.StrictMode', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const pair = makePair('session-1');
+    const transport = makeTransport(pair.session);
+
+    const strictWrapper = ({ children }: { children: React.ReactNode }) => (
+      <StrictMode>
+        <I18nProvider locale="en">{children}</I18nProvider>
+      </StrictMode>
+    );
+
+    const { result, unmount } = renderHook(
+      () =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport,
+          hadTransport: true,
+          connectionState: 'connected',
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes: () => 65536
+        }),
+      { wrapper: strictWrapper }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+    unmount();
+    expect(mockControl.wakeDispose).toHaveBeenCalled();
+  });
+
+  it('does not recreate transfer session when callback props get new references on rerender', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const pair = makePair('session-1');
+    const transport = makeTransport(pair.session);
+
+    const firstOnSetResumeError = vi.fn();
+    const secondOnSetResumeError = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ errCb }: { errCb: (code: string) => void }) =>
+        useTransferEngine({
+          signaling,
+          pair,
+          transport,
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes: () => 65536,
+          onClearPendingFiles: () => {},
+          onSetResumeRequest: () => {},
+          onSetRemoteResumeFiles: () => {},
+          onSetAutoResumedPercent: () => {},
+          onSetResumeError: errCb,
+          onSetWrongFileName: () => {},
+          onRemoveRemoteResume: () => {}
+        }),
+      { initialProps: { errCb: firstOnSetResumeError } }
+    );
+
+    await waitFor(() => expect(result.current.transfer).not.toBeNull());
+    expect(vi.mocked(createBatchTransferSession)).toHaveBeenCalledTimes(1);
+
+    rerender({ errCb: secondOnSetResumeError });
+    // Flush effects and verify createBatchTransferSession was NOT re-created.
+    await act(async () => {});
+    expect(vi.mocked(createBatchTransferSession)).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      mockControl.latestBatchCallbacks?.onResumeSaveError?.('RESUME_FAILED');
+    });
+    expect(firstOnSetResumeError).not.toHaveBeenCalled();
+    expect(secondOnSetResumeError).toHaveBeenCalledWith('RESUME_FAILED');
   });
 });

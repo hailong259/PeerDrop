@@ -314,4 +314,150 @@ describe('PairingPanel (DOM)', () => {
     await user.click(screen.getByRole('button', { name: 'Join' }));
     expect(screen.getByRole('button', { name: 'Retry invitation' })).toBeInTheDocument();
   });
+
+  it('toggles Quick pair (directJoin), opens QR zoom dialog with showModal, and shows invite expiry', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const sig = createMockSignaling();
+
+    render(
+      <I18nProvider locale="en">
+        <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Create Session' })).toBeEnabled();
+    });
+
+    const quickPair = screen.getByRole('checkbox', { name: 'Quick pair' });
+    expect(quickPair).toBeChecked();
+    await user.click(quickPair);
+    expect(quickPair).not.toBeChecked();
+    await user.click(quickPair);
+    expect(quickPair).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'Create Session' }));
+    expect(api.create).toHaveBeenCalledWith(expect.any(String), true);
+
+    await screen.findByTestId('pair-qr');
+    await user.click(screen.getByRole('button', { name: 'Enlarge QR code' }));
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1);
+    const dialog = screen.getByRole('dialog', { name: 'Pairing QR code' });
+    expect(dialog).toHaveAttribute('open');
+  });
+
+  it('expires pending join request when expiresAt elapses under fake timers and refreshes code', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-01T10:00:00Z'));
+      const api = createMockApi();
+      const sig = createMockSignaling();
+      api.join.mockResolvedValueOnce({
+        requestId: 'req-exp',
+        sessionId: 'sess-1',
+        guestId: 'guest-1',
+        reference: 'REF-EXP',
+        expiresAt: new Date('2026-12-01T10:01:00Z').toISOString(),
+        label: 'Guest'
+      });
+
+      render(
+        <I18nProvider locale="en">
+          <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+        </I18nProvider>
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const codeInput = screen.getByRole('textbox', { name: 'Enter 5-character code' });
+      expect(codeInput).toBeEnabled();
+
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(codeInput, 'ABC12');
+        codeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        screen.getByRole('button', { name: 'Join' }).click();
+      });
+
+      expect(screen.getByTestId('pair-status')).toHaveAttribute('data-state', 'pending');
+
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(screen.getByTestId('pair-status')).toHaveAttribute('data-state', 'idle');
+      expect(screen.getByRole('alert')).toHaveAttribute('data-error-code', 'REQUEST_EXPIRED');
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'Create Session' }).click();
+      });
+      expect(screen.getByTestId('pair-code')).toHaveTextContent('ABCD1234');
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'Refresh code' }).click();
+      });
+      expect(api.refreshInvitation).toHaveBeenCalledWith('sess-1');
+      expect(screen.getByTestId('pair-code')).toHaveTextContent('WXYZ5678');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lazy-imports qr-scanner, stops all camera tracks on cancel, and cleans up tracks on unmount', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const sig = createMockSignaling();
+
+    const stopTrack1 = vi.fn();
+    const stopTrack2 = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack1 }, { stop: stopTrack2 }]
+    } as unknown as MediaStream;
+    const getUserMediaMock = vi.fn(async () => fakeStream);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock }
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(() => new ImageData(2, 2))
+    } as unknown as CanvasRenderingContext2D);
+
+    const { unmount } = render(
+      <I18nProvider locale="en">
+        <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Scan QR with camera' })).toBeEnabled();
+    });
+    expect(getUserMediaMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Scan QR with camera' }));
+    await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Cancel scan' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel scan' }));
+    await waitFor(() => {
+      expect(stopTrack1).toHaveBeenCalledTimes(1);
+      expect(stopTrack2).toHaveBeenCalledTimes(1);
+    });
+
+    // Start scanning again, then unmount while camera stream is active.
+    await user.click(screen.getByRole('button', { name: 'Scan QR with camera' }));
+    await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(2));
+
+    unmount();
+    await waitFor(() => {
+      expect(stopTrack1).toHaveBeenCalledTimes(2);
+      expect(stopTrack2).toHaveBeenCalledTimes(2);
+    });
+  });
 });

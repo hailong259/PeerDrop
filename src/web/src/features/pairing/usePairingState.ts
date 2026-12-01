@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
+  createInitialPairingState,
+  errorCodeOf,
+  type PairingPhase,
+  pairingReducer
+} from './pairing-reducer';
+import {
   clearSavedSessionId,
   readInitialStartupInvite,
   readSavedSessionId,
   writeSavedSessionId
 } from './pairing-storage';
-import { ApiError, SessionClient } from './session-client';
-import type { Invitation, JoinRequestView, SessionView } from './session-types';
+import { SessionClient } from './session-client';
+import type { JoinRequestView, SessionView } from './session-types';
 import { SignalingClient } from './signalr-client';
+import { useQrScanner } from './useQrScanner';
 
-export type PairingPhase = 'idle' | 'inviting' | 'pending' | 'paired' | 'closed';
+export type { PairingPhase };
 
 export interface UsePairingStateOptions {
   api: SessionClient;
@@ -20,157 +27,6 @@ export interface UsePairingStateOptions {
   onUserClose?: () => void;
   onControlReset?: () => void;
   onRequestCloseRef?: { current: (() => Promise<void>) | null };
-}
-
-interface PairingState {
-  actorId: string;
-  ready: boolean;
-  busy: boolean;
-  retry: number;
-  phase: PairingPhase;
-  session: SessionView | null;
-  invitation: Invitation | null;
-  pending: JoinRequestView | null;
-  requests: JoinRequestView[];
-  directJoin: boolean;
-  manualCode: string;
-  retryInvite: string | null;
-  scanning: boolean;
-  error: string;
-  control: string;
-}
-
-type PairingAction =
-  | { type: 'CONNECTION_STATE'; state: string }
-  | { type: 'BOOTSTRAP_READY'; actorId: string }
-  | { type: 'BOOTSTRAP_FAILED'; error: string }
-  | { type: 'SESSION_CREATED'; session: SessionView; invitation: Invitation }
-  | { type: 'SESSION_CHANGED'; session: SessionView }
-  | { type: 'SESSION_RESTORED'; session: SessionView }
-  | { type: 'SESSION_PAIRED'; session: SessionView }
-  | { type: 'SESSION_CLOSED' }
-  | { type: 'CONTROL_RESET_PREPARED' }
-  | { type: 'CONTROL_RESET_COMPLETE'; actorId: string }
-  | { type: 'SIGNALING_LOST'; reason: string }
-  | { type: 'JOIN_REQUESTED'; request: JoinRequestView }
-  | { type: 'JOIN_REQUEST_REMOVED'; requestId: string }
-  | { type: 'JOIN_PENDING'; request: JoinRequestView }
-  | { type: 'PENDING_CLEARED'; error: string }
-  | { type: 'INVITATION_REFRESHED'; invitation: Invitation }
-  | { type: 'SET_READY'; ready: boolean }
-  | { type: 'SET_BUSY'; busy: boolean }
-  | { type: 'INCREMENT_RETRY' }
-  | { type: 'SET_ERROR'; error: string }
-  | { type: 'SET_RETRY_INVITE'; code: string | null }
-  | { type: 'SET_DIRECT_JOIN'; directJoin: boolean }
-  | { type: 'SET_MANUAL_CODE'; manualCode: string }
-  | { type: 'SET_SCANNING'; scanning: boolean };
-
-const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : 'REQUEST_FAILED');
-
-function pairingReducer(state: PairingState, action: PairingAction): PairingState {
-  switch (action.type) {
-    case 'CONNECTION_STATE': {
-      const ready = action.state === 'connected';
-      const clearNetworkErr =
-        ready && (state.error === 'NETWORK_ERROR' || state.error === 'SIGNALING_UNAVAILABLE');
-      return {
-        ...state,
-        control: action.state,
-        ready,
-        error: clearNetworkErr ? '' : state.error
-      };
-    }
-    case 'BOOTSTRAP_READY':
-      return { ...state, actorId: action.actorId, ready: true, error: '' };
-    case 'BOOTSTRAP_FAILED':
-      return { ...state, error: action.error, ready: false };
-    case 'SESSION_CREATED':
-      return {
-        ...state,
-        session: action.session,
-        invitation: action.invitation,
-        phase: 'inviting'
-      };
-    case 'SESSION_CHANGED':
-      return action.session.state === 'paired'
-        ? {
-            ...state,
-            session: action.session,
-            phase: 'paired',
-            pending: null,
-            requests: [],
-            invitation: null
-          }
-        : { ...state, session: action.session, phase: 'inviting' };
-    case 'SESSION_RESTORED':
-    case 'SESSION_PAIRED':
-      return {
-        ...state,
-        session: action.session,
-        phase: 'paired',
-        pending: null,
-        requests: [],
-        invitation: null
-      };
-    case 'SESSION_CLOSED':
-      return {
-        ...state,
-        session: null,
-        pending: null,
-        requests: [],
-        invitation: null,
-        phase: 'closed'
-      };
-    case 'CONTROL_RESET_PREPARED':
-      return {
-        ...state,
-        session: null,
-        pending: null,
-        requests: [],
-        invitation: null,
-        phase: 'idle'
-      };
-    case 'CONTROL_RESET_COMPLETE':
-      return { ...state, actorId: action.actorId, ready: true, control: 'connected' };
-    case 'SIGNALING_LOST':
-      return { ...state, ready: false, control: 'unavailable', error: action.reason };
-    case 'JOIN_REQUESTED':
-      return {
-        ...state,
-        requests: [
-          ...state.requests.filter(item => item.requestId !== action.request.requestId),
-          action.request
-        ].slice(-3)
-      };
-    case 'JOIN_REQUEST_REMOVED':
-      return {
-        ...state,
-        requests: state.requests.filter(item => item.requestId !== action.requestId)
-      };
-    case 'JOIN_PENDING':
-      return { ...state, pending: action.request, phase: 'pending' };
-    case 'PENDING_CLEARED':
-      return { ...state, pending: null, phase: 'idle', error: action.error };
-    case 'INVITATION_REFRESHED':
-      return { ...state, invitation: action.invitation, requests: [] };
-    case 'SET_READY':
-      return { ...state, ready: action.ready };
-    case 'SET_BUSY':
-      return { ...state, busy: action.busy };
-    case 'INCREMENT_RETRY':
-      return { ...state, retry: state.retry + 1 };
-    case 'SET_ERROR':
-      return { ...state, error: action.error };
-    case 'SET_RETRY_INVITE':
-      return { ...state, retryInvite: action.code };
-    case 'SET_DIRECT_JOIN':
-      return { ...state, directJoin: action.directJoin };
-    case 'SET_MANUAL_CODE':
-      return { ...state, manualCode: action.manualCode };
-    case 'SET_SCANNING':
-      return { ...state, scanning: action.scanning };
-  }
 }
 
 export function usePairingState({
@@ -184,30 +40,12 @@ export function usePairingState({
   onRequestCloseRef
 }: UsePairingStateOptions) {
   const [startupInvite] = useState(readInitialStartupInvite);
-  const [state, dispatch] = useReducer(pairingReducer, startupInvite, initialInvite => ({
-    actorId: '',
-    ready: false,
-    busy: false,
-    retry: 0,
-    phase: 'idle' as PairingPhase,
-    session: null,
-    invitation: null,
-    pending: null,
-    requests: [],
-    directJoin: true,
-    manualCode: '',
-    retryInvite: null,
-    scanning: false,
-    error: initialInvite && !initialInvite.code ? 'INVITATION_INVALID' : '',
-    control: 'connecting'
-  }));
+  const [state, dispatch] = useReducer(pairingReducer, startupInvite, createInitialPairingState);
 
   const actorRef = useRef('');
   const sessionRef = useRef<SessionView | null>(null);
   const pendingRef = useRef<JoinRequestView | null>(null);
   const resolutions = useRef(new Map<string, string>());
-  const scanner = useRef<AbortController | null>(null);
-  const camera = useRef<HTMLVideoElement>(null);
   const joining = useRef(false);
   const usedStartupInvite = useRef(false);
   const onSessionChangeRef = useRef(onSessionChange);
@@ -248,15 +86,20 @@ export function usePairingState({
 
   const isPaired = () => sessionRef.current?.state === 'paired';
 
+  const setError = useCallback((error: string) => dispatch({ type: 'SET_ERROR', error }), []);
+
+  const { camera, scanning, openCamera, cancelCamera } = useQrScanner({
+    canStart: () => !joining.current,
+    onCode: code => joinRef.current(code),
+    onError: setError
+  });
+
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has('code')) {
       url.searchParams.delete('code');
       history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
-    return () => {
-      scanner.current?.abort();
-    };
   }, []);
 
   useEffect(() => {
@@ -284,7 +127,7 @@ export function usePairingState({
         dispatch({ type: 'SESSION_CHANGED', session: value });
         if (signaling.observedSessionId !== value.sessionId) {
           void signaling.observe(value.sessionId).catch(failure => {
-            dispatch({ type: 'SET_ERROR', error: codeOf(failure) });
+            dispatch({ type: 'SET_ERROR', error: errorCodeOf(failure) });
           });
         }
       }),
@@ -339,7 +182,7 @@ export function usePairingState({
           }
         }
       } catch (failure) {
-        if (active) dispatch({ type: 'BOOTSTRAP_FAILED', error: codeOf(failure) });
+        if (active) dispatch({ type: 'BOOTSTRAP_FAILED', error: errorCodeOf(failure) });
       }
     })();
 
@@ -370,7 +213,7 @@ export function usePairingState({
     const sessionId = state.session.sessionId;
     const timer = setInterval(() => {
       void signaling.heartbeat(sessionId).catch(failure => {
-        dispatch({ type: 'BOOTSTRAP_FAILED', error: codeOf(failure) });
+        dispatch({ type: 'BOOTSTRAP_FAILED', error: errorCodeOf(failure) });
       });
     }, 20000);
     return () => clearInterval(timer);
@@ -388,7 +231,7 @@ export function usePairingState({
     try {
       await action();
     } catch (failure) {
-      dispatch({ type: 'SET_ERROR', error: codeOf(failure) });
+      dispatch({ type: 'SET_ERROR', error: errorCodeOf(failure) });
     } finally {
       dispatch({ type: 'SET_BUSY', busy: false });
     }
@@ -431,7 +274,7 @@ export function usePairingState({
       syncPending(request);
       dispatch({ type: 'JOIN_PENDING', request });
     } catch (failure) {
-      const reason = codeOf(failure);
+      const reason = errorCodeOf(failure);
       dispatch({ type: 'SET_ERROR', error: reason });
       if (reason === 'NETWORK_ERROR' || reason === 'SIGNALING_UNAVAILABLE') {
         dispatch({ type: 'SET_RETRY_INVITE', code });
@@ -440,41 +283,6 @@ export function usePairingState({
       joining.current = false;
       dispatch({ type: 'SET_BUSY', busy: false });
     }
-  }
-
-  async function openCamera() {
-    const video = camera.current;
-    if (!video || scanner.current || joining.current) return;
-    const controlAbort = new AbortController();
-    scanner.current = controlAbort;
-    dispatch({ type: 'SET_SCANNING', scanning: true });
-    dispatch({ type: 'SET_ERROR', error: '' });
-    try {
-      const { scanInvitation } = await import('./qr-scanner');
-      const code = await scanInvitation(video, window.location.origin, controlAbort.signal);
-      if (!controlAbort.signal.aborted) await join(code);
-    } catch (failure) {
-      if (!controlAbort.signal.aborted) {
-        dispatch({
-          type: 'SET_ERROR',
-          error:
-            failure instanceof Error && failure.message === 'QR_INVITATION_INVALID'
-              ? 'QR_INVITATION_INVALID'
-              : 'CAMERA_UNAVAILABLE'
-        });
-      }
-    } finally {
-      if (scanner.current === controlAbort) {
-        scanner.current = null;
-        dispatch({ type: 'SET_SCANNING', scanning: false });
-      }
-    }
-  }
-
-  function cancelCamera() {
-    scanner.current?.abort();
-    scanner.current = null;
-    dispatch({ type: 'SET_SCANNING', scanning: false });
   }
 
   async function approve(request: JoinRequestView) {
@@ -552,11 +360,10 @@ export function usePairingState({
     (manualCode: string) => dispatch({ type: 'SET_MANUAL_CODE', manualCode }),
     []
   );
-  const setError = useCallback((error: string) => dispatch({ type: 'SET_ERROR', error }), []);
   const retryConnection = useCallback(() => dispatch({ type: 'INCREMENT_RETRY' }), []);
 
   return {
-    state,
+    state: { ...state, scanning },
     camera,
     joining,
     setDirectJoin,
