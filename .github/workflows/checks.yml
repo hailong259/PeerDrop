@@ -102,7 +102,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/runner/docker/dotnet-sdk.tar.gz
-          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
+          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/sdk-pin.json', 'scripts/prepare-browser-runner.mjs', 'global.json') }}
 
       - name: Run Browser Tests (${{ matrix.layer }})
         env:
@@ -132,7 +132,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/runner/docker/dotnet-sdk.tar.gz
-          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/prepare-browser-runner.mjs', 'global.json') }}
+          key: dotnet-sdk-${{ runner.os }}-${{ hashFiles('scripts/sdk-pin.json', 'scripts/prepare-browser-runner.mjs', 'global.json') }}
 
       - name: Run Production Compose Smoke Tests
         run: pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1

@@ -1,7 +1,9 @@
 ARG PLAYWRIGHT_VERSION=1.65.1
+ARG SDK_SHA512
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS sdk
+ARG SDK_SHA512
 COPY dotnet-sdk.tar.gz /tmp/dotnet-sdk.tar.gz
-RUN echo '01bf048cf0495a7ce76be07b9623d385c9d9f172237d0267ded25c31f4b19604d74f1d328d0ee5fe6bcfb23cb20c41fb072c9b84fce6582c20edb1e3d93ea012  /tmp/dotnet-sdk.tar.gz' | sha512sum -c - \
+RUN test -n "$SDK_SHA512" && echo "${SDK_SHA512}  /tmp/dotnet-sdk.tar.gz" | sha512sum -c - \
     && mkdir /opt/peerdrop-dotnet && tar -xzf /tmp/dotnet-sdk.tar.gz -C /opt/peerdrop-dotnet
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
 RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools openssl ca-certificates dbus avahi-daemon libnss-mdns \

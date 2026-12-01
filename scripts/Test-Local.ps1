@@ -13,7 +13,7 @@ try {
     $runnerRaw = & node scripts/prepare-browser-runner.mjs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $runnerMeta = $runnerRaw | ConvertFrom-Json
-    & docker build --build-arg "PLAYWRIGHT_VERSION=$($runnerMeta.playwright)" --tag $runnerMeta.tag .cache/runner/docker
+    & docker build --build-arg "PLAYWRIGHT_VERSION=$($runnerMeta.playwright)" --build-arg "SDK_SHA512=$($runnerMeta.sdkSha512)" --tag $runnerMeta.tag .cache/runner/docker
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $containerArgs = @('run','--rm','--init','--shm-size=1g',
         '--mount',"type=bind,source=$repoRoot,target=/workspace",

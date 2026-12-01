@@ -20,7 +20,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "prepare-browser-runner.mjs exited with code $LASTEXITCODE." }
     $runnerMeta = $runnerRaw | ConvertFrom-Json
     $runner = $runnerMeta.tag
-    Invoke-Checked docker @('build','--build-arg',"PLAYWRIGHT_VERSION=$($runnerMeta.playwright)",'--tag',$runner,'.cache/runner/docker')
+    Invoke-Checked docker @('build','--build-arg',"PLAYWRIGHT_VERSION=$($runnerMeta.playwright)",'--build-arg',"SDK_SHA512=$($runnerMeta.sdkSha512)",'--tag',$runner,'.cache/runner/docker')
 
     $certificateDir = Join-Path $artifactRoot 'certs'
     New-Item -ItemType Directory -Path $certificateDir | Out-Null
@@ -44,9 +44,11 @@ try {
                 'lan' { 'http://peerdrop:8080' }
             }
             try {
-                Invoke-Checked docker ($profile + @('up','--detach','--build'))
+                Invoke-Checked docker ($profile + @('up','--detach','--build','--wait'))
                 $service = & docker @profile ps -q peerdrop
                 if ($LASTEXITCODE -ne 0 -or !$service) { throw 'Compose service container is missing.' }
+                $healthStatus = (& docker inspect --format '{{.State.Health.Status}}' $service).Trim()
+                if ($healthStatus -ne 'healthy') { throw "Compose service container health status is '$healthStatus', expected 'healthy'." }
                 $network = if ($mode -eq 'lan') { "${project}_default" } else { "container:$service" }
                 Invoke-Checked docker @('run','--rm','--init','--shm-size=1g','--network',$network,
                     '--mount',"type=bind,source=$repoRoot,target=/workspace,readonly",
