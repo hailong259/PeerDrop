@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
@@ -57,6 +58,9 @@ public sealed partial class ConnectionTracker
     }
     [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification cancelled after its write deadline")]
     private static partial void LogNotificationCancelled(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Cleanup sweep failed for actor {ActorId}")]
+    private static partial void LogBindingSweepFailed(ILogger logger, Guid actorId, Exception error);
     public sealed class Binding(Guid actorId, Guid credentialId, HubCallerContext context)
     {
         public Guid ActorId { get; } = actorId;
@@ -246,7 +250,7 @@ public sealed partial class ConnectionTracker
             await TryNotifyAsync(token => hub.Clients.Client(target).UserClosedSession(sessionId, token));
     }
 
-    public async Task InvalidateAsync(Guid actorId, Guid credentialId, string reason)
+    public async Task InvalidateAsync(Guid actorId, Guid credentialId, string reason, CancellationToken cancellationToken = default)
     {
         Binding? binding;
         lock (_gate)
@@ -258,7 +262,7 @@ public sealed partial class ConnectionTracker
 
         try
         {
-            await TryNotifyAsync(token => hub.Clients.Client(binding.Context.ConnectionId).CredentialInvalidated(reason, token));
+            await TryNotifyAsync(token => hub.Clients.Client(binding.Context.ConnectionId).CredentialInvalidated(reason, token), cancellationToken);
         }
         finally
         {
@@ -266,36 +270,54 @@ public sealed partial class ConnectionTracker
         }
     }
 
-    public async Task SweepBindingsAsync(Action<Guid> onSessionExpired)
+    public async Task SweepBindingsAsync(Action<Guid> onSessionExpired, CancellationToken cancellationToken = default)
     {
         Binding[] snapshot;
         lock (_gate) snapshot = [.. _bindings.Values];
 
+        var errors = new ConcurrentQueue<Exception>();
         await Parallel.ForEachAsync(
             snapshot,
-            new ParallelOptions { MaxDegreeOfParallelism = 8 },
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken },
             async (binding, ct) =>
             {
-                if (!actors.IsCurrent(binding.ActorId, binding.CredentialId))
+                try
                 {
-                    await InvalidateAsync(binding.ActorId, binding.CredentialId, "CREDENTIAL_EXPIRED");
-                    return;
-                }
-
-                Guid[] observed;
-                lock (_gate) observed = [.. binding.Observed];
-
-                foreach (var sessionId in observed)
-                {
-                    if (!sessions.TryGetMember(binding.ActorId, sessionId, out _))
+                    if (!actors.IsCurrent(binding.ActorId, binding.CredentialId))
                     {
-                        lock (_gate) binding.Observed.Remove(sessionId);
-                        onSessionExpired(sessionId);
-                        await TryNotifyAsync(token =>
-                            hub.Clients.Client(binding.Context.ConnectionId).ControlSessionExpired(sessionId, "SESSION_EXPIRED", token));
+                        await InvalidateAsync(binding.ActorId, binding.CredentialId, "CREDENTIAL_EXPIRED", ct);
+                        return;
+                    }
+
+                    Guid[] observed;
+                    lock (_gate) observed = [.. binding.Observed];
+
+                    foreach (var sessionId in observed)
+                    {
+                        if (!sessions.TryGetMember(binding.ActorId, sessionId, out _))
+                        {
+                            lock (_gate) binding.Observed.Remove(sessionId);
+                            onSessionExpired(sessionId);
+                            await TryNotifyAsync(token =>
+                                hub.Clients.Client(binding.Context.ConnectionId).ControlSessionExpired(sessionId, "SESSION_EXPIRED", token), ct);
+                        }
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LogBindingSweepFailed(logger, binding.ActorId, ex);
+                    errors.Enqueue(ex);
+                }
             });
+
+        if (!errors.IsEmpty)
+        {
+            throw new AggregateException(errors);
+        }
     }
 
     public object GetDiagnostics()
@@ -317,22 +339,55 @@ public sealed partial class ConnectionTracker
         }
     }
 
-    public async Task SendAsync(Func<CancellationToken, Task> operation)
+    public async Task SendAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
     {
         using var timeout = new CancellationTokenSource(options.SendTimeout, clock);
-        await operation(timeout.Token);
+        await SendWithTimeoutAsync(operation, timeout, cancellationToken);
     }
 
-    public async Task TryNotifyAsync(Func<CancellationToken, Task> operation)
+    public async Task TryNotifyAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
     {
+        using var timeout = new CancellationTokenSource(options.SendTimeout, clock);
         try
         {
-            await SendAsync(operation);
+            await SendWithTimeoutAsync(operation, timeout, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            // Already recorded and logged by SendWithTimeoutAsync.
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !timeout.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {
+            if (!timeout.IsCancellationRequested)
+            {
+                metrics?.RecordNotificationTimeout();
+                LogNotificationCancelled(logger);
+            }
+        }
+    }
+
+    private async Task SendWithTimeoutAsync(Func<CancellationToken, Task> operation, CancellationTokenSource timeout, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        try
+        {
+            await operation(linked.Token);
+        }
+        catch (TimeoutException)
+        {
             metrics?.RecordNotificationTimeout();
             LogNotificationCancelled(logger);
+            throw;
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            metrics?.RecordNotificationTimeout();
+            LogNotificationCancelled(logger);
+            throw;
         }
     }
 

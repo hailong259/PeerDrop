@@ -28,7 +28,8 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         lock (_gate)
         {
             var now = clock.GetUtcNow();
-            foreach (var id in _actors.Where(p => IsEvictableOnCreate(p.Value, now)).Select(p => p.Key).ToArray()) _actors.Remove(id);
+            var evictUnconnected = _actors.Count * 5 >= _limits.MaxActors * 4;
+            foreach (var id in _actors.Where(p => IsEvictableOnCreate(p.Value, now, evictUnconnected)).Select(p => p.Key).ToArray()) _actors.Remove(id);
             if (_actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
             return Issue(Guid.NewGuid(), hasConnected: false);
         }
@@ -77,9 +78,9 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         }
     }
 
-    private bool IsEvictableOnCreate(Entry entry, DateTimeOffset now) =>
+    private bool IsEvictableOnCreate(Entry entry, DateTimeOffset now, bool evictUnconnected) =>
         entry.Identity.ExpiresAt <= now
-        || (!entry.HasConnected && now >= entry.CreatedAt + _limits.UnconnectedActorTtl);
+        || (evictUnconnected && !entry.HasConnected && now >= entry.CreatedAt + _limits.UnconnectedActorTtl);
 
     private IssuedCredential Issue(Guid actorId, bool hasConnected)
     {

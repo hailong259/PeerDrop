@@ -21,12 +21,12 @@ public sealed class SignalRTestClient : IAsyncDisposable
     public TaskCompletionSource<string> Invalidated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<(Guid RequestId,string Reason)> JoinResolved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private SignalRTestClient(ServerFixture app, TestActor actor, LongPollingGate? pollGate)
+    private SignalRTestClient(ServerFixture app, TestActor actor, HttpMessageHandler? handlerOverride)
     {
         Connection = new HubConnectionBuilder().WithUrl(app.ConfiguredOrigin + "/hubs/peer", options =>
         {
             options.Transports = HttpTransportType.LongPolling;
-            options.HttpMessageHandlerFactory = _ => pollGate ?? app.Server.CreateHandler();
+            options.HttpMessageHandlerFactory = _ => handlerOverride ?? app.Server.CreateHandler();
             options.Headers["Origin"] = app.ConfiguredOrigin;
             options.Headers["Cookie"] = actor.CookieHeader;
             options.Headers["X-CSRF-TOKEN"] = actor.CsrfToken;
@@ -43,7 +43,7 @@ public sealed class SignalRTestClient : IAsyncDisposable
     {
         queue.Enqueue(value); while (queue.Count > 32) queue.TryDequeue(out _);
     }
-    public static async Task<SignalRTestClient> ConnectAsync(ServerFixture app, TestActor actor, LongPollingGate? pollGate = null)
+    public static async Task<SignalRTestClient> ConnectAsync(ServerFixture app, TestActor actor, HttpMessageHandler? pollGate = null)
     {
         var client = new SignalRTestClient(app, actor, pollGate);
         try

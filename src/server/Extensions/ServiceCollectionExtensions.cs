@@ -82,10 +82,11 @@ public static class ServiceCollectionExtensions
             .ConfigureResource(resource => resource.AddService("PeerDrop"))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
-                .AddMeter("Microsoft.AspNetCore.SignalR.Server")
+                .AddMeter("Microsoft.AspNetCore.Http.Connections")
                 .AddMeter(PeerDropMetrics.MeterName))
             .WithTracing(tracing => tracing
-                .AddAspNetCoreInstrumentation()
+                .AddAspNetCoreInstrumentation(options =>
+                    options.Filter = context => !context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase))
                 .AddSource("Microsoft.AspNetCore.SignalR.Server"));
 
         if (!string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))

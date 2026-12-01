@@ -190,7 +190,7 @@ public sealed class HubSecurityTests
         else
         {
             app.Clock.Advance(TimeSpan.FromHours(2));
-            await app.Services.GetRequiredService<SignalRConnections>().SweepAsync();
+            await app.Services.GetRequiredService<SignalRConnections>().SweepAsync(Token);
             Assert.Equal(pair.Request.SessionId, await guest.Expired.Task.WaitAsync(TimeSpan.FromSeconds(5), Token));
             Assert.Empty(guest.UserClosedSessions);
         }

@@ -142,6 +142,39 @@ public sealed class RateLimitUnitTests
         Assert.NotNull(registry.Authenticate(replacement.Value));
         Assert.NotEqual(unconnected.Identity.ActorId, replacement.Identity.ActorId);
     }
+
+    [Fact]
+    public void Unconnected_actors_remain_valid_after_ttl_when_capacity_is_below_threshold()
+    {
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
+        var limits = Options.Create(new LimitsOptions
+        {
+            MaxActors = 10,
+            UnconnectedActorTtl = TimeSpan.FromMinutes(2),
+            ActorTtl = TimeSpan.FromHours(24)
+        });
+        var registry = new ActorRegistry(clock, limits);
+
+        var staleUnconnected = registry.Create();
+
+        // Advance past UnconnectedActorTtl (2m) while only 1/10 (10%) capacity is used (< 80%).
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var second = registry.Create();
+        Assert.NotNull(registry.Authenticate(staleUnconnected.Value));
+        Assert.NotNull(registry.Authenticate(second.Value));
+
+        // Fill up to 8/10 (80%) with connected actors, then Create() should reclaim stale unconnected actors.
+        registry.MarkConnected(second.Identity.ActorId);
+        for (var i = 0; i < 6; i++)
+        {
+            var c = registry.Create();
+            registry.MarkConnected(c.Identity.ActorId);
+        }
+
+        var next = registry.Create();
+        Assert.NotNull(registry.Authenticate(next.Value));
+        Assert.Null(registry.Authenticate(staleUnconnected.Value));
+    }
 }
 
 [Trait("Layer", "Integration")]

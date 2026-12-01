@@ -83,6 +83,88 @@ public sealed class SessionCleanupServiceTests
         }
     }
 
+    [Fact]
+    public async Task Failing_binding_does_not_abort_remaining_bindings_in_same_sweep()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 0, 0, 0, TimeSpan.Zero));
+        var sessionOptions = Options.Create(new SessionOptions { IdleTtl = TimeSpan.FromMinutes(10) });
+        var limits = Options.Create(new LimitsOptions());
+        var actors = new ActorRegistry(clock, limits);
+        var sessions = new SessionRegistry(clock, new PairingCodeGenerator(), sessionOptions, limits);
+
+        var hubClient = new SelectiveFailingClient();
+        var connections = new SignalRConnections(
+            new FakeHubContext(hubClient),
+            actors,
+            sessions,
+            clock,
+            new SignalingOptions { SendTimeout = TimeSpan.FromSeconds(5) },
+            limits.Value,
+            NullLogger<SignalRConnections>.Instance);
+
+        var expectedExpired = new List<Guid>();
+        for (var i = 0; i < 16; i++)
+        {
+            var actor = actors.Create();
+            var created = sessions.Create(actor.Identity.ActorId);
+            await connections.RegisterAsync(new FakeCallerContext($"conn-{i}", actor.Identity));
+            await connections.ObserveAsync(new FakeCallerContext($"conn-{i}", actor.Identity), created.Session.SessionId);
+            if (i < 4)
+            {
+                hubClient.FailSessions.Add(created.Session.SessionId);
+            }
+            else
+            {
+                expectedExpired.Add(created.Session.SessionId);
+            }
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(11));
+        sessions.SweepExpired();
+
+        await Assert.ThrowsAsync<AggregateException>(() => connections.SweepAsync(TestContext.Current.CancellationToken));
+
+        foreach (var id in expectedExpired)
+        {
+            Assert.Contains(id, hubClient.ExpiredSessions);
+        }
+    }
+
+    [Fact]
+    public async Task Stopping_service_cancels_inflight_sweep_via_stopping_token()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 30, 0, 0, 0, TimeSpan.Zero));
+        var sessionOptions = Options.Create(new SessionOptions { IdleTtl = TimeSpan.FromMinutes(10) });
+        var limits = Options.Create(new LimitsOptions { SweepInterval = TimeSpan.FromSeconds(20) });
+        var actors = new ActorRegistry(clock, limits);
+        var sessions = new SessionRegistry(clock, new PairingCodeGenerator(), sessionOptions, limits);
+
+        var hubClient = new BlockingClient();
+        var connections = new SignalRConnections(
+            new FakeHubContext(hubClient),
+            actors,
+            sessions,
+            clock,
+            new SignalingOptions { SendTimeout = TimeSpan.FromMinutes(10) },
+            limits.Value,
+            NullLogger<SignalRConnections>.Instance);
+
+        var actor = actors.Create();
+        var s = sessions.Create(actor.Identity.ActorId);
+        await connections.RegisterAsync(new FakeCallerContext("conn-1", actor.Identity));
+        await connections.ObserveAsync(new FakeCallerContext("conn-1", actor.Identity), s.Session.SessionId);
+
+        using var service = new SessionCleanupService(sessions, connections, clock, NullLogger<SessionCleanupService>.Instance, limits);
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        clock.Advance(TimeSpan.FromMinutes(11));
+        await hubClient.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        await service.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(hubClient.ObservedCancellation);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, Func<string>? diagnostics = null)
     {
         for (var i = 0; i < 100; i++)
@@ -119,13 +201,13 @@ public sealed class SessionCleanupServiceTests
         public override void Abort() { }
     }
 
-    private sealed class FakeHubContext(FlakyClient client) : IHubContext<PeerHub, IPeerClient>
+    private sealed class FakeHubContext(IPeerClient client) : IHubContext<PeerHub, IPeerClient>
     {
         public IHubClients<IPeerClient> Clients { get; } = new FakeHubClients(client);
         public IGroupManager Groups => throw new NotSupportedException();
     }
 
-    private sealed class FakeHubClients(FlakyClient client) : IHubClients<IPeerClient>
+    private sealed class FakeHubClients(IPeerClient client) : IHubClients<IPeerClient>
     {
         public IPeerClient All => throw new NotSupportedException();
         public IPeerClient AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
@@ -165,6 +247,65 @@ public sealed class SessionCleanupServiceTests
 
             lock (ExpiredSessions) ExpiredSessions.Add(sessionId);
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class SelectiveFailingClient : IPeerClient
+    {
+        public HashSet<Guid> FailSessions { get; } = [];
+        public HashSet<Guid> ExpiredSessions { get; } = [];
+
+        public Task SessionChanged(SessionView session, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task JoinRequested(JoinRequestView request, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task JoinRequestResolved(Guid requestId, string reason, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task AttemptStarted(Attempt attempt, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SdpReceived(SdpEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task IceReceived(IceEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task FileOfferAuthorized(TransferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task BatchOfferAuthorized(BatchOfferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UserClosedSession(Guid sessionId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CredentialInvalidated(string reason, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task ControlSessionExpired(Guid sessionId, string reason, CancellationToken cancellationToken = default)
+        {
+            if (FailSessions.Contains(sessionId))
+            {
+                throw new InvalidOperationException($"boom-{sessionId}");
+            }
+
+            lock (ExpiredSessions) ExpiredSessions.Add(sessionId);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class BlockingClient : IPeerClient
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool ObservedCancellation { get; private set; }
+
+        public Task SessionChanged(SessionView session, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task JoinRequested(JoinRequestView request, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task JoinRequestResolved(Guid requestId, string reason, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task AttemptStarted(Attempt attempt, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SdpReceived(SdpEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task IceReceived(IceEnvelope envelope, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task FileOfferAuthorized(TransferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task BatchOfferAuthorized(BatchOfferPermit permit, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UserClosedSession(Guid sessionId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CredentialInvalidated(string reason, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public async Task ControlSessionExpired(Guid sessionId, string reason, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                ObservedCancellation = true;
+                throw;
+            }
         }
     }
 }

@@ -3,7 +3,9 @@ using PeerDrop.Server.Features.Sessions;
 
 namespace PeerDrop.Server.Features.Signaling;
 
-[JsonConverter(typeof(JsonStringEnumConverter<SdpType>))]
+public sealed class SdpTypeJsonConverter() : JsonStringEnumConverter<SdpType>(allowIntegerValues: false);
+
+[JsonConverter(typeof(SdpTypeJsonConverter))]
 public enum SdpType
 {
     [JsonStringEnumMemberName("offer")]

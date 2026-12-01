@@ -70,10 +70,16 @@ public sealed class SignalRConnections
     public Task InvalidateAsync(Guid actorId, Guid credentialId, string reason) =>
         _tracker.InvalidateAsync(actorId, credentialId, reason);
 
-    public async Task SweepAsync()
+    public async Task SweepAsync(CancellationToken cancellationToken = default)
     {
-        await _tracker.SweepBindingsAsync(_negotiations.Remove);
-        _negotiations.PruneExpiredSessions();
+        try
+        {
+            await _tracker.SweepBindingsAsync(_negotiations.Remove, cancellationToken);
+        }
+        finally
+        {
+            _negotiations.PruneExpiredSessions();
+        }
     }
 
     public object GetDiagnostics() => _tracker.GetDiagnostics();

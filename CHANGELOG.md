@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking (Docker tags):** Container builds from `main` now publish `:edge` and `:sha-<short>` instead of `:latest`; `:latest`, `:<version>`, and `:<major>.<minor>` are now published exclusively from verified `v*` release tags with SBOM, SLSA provenance (`mode=max`), and keyless Cosign signatures after `production` environment approval.
+- Invalid or missing `X-CSRF-TOKEN` headers on state-changing HTTP routes return HTTP `403` with error code `CSRF_REJECTED` (diverging from the initial `400 CSRF_INVALID` draft to align with origin/CSRF authorization semantics).
 - Standardized package management on `npm` workspaces and added root convenience scripts (`start:local`, `test:gate`, `test:compose`, `check`) with cross-platform PowerShell support.
 - Separated optional TURN relay configuration into `compose.turn.yaml` so default `docker compose up` remains zero-config.
 - Hardened mobile/background DataChannel keepalive and SignalR lifecycle timers against OS tab suspension.
