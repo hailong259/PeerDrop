@@ -25,6 +25,7 @@ public sealed partial class SessionRegistry
     private readonly Dictionary<Guid, Entry> _sessions = [];
     private readonly Dictionary<string, Guid> _invitations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SlidingWindowBudget> _budgets = new(StringComparer.Ordinal);
+    private DateTimeOffset _globalLimitLogUntil = DateTimeOffset.MinValue;
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Global pairing join rate budget ({Limit}/min) exhausted")]
     private static partial void LogGlobalJoinRateLimited(ILogger logger, int limit);
@@ -90,14 +91,14 @@ public sealed partial class SessionRegistry
                 "join:global",
                 _limits.JoinGlobalPerMinute,
                 "pairing-global",
-                () => LogGlobalJoinRateLimited(_logger, _limits.JoinGlobalPerMinute));
+                LogGlobalJoinRateLimitedOncePerWindow);
             Charge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
             Charge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
             Charge(
                 "join:global",
                 _limits.JoinGlobalPerMinute,
                 "pairing-global",
-                () => LogGlobalJoinRateLimited(_logger, _limits.JoinGlobalPerMinute));
+                LogGlobalJoinRateLimitedOncePerWindow);
 
             var normalizedCode = NormalizeCode(code);
             if (!_invitations.TryGetValue(normalizedCode, out var sessionId))
@@ -442,6 +443,17 @@ public sealed partial class SessionRegistry
             if (pair.Value.Count == 0)
                 _budgets.Remove(pair.Key);
         }
+    }
+
+    // Called under _gate. Every rejection is counted by the metric, but the warning is written at most once
+    // per rate window so a distributed flood cannot amplify itself into the logs.
+    private void LogGlobalJoinRateLimitedOncePerWindow()
+    {
+        var now = clock.GetUtcNow();
+        if (now < _globalLimitLogUntil)
+            return;
+        _globalLimitLogUntil = now + _limits.RateWindow;
+        LogGlobalJoinRateLimited(_logger, _limits.JoinGlobalPerMinute);
     }
 
     private void EnsureCanCharge(string key, int limit, string policy = "pairing-registry", Action? onRejected = null)
