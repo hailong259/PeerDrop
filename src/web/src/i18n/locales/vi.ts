@@ -247,7 +247,6 @@ export const vi: TranslationDictionary = {
     cancelResumeBtn: 'Hủy tải tiếp',
     retrySaveBtn: 'Chọn lại thư mục & lưu',
     resumeQueueBtn: 'Tiếp tục lượt gửi',
-    openFolderBtn: '📂 Mở thư mục lưu',
     startNewBtn: 'Gửi hoặc nhận lượt mới'
   },
   resumeBanner: {
@@ -277,6 +276,7 @@ export const vi: TranslationDictionary = {
     closeButton: '✕ Đóng',
     unsupported: 'Định dạng file này không hỗ trợ xem trước trực tiếp.',
     tooLarge: 'File văn bản quá lớn để xem trước (> 1 MB).',
+    readFailed: 'Không thể đọc nội dung tệp văn bản này.',
     downloadFallback: 'Tải file xuống'
   },
   errorBoundary: {

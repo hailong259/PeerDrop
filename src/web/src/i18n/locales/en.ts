@@ -245,7 +245,6 @@ export const en: TranslationDictionary = {
     cancelResumeBtn: 'Cancel resume',
     retrySaveBtn: 'Choose folder & save again',
     resumeQueueBtn: 'Resume batch queue',
-    openFolderBtn: '📂 Open save folder',
     startNewBtn: 'Start new transfer'
   },
   resumeBanner: {
@@ -274,6 +273,7 @@ export const en: TranslationDictionary = {
     closeButton: '✕ Close',
     unsupported: 'Direct preview is not supported for this file format.',
     tooLarge: 'This text file is too large to preview (> 1 MB).',
+    readFailed: 'Could not read this text file.',
     downloadFallback: 'Download file'
   },
   errorBoundary: {

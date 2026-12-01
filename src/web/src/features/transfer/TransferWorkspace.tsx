@@ -45,7 +45,6 @@ export interface TransferWorkspaceProps {
   onContinue: () => void;
   onCancel: (keepPartial: boolean) => Promise<void>;
   onPreview?: (entry: BatchItem) => void | Promise<void>;
-  onOpenFolder?: () => void | Promise<void>;
   onRetrySave?: () => void | Promise<void>;
   onResumeQueue?: () => void | Promise<void>;
   onStartNew?: () => void;
@@ -422,7 +421,6 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           isPaused={props.isPaused}
           canOffer={canOffer}
           dataOpen={dataOpen}
-          canChooseDirectory={canChooseDirectory}
           autoResumedNotice={props.autoResumedNotice}
           errorCode={
             props.workspaceError ||
@@ -433,7 +431,6 @@ export function TransferWorkspace(props: TransferWorkspaceProps) {
           onContinue={props.onContinue}
           onCancel={props.onCancel}
           onPreview={props.onPreview}
-          onOpenFolder={props.onOpenFolder}
           onRetrySave={props.onRetrySave}
           onResumeQueue={props.onResumeQueue}
           onStartNew={props.onStartNew}

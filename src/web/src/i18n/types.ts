@@ -197,7 +197,6 @@ export interface TranslationDictionary {
     cancelResumeBtn: string;
     retrySaveBtn: string;
     resumeQueueBtn: string;
-    openFolderBtn: string;
     startNewBtn: string;
   };
   resumeBanner: {
@@ -226,6 +225,7 @@ export interface TranslationDictionary {
     closeButton: string;
     unsupported: string;
     tooLarge: string;
+    readFailed: string;
     downloadFallback: string;
   };
   errorBoundary: {

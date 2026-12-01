@@ -136,4 +136,19 @@ describe('MediaPreviewModal (DOM)', () => {
       'report.pdf'
     );
   });
+
+  it('displays an error message when reading a text file fails', async () => {
+    const brokenFile = new File(['abc'], 'broken.txt', { type: 'text/plain' });
+    vi.spyOn(brokenFile, 'text').mockRejectedValueOnce(new Error('Read error'));
+
+    render(
+      <I18nProvider locale="en">
+        <MediaPreviewModal file={brokenFile} fileName="broken.txt" onClose={() => {}} />
+      </I18nProvider>
+    );
+
+    const errEl = await screen.findByTestId('media-preview-read-error');
+    expect(errEl).toHaveAttribute('role', 'alert');
+    expect(errEl).toHaveTextContent('Could not read this text file.');
+  });
 });

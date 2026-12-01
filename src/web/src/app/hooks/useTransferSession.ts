@@ -226,26 +226,6 @@ export function useTransferSession({
         history.historyStorage,
         engine.setStorageError
       ),
-    onOpenFolder: async () => {
-      engine.setStorageError('');
-      try {
-        if ('showOpenFilePicker' in window) {
-          const picker = Reflect.get(window, 'showOpenFilePicker') as
-            ((opts?: { startIn?: FileSystemDirectoryHandle }) => Promise<unknown>) | undefined;
-          if (picker) {
-            await picker(
-              engine.batch?.currentDirectory
-                ? { startIn: engine.batch.currentDirectory }
-                : undefined
-            );
-          }
-        }
-      } catch (err) {
-        if ((err as { name?: string } | null)?.name !== 'AbortError') {
-          engine.setStorageError(mapTransferErrorCode(err, 'DIRECTORY_PICK_FAILED'));
-        }
-      }
-    },
     onRetrySave: () => engine.batch?.retrySave(),
     onResumeQueue: () => engine.batch?.resumeQueue(),
     onStartNew: () => {

@@ -27,10 +27,12 @@ export function MediaPreviewModal({
 
   const [urlEntry, setUrlEntry] = useState<{ file: Blob | File; url: string } | null>(null);
   const [textEntry, setTextEntry] = useState<{ file: Blob | File; text: string } | null>(null);
+  const [textErrorFile, setTextErrorFile] = useState<Blob | File | null>(null);
 
   const textTooLarge = category === 'text' && file.size > MAX_TEXT_PREVIEW_BYTES;
   const objectUrl = urlEntry?.file === file ? urlEntry.url : null;
   const textContent = textEntry?.file === file ? textEntry.text : null;
+  const textReadFailed = textErrorFile === file;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -63,11 +65,20 @@ export function MediaPreviewModal({
     }
 
     let cancelled = false;
-    void file.text().then(text => {
-      if (!cancelled) {
-        setTextEntry({ file, text });
-      }
-    });
+    void file
+      .text()
+      .then(text => {
+        if (!cancelled) {
+          setTextErrorFile(null);
+          setTextEntry({ file, text });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTextEntry(null);
+          setTextErrorFile(file);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -158,7 +169,17 @@ export function MediaPreviewModal({
             </p>
           )}
 
-          {category === 'text' && !textTooLarge && textContent !== null && (
+          {category === 'text' && !textTooLarge && textReadFailed && (
+            <p
+              className="media-preview-unsupported"
+              role="alert"
+              data-testid="media-preview-read-error"
+            >
+              {t.mediaPreview.readFailed}
+            </p>
+          )}
+
+          {category === 'text' && !textTooLarge && !textReadFailed && textContent !== null && (
             <pre className="media-preview-text" data-testid="media-preview-text">
               {textContent}
             </pre>

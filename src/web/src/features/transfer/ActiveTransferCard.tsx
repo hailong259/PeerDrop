@@ -22,14 +22,12 @@ interface Props {
   isPaused: boolean;
   canOffer?: boolean;
   dataOpen?: boolean;
-  canChooseDirectory?: boolean;
   autoResumedNotice?: string | null;
   errorCode?: string;
   onPause: () => void;
   onContinue: () => void;
   onCancel: (keepPartial: boolean) => Promise<void>;
   onPreview?: (entry: BatchItem) => void | Promise<void>;
-  onOpenFolder?: () => void | Promise<void>;
   onRetrySave?: () => void | Promise<void>;
   onResumeQueue?: () => void | Promise<void>;
   onStartNew?: () => void;
@@ -177,14 +175,12 @@ export function ActiveTransferCard({
   isPaused,
   canOffer = true,
   dataOpen = true,
-  canChooseDirectory = false,
   autoResumedNotice,
   errorCode,
   onPause,
   onContinue,
   onCancel,
   onPreview,
-  onOpenFolder,
   onRetrySave,
   onResumeQueue,
   onStartNew
@@ -377,20 +373,12 @@ export function ActiveTransferCard({
 
   const showRetrySaveButton = !!(receiverRetry && onRetrySave);
   const showResumeQueueButton = !!(senderResumeQueue && onResumeQueue);
-  const showOpenFolderButton = !!(
-    isDone &&
-    !isSend &&
-    canChooseDirectory &&
-    snapshot?.folderName &&
-    onOpenFolder
-  );
   const showStartNewButton = !!(canStartNew && onStartNew);
   const hasActionButtons =
     canPauseOrResume ||
     canCancel ||
     showRetrySaveButton ||
     showResumeQueueButton ||
-    showOpenFolderButton ||
     showStartNewButton;
 
   return (
@@ -635,16 +623,6 @@ export function ActiveTransferCard({
               onClick={() => void runLockedAction(onResumeQueue!)}
             >
               {t.activeCard.resumeQueueBtn}
-            </button>
-          )}
-          {showOpenFolderButton && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={busyAction}
-              onClick={() => void runLockedAction(onOpenFolder!, 'DIRECTORY_PICK_FAILED')}
-            >
-              {t.activeCard.openFolderBtn}
             </button>
           )}
           {showStartNewButton && (

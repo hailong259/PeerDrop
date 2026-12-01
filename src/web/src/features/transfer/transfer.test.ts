@@ -420,3 +420,78 @@ it('resets_keepalive_and_pings_on_visibilitychange_and_resume_events', async () 
     vi.unstubAllGlobals();
   }
 });
+
+it('closes_silently_unresponsive_datachannel_when_tab_is_hidden_with_60s_throttled_ticks', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal('document', {
+    visibilityState: 'hidden' as DocumentVisibilityState,
+    addEventListener: (type: string, fn: () => void) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    }
+  });
+
+  try {
+    const f = fixture();
+    await vi.advanceTimersByTimeAsync(10);
+    f.b.dropMessages = true;
+
+    // Simulate Chrome throttling background interval ticks to 60s while tab is hidden.
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.a.readyState).toBe('open');
+    expect(f.a.controls.some(c => JSON.parse(c).type === 'PING')).toBe(true);
+
+    // Another 60s of genuine silence while hidden must close the channel.
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.a.readyState).toBe('closed');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('removes_visibility_and_resume_listeners_when_keepalive_stops', async () => {
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal('document', {
+    visibilityState: 'visible' as DocumentVisibilityState,
+    addEventListener: (type: string, fn: () => void) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    }
+  });
+
+  try {
+    const { KeepaliveMonitor } = await import('./keepalive');
+    const monitor = new KeepaliveMonitor({
+      channel: {
+        readyState: 'open',
+        bufferedAmount: 0,
+        close: vi.fn()
+      } as unknown as RTCDataChannel,
+      isDisposed: () => false,
+      sendPing: vi.fn()
+    });
+
+    monitor.start();
+    expect(listeners.get('visibilitychange')?.size).toBe(1);
+    expect(listeners.get('resume')?.size).toBe(1);
+
+    monitor.stop();
+    expect(listeners.get('visibilitychange')?.size).toBe(0);
+    expect(listeners.get('resume')?.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

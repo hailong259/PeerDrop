@@ -2,6 +2,7 @@ import { HIGH_WATER } from './send';
 
 const KEEPALIVE_INTERVAL_MS = 15_000;
 const KEEPALIVE_TIMEOUT_MS = 45_000;
+const HIDDEN_KEEPALIVE_TIMEOUT_MS = 120_000;
 
 interface KeepaliveOptions {
   channel: RTCDataChannel;
@@ -71,12 +72,14 @@ export class KeepaliveMonitor {
       const now = Date.now();
       const elapsedSinceTick = now - this.lastTickAt;
       this.lastTickAt = now;
-      if (elapsedSinceTick > KEEPALIVE_INTERVAL_MS * 2) {
+      const isHidden = doc?.visibilityState === 'hidden';
+      if (!isHidden && elapsedSinceTick > KEEPALIVE_INTERVAL_MS * 2) {
         this.lastInboundAt = now;
         this.dispatchPing();
         return;
       }
-      if (now - this.lastInboundAt >= KEEPALIVE_TIMEOUT_MS) {
+      const silenceTimeout = isHidden ? HIDDEN_KEEPALIVE_TIMEOUT_MS : KEEPALIVE_TIMEOUT_MS;
+      if (now - this.lastInboundAt >= silenceTimeout) {
         this.stop();
         this.options.channel.close();
         return;

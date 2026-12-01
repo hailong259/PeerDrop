@@ -78,12 +78,16 @@ export function useStorageHistory(refreshTriggerDeps: {
   const discardRecord = useCallback(
     async (transferId: string, onError: (code: string) => void) => {
       if (!historyStorage) return;
-      onError('');
+      if (mountedRef.current) {
+        onError('');
+      }
       try {
         await historyStorage.discard(transferId);
         await refreshUnfinished(historyStorage);
       } catch (err) {
-        onError(mapTransferErrorCode(err, 'RESUME_FAILED'));
+        if (mountedRef.current) {
+          onError(mapTransferErrorCode(err, 'RESUME_FAILED'));
+        }
       }
     },
     [historyStorage, refreshUnfinished]

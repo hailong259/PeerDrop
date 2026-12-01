@@ -183,16 +183,15 @@ describe('ActiveTransferCard', () => {
         progress: { ...singleProgress, stage: 'saved', bytesReceived: 1048576 },
         direction: 'receive',
         isPaused: false,
-        canChooseDirectory: true,
         onPause: () => {},
         onContinue: () => {},
         onCancel: async () => {},
-        onOpenFolder: () => {},
         onStartNew: () => {}
       })
     );
     expect(receiveHtml).toContain('2/2 files received · 2 MB');
-    expect(receiveHtml).toContain('📂 Open save folder');
+    expect(receiveHtml).toContain('Save folder: Photos');
+    expect(receiveHtml).not.toContain('Open save folder');
     expect(receiveHtml).toContain('Start new transfer');
   });
 

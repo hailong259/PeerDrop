@@ -24,5 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hardened mobile/background DataChannel keepalive and SignalR lifecycle timers against OS tab suspension.
 
 ### Removed
+- Misleading `Open save folder` (`openFolderBtn` / `onOpenFolder`) button that invoked `showOpenFilePicker` and discarded the selection; the saved folder name remains displayed on completion.
 - Orphaned and unwired experimental modules (`TransferFeed.tsx`, `DirectDiskStorage`, `MemoryBlobStorage`, `BatchKvStore`, `batch-kv` endpoints, `worker-placeholder.ts`, `ManualTimeProvider`) and unused dependencies (`canvas-confetti`).
 - Legacy `PeerDrop.sln` (standardized on `PeerDrop.slnx`), superseded `implementation-decisions.md` (migrated to `docs/adr/`), and internal planning docs.

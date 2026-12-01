@@ -25,14 +25,14 @@ export const HubEvents = {
 export type HubMethodName = (typeof HubMethods)[keyof typeof HubMethods];
 export type HubEventName = (typeof HubEvents)[keyof typeof HubEvents];
 
-const EXACT_CODE_REGEX = /^([A-Z][A-Z0-9_]{2,63})$/;
-const LEGACY_WRAPPED_CODE_REGEX = /^.*?(?:HubException:\s*|\b)([A-Z][A-Z0-9_]{2,63})\s*$/;
+const DIRECT_CODE_REGEX = /^([A-Z][A-Z0-9_]{2,63})$/;
+const HUB_EXCEPTION_CODE_REGEX = /^.*?HubException:\s*([A-Z][A-Z0-9_]{2,63})\s*$/;
 
 export function parseHubErrorCode(error: unknown): string {
   if (!(error instanceof Error)) return 'SIGNALING_ERROR';
   const message = error.message.trim();
-  const exact = EXACT_CODE_REGEX.exec(message);
+  const exact = DIRECT_CODE_REGEX.exec(message);
   if (exact?.[1]) return exact[1];
-  const wrapped = LEGACY_WRAPPED_CODE_REGEX.exec(message);
+  const wrapped = HUB_EXCEPTION_CODE_REGEX.exec(message);
   return wrapped?.[1] ?? 'SIGNALING_ERROR';
 }

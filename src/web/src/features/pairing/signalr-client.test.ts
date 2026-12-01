@@ -299,6 +299,8 @@ describe('SignalingClient mobile visibility resilience', () => {
       )
     ).toBe('NOT_A_MEMBER');
     expect(parseHubErrorCode(new Error('unexpected failure message'))).toBe('SIGNALING_ERROR');
+    expect(parseHubErrorCode(new Error('Network ERROR'))).toBe('SIGNALING_ERROR');
+    expect(parseHubErrorCode(new Error('Connection closed with CODE'))).toBe('SIGNALING_ERROR');
     expect(parseHubErrorCode('NOT_AN_ERROR')).toBe('SIGNALING_ERROR');
   });
 });

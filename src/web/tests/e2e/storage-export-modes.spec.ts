@@ -8,7 +8,7 @@ import {
   storedFile
 } from '../harness/fixtures/ui-transfer';
 
-test('desktop_direct_disk_stream_auto_saves_and_reveals_folder', async ({ app }) => {
+test('desktop_direct_disk_stream_auto_saves_and_shows_folder_name', async ({ app }) => {
   const source = await createFileFixture(app.artifactRoot, 65536, 'vgo-photo.jpg');
   const peers = await pairUi(app);
 
@@ -25,9 +25,9 @@ test('desktop_direct_disk_stream_auto_saves_and_reveals_folder', async ({ app })
   await expect(peers.guest.getByTestId('active-file-name')).toHaveText('vgo-photo.jpg');
   await expect(peers.guest.locator('.auto-cleaned-badge')).toHaveCount(0);
 
-  // Verify "📂 Open save folder" button is rendered on desktop completion
-  const openFolderBtn = peers.guest.getByRole('button', { name: /Open save folder/ });
-  await expect(openFolderBtn).toBeVisible();
+  // Verify saved folder name is displayed on desktop completion without misleading picker buttons
+  await expect(peers.guest.getByText(/Save folder:\s*peerdrop-receive-sandbox/)).toBeVisible();
+  await expect(peers.guest.getByRole('button', { name: /Open save folder/ })).toHaveCount(0);
 
   // Verify that "Manage local data" accordion is completely gone
   await expect(peers.guest.getByText('Manage local data', { exact: true })).toHaveCount(0);
