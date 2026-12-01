@@ -51,6 +51,7 @@ export function usePeerConnection({
   const onBeforeCloseRef = useRef(onBeforeClose);
 
   const [transport, setTransport] = useState<ActiveTransport | null>(null);
+  const [peerConnection, setPeerConnection] = useState<RTCPeerConnection | null>(null);
   const [hadTransport, setHadTransport] = useState(Boolean(transport));
   const [connection, setConnection] = useState<{
     state: ConnectionState;
@@ -102,6 +103,7 @@ export function usePeerConnection({
     isConnecting.current = false;
     onBeforeCloseRef.current?.(cancelActive);
     setTransport(null);
+    setPeerConnection(null);
     generation.current++;
     cohort.current = '';
     controller.current?.close('USER_CLOSE');
@@ -128,14 +130,17 @@ export function usePeerConnection({
           const activeSignaling = faults?.dropCandidates
             ? candidateFaultBoundary(signaling)
             : signaling;
-          controller.current = new PeerConnectionController({
+          const peerCtrl = new PeerConnectionController({
             signaling: activeSignaling,
             session: { ...session, actorId },
             iceServers: configuration.iceServers,
             allowTurn: true,
             refreshIceServers: async () => (await api.connectionConfig(true)).iceServers,
             onState: (state, reason) => {
-              if (ticket === generation.current) setConnection({ state, reason });
+              if (ticket === generation.current) {
+                setConnection({ state, reason });
+                setPeerConnection(controller.current?.peerConnection ?? null);
+              }
             },
             onChannel: (channel, epoch) => {
               if (ticket === generation.current) {
@@ -144,7 +149,11 @@ export function usePeerConnection({
               }
             }
           });
-          await controller.current.connect();
+          controller.current = peerCtrl;
+          await peerCtrl.connect();
+          if (ticket === generation.current) {
+            setPeerConnection(peerCtrl.peerConnection ?? null);
+          }
         } catch (error) {
           if (ticket === generation.current) {
             setConnection({
@@ -268,6 +277,7 @@ export function usePeerConnection({
 
   return {
     controller,
+    peerConnection,
     cohort,
     transport,
     hadTransport,

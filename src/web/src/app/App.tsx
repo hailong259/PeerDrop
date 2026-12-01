@@ -139,7 +139,7 @@ export default function App() {
           >
             <SectionErrorBoundary sectionName="diagnostics-panel">
               <DiagnosticsPanel
-                pc={peer.controller.current?.peerConnection ?? null}
+                pc={peer.peerConnection}
                 transfer={transferSession.transfer}
                 progress={transferSession.displayProgress}
               />
@@ -163,7 +163,7 @@ export default function App() {
         {isPaired && (
           <SectionErrorBoundary sectionName="footer-diagnostics" variant="inline">
             <DiagnosticsPanel
-              pc={peer.controller.current?.peerConnection ?? null}
+              pc={peer.peerConnection}
               transfer={transferSession.transfer}
               progress={transferSession.displayProgress}
               summaryLabel={t.app.footerDiagnosticsLabel}
