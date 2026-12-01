@@ -13,7 +13,7 @@ pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 
 `Test-Local.ps1` runs locked .NET restore/build, TypeScript checks, normal/test builds, server and frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. `Test-Compose.ps1` exercises the Production image over loopback HTTP, direct HTTPS with a disposable CA, and non-loopback HTTP. Both check the normal build for test-control leakage. The browser trust store belongs to the disposable container.
 
-The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.115` (Playwright 1.65.1, SDK 10.0.115, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
+The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.404` (Playwright 1.65.1, SDK 10.0.404, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
 
 ## Focused gates
 

@@ -21,13 +21,9 @@ if (!sdkMatch) {
 }
 
 const [, dockerTagVersion, dockerDigest] = sdkMatch;
-const parseSemver = v => v.split('.').map(Number);
-const [gMajor, gMinor, gPatch] = parseSemver(globalVersion);
-const [dMajor, dMinor, dPatch] = parseSemver(dockerTagVersion);
-
-if (dMajor !== gMajor || dMinor !== gMinor || dPatch < gPatch) {
+if (dockerTagVersion !== globalVersion) {
   throw new Error(
-    `Dockerfile SDK ${dockerTagVersion} is incompatible with global.json / sdk-pin.json (${globalVersion}).`
+    `Dockerfile SDK ${dockerTagVersion} must equal global.json / sdk-pin.json (${globalVersion}) so tests and production build on the same SDK.`
   );
 }
 

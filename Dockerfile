@@ -7,7 +7,6 @@ COPY src/web src/web
 RUN npm run build --workspace @peerdrop/web
 
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS server-build
-ARG TARGETARCH
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/server/PeerDrop.Server.csproj src/server/packages.lock.json src/server/
