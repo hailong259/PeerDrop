@@ -171,6 +171,7 @@ export function fixture(
     streamingOnly?: boolean;
     maxMessageBytes?: number;
     onResumeAvailable?: (files: ResumeAvailableEntry[]) => void;
+    onProtocolUnavailable?: (code: string) => void;
   } = {}
 ) {
   const a = new Channel(),
@@ -240,7 +241,8 @@ export function fixture(
       if (options.autoAccept !== false) void receiver.accept(manifest.transferId).catch(() => {});
     },
     onProgress: () => {},
-    onResumeAvailable: options.onResumeAvailable
+    onResumeAvailable: options.onResumeAvailable,
+    onProtocolUnavailable: options.onProtocolUnavailable
   });
   controllers.push(sender, receiver);
   return {

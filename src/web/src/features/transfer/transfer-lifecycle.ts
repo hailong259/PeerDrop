@@ -105,7 +105,13 @@ export function failTransfer(
 export function handleChannelClosed(ctx: TransferContext, targets: LifecycleTargets) {
   targets.keepalive.stop();
   targets.progressPublisher.stop();
-  targets.handshake.handleChannelClosed();
+  // Local failures/cancellations abort or terminate the transfer before closing the channel;
+  // do not misreport that teardown as a peer protocol mismatch.
+  if (!ctx.lifetime.signal.aborted && !(ctx.active && isTerminalStage(ctx.active.stage))) {
+    targets.handshake.handleChannelClosed();
+  } else {
+    targets.handshake.clearTimers();
+  }
   ctx.lifetime.abort(new Error('CHANNEL_CLOSED'));
   ctx.changed();
   const a = ctx.active;

@@ -23,10 +23,11 @@ for attempt in {1..50}; do
   sleep 0.1
 done
 if test "$mdns_ready" != true; then cat /tmp/peerdrop-dbus.log /tmp/peerdrop-avahi.log >&2; exit 1; fi
-certdir=/workspace/test-artifacts/certs
+certdir=/tmp/peerdrop-certs
 mkdir -p /workspace/test-artifacts/vstest /workspace/test-artifacts/reports
 generate_test_ca_and_leaf "$certdir" 'PeerDrop isolated test CA'
 trust_test_ca "$certdir/ca.crt" 'peerdrop-isolated-test'
+rm -f "$certdir/ca.key" "$certdir/localhost.csr" "$certdir/leaf.ext" "$certdir/ca.srl"
 export NODE_EXTRA_CA_CERTS="$certdir/ca.crt" PEERDROP_CERT_PEM="$certdir/localhost.crt" PEERDROP_KEY_PEM="$certdir/localhost.key"
 export npm_config_cache=/workspace/.cache/runner/npm NUGET_PACKAGES=/workspace/.cache/runner/nuget
 export npm_config_update_notifier=false VSTEST_ARTIFACTS_DIRECTORY=/workspace/test-artifacts/vstest

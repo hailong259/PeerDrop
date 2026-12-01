@@ -204,8 +204,19 @@ export class ResumeNegotiation {
         durableOffset: a.durable
       });
     } catch (error) {
-      if (a.abort.signal.aborted) await this.ctx.afterAbortedStorage(a);
-      else this.ctx.fail(this.ctx.code(error));
+      if (a.abort.signal.aborted) {
+        await this.ctx.afterAbortedStorage(a);
+      } else {
+        a.stage = 'failed';
+        a.abort.abort();
+        this.ctx.publish();
+        if (a.stored) {
+          void this.ctx.deps.storage
+            .setStage(a.id, 'failed')
+            .then(() => this.ctx.deps.storage.close(a.id))
+            .catch(() => {});
+        }
+      }
       throw error;
     } finally {
       a.storagePending = false;
