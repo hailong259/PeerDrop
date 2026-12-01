@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source /workspace/scripts/lib/certs.sh
 layer=${1:-All}
 shift || true
 # WebKit's GLib port registers private ICE hostnames through the system
@@ -23,15 +24,9 @@ for attempt in {1..50}; do
 done
 if test "$mdns_ready" != true; then cat /tmp/peerdrop-dbus.log /tmp/peerdrop-avahi.log >&2; exit 1; fi
 certdir=/workspace/test-artifacts/certs
-mkdir -p "$certdir" /root/.pki/nssdb /workspace/test-artifacts/vstest /workspace/test-artifacts/reports
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$certdir/ca.key" -out "$certdir/ca.crt" -subj '/CN=PeerDrop isolated test CA' >/dev/null 2>&1
-openssl req -newkey rsa:2048 -nodes -keyout "$certdir/localhost.key" -out "$certdir/localhost.csr" -subj '/CN=localhost' >/dev/null 2>&1
-printf 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1\nextendedKeyUsage=serverAuth\n' > "$certdir/leaf.ext"
-openssl x509 -req -in "$certdir/localhost.csr" -CA "$certdir/ca.crt" -CAkey "$certdir/ca.key" -CAcreateserial -days 1 -extfile "$certdir/leaf.ext" -out "$certdir/localhost.crt" >/dev/null 2>&1
-cp "$certdir/ca.crt" /usr/local/share/ca-certificates/peerdrop-isolated-test.crt
-update-ca-certificates >/dev/null 2>&1
-certutil -N --empty-password -d sql:/root/.pki/nssdb
-certutil -A -n peerdrop-isolated-test -t 'C,,' -i "$certdir/ca.crt" -d sql:/root/.pki/nssdb
+mkdir -p /workspace/test-artifacts/vstest /workspace/test-artifacts/reports
+generate_test_ca_and_leaf "$certdir" 'PeerDrop isolated test CA'
+trust_test_ca "$certdir/ca.crt" 'peerdrop-isolated-test'
 export NODE_EXTRA_CA_CERTS="$certdir/ca.crt" PEERDROP_CERT_PEM="$certdir/localhost.crt" PEERDROP_KEY_PEM="$certdir/localhost.key"
 export npm_config_cache=/workspace/.cache/runner/npm NUGET_PACKAGES=/workspace/.cache/runner/nuget
 export npm_config_update_notifier=false VSTEST_ARTIFACTS_DIRECTORY=/workspace/test-artifacts/vstest
@@ -41,6 +36,7 @@ export PEERDROP_BACKEND_DLL=/tmp/peerdrop-build/bin/PeerDrop.Server/debug/PeerDr
 npm run typecheck --workspace @peerdrop/web
 npm run build --workspace @peerdrop/web
 node scripts/check-prod-build.mjs
+node scripts/check-bundle-budget.mjs
 npm run build:test --workspace @peerdrop/web
 skip_server_tests=${PEERDROP_SKIP_SERVER_TESTS:-false}
 server_tests() {

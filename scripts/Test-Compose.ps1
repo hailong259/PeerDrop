@@ -12,6 +12,7 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
 
 Push-Location $repoRoot
 try {
+    Invoke-Checked node @('scripts/prune-test-artifacts.mjs')
     Invoke-Checked docker @('compose','config','--quiet')
     New-Item -ItemType Directory -Path $artifactRoot | Out-Null
     $sourceManifest = Join-Path $artifactRoot 'source-manifest.json'

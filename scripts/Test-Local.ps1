@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $repoRoot
 try {
+    & node scripts/prune-test-artifacts.mjs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & node scripts/write-test-evidence.mjs capture
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $runnerRaw = & node scripts/prepare-browser-runner.mjs

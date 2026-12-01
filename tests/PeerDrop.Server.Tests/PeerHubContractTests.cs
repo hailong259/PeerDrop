@@ -86,14 +86,25 @@ public sealed partial class PeerHubContractTests
         Assert.Equal("PEER_UNAVAILABLE", canceledEx.Message);
     }
 
-    private static string FindRepoRoot()
+    private static string FindRepoRoot([System.Runtime.CompilerServices.CallerFilePath] string sourcePath = "")
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
+        string[] roots =
+        [
+            AppContext.BaseDirectory,
+            Directory.GetCurrentDirectory(),
+            Path.GetDirectoryName(sourcePath) ?? string.Empty
+        ];
+        foreach (var start in roots)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "PeerDrop.slnx")))
-                return dir.FullName;
-            dir = dir.Parent;
+            if (string.IsNullOrEmpty(start))
+                continue;
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "PeerDrop.slnx")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
         }
         throw new InvalidOperationException("Could not locate repository root from test base directory.");
     }

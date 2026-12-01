@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace @peerdrop/web",
+    "start:local": "pwsh -NoProfile -File scripts/Start-Local.ps1",
     "build": "npm run build --workspace @peerdrop/web",
     "typecheck": "npm run typecheck --workspace @peerdrop/web",
     "lint": "npm run lint --workspace @peerdrop/web",
@@ -16,6 +17,9 @@
     "format:check": "npm run format:check --workspace @peerdrop/web",
     "test": "npm run test:unit --workspace @peerdrop/web",
     "test:unit": "npm run test:unit --workspace @peerdrop/web",
-    "test:coverage": "npm run test:coverage --workspace @peerdrop/web"
+    "test:coverage": "npm run test:coverage --workspace @peerdrop/web",
+    "test:gate": "pwsh -NoProfile -File scripts/Test-Local.ps1",
+    "test:compose": "pwsh -NoProfile -File scripts/Test-Compose.ps1",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage && npm run build && node scripts/check-prod-build.mjs && node scripts/check-bundle-budget.mjs && pwsh -NoProfile -File scripts/dotnet.ps1 build PeerDrop.slnx -c Release && pwsh -NoProfile -File scripts/dotnet.ps1 test tests/PeerDrop.Server.Tests/PeerDrop.Server.Tests.csproj -c Release --no-build"
   }
 }

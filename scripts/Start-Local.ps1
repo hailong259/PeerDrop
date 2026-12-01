@@ -27,15 +27,30 @@ if ($origin.Scheme -eq 'https') {
     $certPath = (Resolve-Path -LiteralPath $CertPem).Path
     $keyPath = (Resolve-Path -LiteralPath $KeyPem).Path
 }
-$dotnetPath = Join-Path $repoRoot '.dotnet/dotnet.exe'
-if (-not (Test-Path -LiteralPath $dotnetPath)) { throw 'Install SDK 10.0.115 into .dotnet first; see docs/development/local-https.md.' }
+$dotnetName = if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' }
+$localDotnet = Join-Path $repoRoot ".dotnet/$dotnetName"
+$dotnetRoot = $null
+if (Test-Path -LiteralPath $localDotnet) {
+    $dotnetPath = $localDotnet
+    $dotnetRoot = Split-Path $localDotnet -Parent
+}
+else {
+    $globalDotnet = Get-Command $dotnetName -ErrorAction SilentlyContinue
+    if (-not $globalDotnet) {
+        throw 'Install .NET SDK 10.0 into .dotnet (see docs/development/local-https.md) or ensure dotnet is on PATH.'
+    }
+    $dotnetPath = $globalDotnet.Source
+}
+$npmExe = if ($IsWindows) { 'npm.cmd' } else { 'npm' }
 $start = [System.Diagnostics.ProcessStartInfo]::new($dotnetPath)
 $start.WorkingDirectory = $repoRoot
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
 foreach ($arg in @('run','--no-build','--project','src/server/PeerDrop.Server.csproj','--no-launch-profile')) { $start.ArgumentList.Add($arg) }
-$start.Environment['DOTNET_ROOT'] = Split-Path $dotnetPath -Parent
+if ($dotnetRoot) {
+    $start.Environment['DOTNET_ROOT'] = $dotnetRoot
+}
 $start.Environment['PeerDrop__PublicOrigin'] = $origin.GetLeftPart([UriPartial]::Authority)
 $start.Environment['ASPNETCORE_URLS'] = 'http://127.0.0.1:5080'
 for ($i=0; $i -lt $StunUrls.Count; $i++) { $start.Environment["PeerDrop__StunUrls__$i"] = $StunUrls[$i] }
@@ -48,7 +63,7 @@ try {
     $env:PEERDROP_KEY_PEM = $keyPath
     $env:PEERDROP_BACKEND_URL = 'http://127.0.0.1:5080'
     Push-Location $repoRoot
-    try { & npm.cmd run dev --workspace '@peerdrop/web' -- --host $BindAddress --port $origin.Port --strictPort; $result = $LASTEXITCODE }
+    try { & $npmExe run dev --workspace '@peerdrop/web' -- --host $BindAddress --port $origin.Port --strictPort; $result = $LASTEXITCODE }
     finally { Pop-Location }
 }
 finally {
