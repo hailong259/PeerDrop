@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 jobs:
   trivy-edge:
     name: Scan Published Edge Image (${{ matrix.platform }})
@@ -34,7 +38,23 @@ jobs:
           image=$(printf '%s/peerdrop:edge' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
           echo "ref=${image}" >> "$GITHUB_OUTPUT"
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Check that the edge image exists
+        id: exists
+        env:
+          IMAGE_REF: ${{ steps.target.outputs.ref }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE_REF" > /dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Image $IMAGE_REF is not published yet; skipping the scheduled scan."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Scan edge image with Trivy (SARIF)
+        if: steps.exists.outputs.present == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: ${{ matrix.platform }}
@@ -47,13 +67,14 @@ jobs:
           exit-code: '0'
 
       - name: Upload Trivy SARIF report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.exists.outputs.present == 'true' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-edge-${{ matrix.arch }}.sarif
           category: trivy-edge-${{ matrix.arch }}
 
       - name: Fail on fixed HIGH/CRITICAL vulnerabilities
+        if: steps.exists.outputs.present == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: ${{ matrix.platform }}

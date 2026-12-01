@@ -194,7 +194,10 @@ jobs:
           fi
           docker buildx imagetools create "${tag_args[@]}" "${IMAGE}@${DIGEST}"
           promoted_digest=$(docker buildx imagetools inspect "$first_tag" --format '{{.Manifest.Digest}}')
-          echo "digest=${promoted_digest}" >> "$GITHUB_OUTPUT"
+          if [ "$promoted_digest" != "$DIGEST" ]; then
+            echo "Promoted tag $first_tag resolves to '$promoted_digest', expected the scanned digest $DIGEST." >&2
+            exit 1
+          fi
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -202,5 +205,5 @@ jobs:
       - name: Sign published image digest with Cosign
         env:
           IMAGE: ${{ steps.repo.outputs.image }}
-          DIGEST: ${{ steps.promote.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"

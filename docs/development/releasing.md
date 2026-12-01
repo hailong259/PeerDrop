@@ -12,6 +12,17 @@ Container builds are published by [`.github/workflows/cd.yml`](../../.github/wor
 - **Pushes to `main`**: Run the full verification pipeline, scan the image with Trivy, generate an SBOM and SLSA provenance (`mode=max`), sign with keyless Cosign, and publish `:edge` and `:sha-<short>` tags after manual approval in the `production` GitHub environment.
 - **Annotated release tags (`vX.Y.Z`)**: Verify that the tag matches `v*`, pass all verification and Trivy gates, require manual approval in the `production` environment, and publish `:X.Y.Z`, `:X.Y`, and `:latest` alongside SBOM, SLSA provenance, and Cosign signatures.
 
+### Repository configuration
+
+- `DOCKERHUB_USERNAME`: **repository variable** (Settings → Secrets and variables → Actions → Variables). It is not secret, and a repository-level variable is required so the scheduled [`trivy-edge-scan.yml`](../../.github/workflows/trivy-edge-scan.yml) job, which does not use the `production` environment, can resolve the image name. Otherwise the scan is silently skipped.
+- `DOCKERHUB_TOKEN`: secret in the `production` environment. The environment must allow branch `main` and tag pattern `v*`.
+
+### Promotion and signing
+
+`cd.yml` builds the multi-arch image once and pushes it to `:sha-<full-sha>-staging`. Trivy scans that pushed digest for `linux/amd64` and `linux/arm64`. Only after both scans pass does `docker buildx imagetools create` point the target tags at the same digest; the workflow fails if a promoted tag resolves to a different digest, then signs the scanned digest with Cosign.
+
+The `:sha-<full-sha>-staging` tags are **kept** on Docker Hub, including for runs whose scan failed. They are not cleaned up automatically; prune them manually in Docker Hub if they accumulate, and do not deploy them.
+
 ## Release Checklist
 
 1. Create a release preparation branch from `main`.
