@@ -31,13 +31,28 @@ export async function ensureLocale(locale: Locale): Promise<TranslationDictionar
   const existing = dictionaries[locale];
   if (existing) return existing;
   if (locale === 'vi') {
-    pendingViLoad ??= import('./locales/vi').then(mod => {
-      dictionaries.vi = mod.vi;
-      return mod.vi;
-    });
+    pendingViLoad ??= import('./locales/vi')
+      .then(mod => {
+        dictionaries.vi = mod.vi;
+        return mod.vi;
+      })
+      .catch(err => {
+        pendingViLoad = null;
+        throw err;
+      });
     return pendingViLoad;
   }
   return en;
+}
+
+export function fallbackToDefaultLocale(): void {
+  activeLocale = DEFAULT_LOCALE;
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = DEFAULT_LOCALE;
+  }
+  for (const listener of listeners) {
+    listener(DEFAULT_LOCALE);
+  }
 }
 
 function applyLocale(next: Locale): void {
@@ -62,9 +77,13 @@ export function setLocale(next: Locale): void {
     applyLocale(next);
     return;
   }
-  void ensureLocale(next).then(() => {
-    applyLocale(next);
-  });
+  void ensureLocale(next)
+    .then(() => {
+      applyLocale(next);
+    })
+    .catch(err => {
+      console.warn(`Failed to load locale "${next}", keeping "${activeLocale}".`, err);
+    });
 }
 
 export function getDictionary(locale: Locale = activeLocale): TranslationDictionary {
