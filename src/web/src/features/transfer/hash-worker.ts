@@ -1,44 +1,52 @@
 import { hashBlobInChunks } from './hash-core';
+import type { HashWorkerRequest, HashWorkerResponse } from './hash-worker-protocol';
 import { createStreamingHasher, type StreamingHasher } from './streaming-hasher';
+
 let streamHasher: StreamingHasher | undefined;
-self.onmessage = async (
-  event: MessageEvent<{ file?: Blob; op?: 'init' | 'chunk' | 'digest'; buffer?: ArrayBuffer }>
-) => {
+
+function post(message: HashWorkerResponse): void {
+  self.postMessage(message);
+}
+
+self.onmessage = async (event: MessageEvent<HashWorkerRequest>) => {
   const data = event.data;
-  if (data?.op === 'init') {
-    streamHasher?.destroy();
-    streamHasher = createStreamingHasher();
-    return;
-  }
-  if (data?.op === 'chunk') {
-    try {
-      if (!streamHasher) streamHasher = createStreamingHasher();
-      if (data.buffer) streamHasher.update(new Uint8Array(data.buffer));
-    } catch {
-      self.postMessage({ error: 'STREAM_HASH_FAILED' });
-    }
-    return;
-  }
-  if (data?.op === 'digest') {
-    try {
-      if (!streamHasher) streamHasher = createStreamingHasher();
-      const hash = streamHasher.digest();
-      streamHasher = undefined;
-      self.postMessage({ hash });
-    } catch {
-      self.postMessage({ error: 'STREAM_HASH_FAILED' });
-    }
-    return;
-  }
-  try {
-    const hash = await hashBlobInChunks(
-      data.file!,
-      new AbortController().signal,
-      bytes => self.postMessage({ bytes }),
-      bufferBytes => self.postMessage({ bufferBytes })
-    );
-    self.postMessage({ hash });
-  } catch {
-    self.postMessage({ error: 'SOURCE_READ_FAILED' });
+  if (!data) return;
+
+  switch (data.op) {
+    case 'init':
+      streamHasher?.destroy();
+      streamHasher = createStreamingHasher();
+      return;
+    case 'chunk':
+      try {
+        if (!streamHasher) streamHasher = createStreamingHasher();
+        streamHasher.update(new Uint8Array(data.buffer));
+      } catch {
+        post({ kind: 'error', error: 'STREAM_HASH_FAILED' });
+      }
+      return;
+    case 'digest':
+      try {
+        if (!streamHasher) streamHasher = createStreamingHasher();
+        const hash = streamHasher.digest();
+        streamHasher = undefined;
+        post({ kind: 'hash', hash });
+      } catch {
+        post({ kind: 'error', error: 'STREAM_HASH_FAILED' });
+      }
+      return;
+    case 'hashFile':
+      try {
+        const hash = await hashBlobInChunks(
+          data.file,
+          new AbortController().signal,
+          bytes => post({ kind: 'progress', bytes }),
+          bufferBytes => post({ kind: 'buffer', bufferBytes })
+        );
+        post({ kind: 'hash', hash });
+      } catch {
+        post({ kind: 'error', error: 'SOURCE_READ_FAILED' });
+      }
+      return;
   }
 };

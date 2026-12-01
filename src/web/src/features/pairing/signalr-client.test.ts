@@ -67,6 +67,7 @@ vi.mock('@microsoft/signalr', () => {
 });
 
 import { SignalingClient } from './signalr-client';
+import { parseHubErrorCode } from './signalr-contract';
 import type { SessionClient } from './session-client';
 
 class FakeDocument extends EventTarget {
@@ -286,5 +287,18 @@ describe('SignalingClient mobile visibility resilience', () => {
     expect(mockState.stopImpl).toHaveBeenCalled();
     await client.dispose();
     vi.useRealTimers();
+  });
+
+  it('parses exact and legacy SignalR HubException error codes cleanly', () => {
+    expect(parseHubErrorCode(new Error('SESSION_EXPIRED'))).toBe('SESSION_EXPIRED');
+    expect(
+      parseHubErrorCode(
+        new Error(
+          "An unexpected error occurred invoking 'ObserveSession' on the server. HubException: NOT_A_MEMBER"
+        )
+      )
+    ).toBe('NOT_A_MEMBER');
+    expect(parseHubErrorCode(new Error('unexpected failure message'))).toBe('SIGNALING_ERROR');
+    expect(parseHubErrorCode('NOT_AN_ERROR')).toBe('SIGNALING_ERROR');
   });
 });

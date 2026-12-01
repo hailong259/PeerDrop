@@ -91,11 +91,11 @@ it('aborted_worker_is_terminated_and_queued_progress_is_ignored', async () => {
       progress: number[] = [];
     const result = hashSource(new Blob(['source']), controller.signal, n => progress.push(n));
     const worker = FakeWorker.latest;
-    worker.onmessage!({ data: { bytes: 0 } });
+    worker.onmessage!({ data: { kind: 'progress', bytes: 0 } });
     controller.abort();
     await expect(result).rejects.toMatchObject({ name: 'AbortError' });
     expect(worker.terminate).toHaveBeenCalledOnce();
-    worker.onmessage!({ data: { bytes: 6 } });
+    worker.onmessage!({ data: { kind: 'progress', bytes: 6 } });
     expect(progress).toEqual([0]);
   } finally {
     vi.unstubAllGlobals();

@@ -4,14 +4,86 @@ import { browserStorageIo, probeSyncStorage } from './opfs-io';
 import {
   StorageError,
   type StorageBoundary,
-  type StoragePort,
-  type StorageIo
+  type StorageIo,
+  type StorageWorkerRequest,
+  type StorageWorkerResponse
 } from './storage-types';
 import { createStreamingHasher, type StreamingHasher } from '../transfer/streaming-hasher';
+
 type WorkerScope = {
-  onmessage: ((event: MessageEvent) => void) | null;
-  postMessage: (message: unknown) => void;
+  onmessage: ((event: MessageEvent<StorageWorkerRequest>) => void) | null;
+  postMessage: (message: StorageWorkerResponse) => void;
 };
+
+async function dispatchStorageOp(
+  store: DurableStorage,
+  request: StorageWorkerRequest,
+  hashers: Map<string, { hasher: StreamingHasher; nextIndex: number }>,
+  disposeHasher: (id: unknown) => void
+): Promise<unknown> {
+  switch (request.op) {
+    case 'probe':
+      return probeSyncStorage();
+    case 'create': {
+      const value = await store.create(...request.args);
+      const transferId = value.manifest.transferId;
+      if (transferId) {
+        disposeHasher(transferId);
+        hashers.set(transferId, { hasher: createStreamingHasher(), nextIndex: 0 });
+      }
+      return value;
+    }
+    case 'commitBlock': {
+      const [id, index, bytes, expected] = request.args;
+      const value = await store.commitBlock(id, index, bytes, expected);
+      const state = hashers.get(id);
+      if (state && state.nextIndex === index) {
+        state.hasher.update(bytes);
+        state.nextIndex = index + 1;
+      }
+      return value;
+    }
+    case 'verify': {
+      const [id, expected, computed] = request.args;
+      let resolved = computed;
+      const state = hashers.get(id);
+      if (resolved === undefined && state) {
+        const rec = await store.get(id);
+        if (
+          rec &&
+          state.nextIndex === rec.checkpoint.nextBlockIndex &&
+          rec.checkpoint.durableOffset === rec.manifest.size
+        ) {
+          resolved = state.hasher.digest();
+        }
+      }
+      disposeHasher(id);
+      return store.verify(id, expected, resolved);
+    }
+    case 'recover':
+      disposeHasher(request.args[0]);
+      return store.recover(...request.args);
+    case 'getFile':
+      return store.getFile(...request.args);
+    case 'get':
+      return store.get(...request.args);
+    case 'setStage':
+      return store.setStage(...request.args);
+    case 'markSaved':
+      return store.markSaved(...request.args);
+    case 'list':
+      return store.list();
+    case 'close':
+      disposeHasher(request.args[0]);
+      return store.close(...request.args);
+    case 'discard':
+      disposeHasher(request.args[0]);
+      return store.discard(...request.args);
+    default:
+      throw new StorageError('STORAGE_REQUEST_INVALID');
+  }
+}
+
 export function startStorageWorker(
   scope: WorkerScope,
   boundary?: (name: StorageBoundary) => void | Promise<void>,
@@ -31,75 +103,14 @@ export function startStorageWorker(
       entry.hasher.destroy();
     }
   };
-  type StorageOperation = Exclude<
-    keyof StoragePort,
-    'onBuffer' | 'interrupt' | 'handlesStreamingHash'
-  >;
-  const methods = new Set<StorageOperation>([
-    'create',
-    'commitBlock',
-    'recover',
-    'verify',
-    'getFile',
-    'get',
-    'setStage',
-    'markSaved',
-    'list',
-    'close',
-    'discard'
-  ]);
+
   scope.onmessage = event => {
     const request = event.data;
     if (!request || !Number.isSafeInteger(request.id) || !Array.isArray(request.args)) return;
     chain = chain
       .then(async () => {
         try {
-          let value: unknown;
-          if (request.op === 'probe') value = await probeSyncStorage();
-          else {
-            if (!methods.has(request.op)) throw new StorageError('STORAGE_REQUEST_INVALID');
-            const op = request.op as StorageOperation;
-            if (op === 'create') {
-              value = await store.create(...(request.args as Parameters<StoragePort['create']>));
-              const transferId = (value as { manifest?: { transferId?: string } })?.manifest
-                ?.transferId;
-              if (transferId) {
-                disposeHasher(transferId);
-                hashers.set(transferId, { hasher: createStreamingHasher(), nextIndex: 0 });
-              }
-            } else if (op === 'commitBlock') {
-              const [id, index, bytes, expected] = request.args as Parameters<
-                StoragePort['commitBlock']
-              >;
-              value = await store.commitBlock(id, index, bytes, expected);
-              const state = hashers.get(id);
-              if (state && state.nextIndex === index) {
-                state.hasher.update(bytes);
-                state.nextIndex = index + 1;
-              }
-            } else if (op === 'verify') {
-              const [id, expected, computed] = request.args as Parameters<StoragePort['verify']>;
-              let resolved = computed;
-              const state = hashers.get(id);
-              if (resolved === undefined && state) {
-                const rec = await store.get(id);
-                if (
-                  rec &&
-                  state.nextIndex === rec.checkpoint.nextBlockIndex &&
-                  rec.checkpoint.durableOffset === rec.manifest.size
-                ) {
-                  resolved = state.hasher.digest();
-                }
-              }
-              disposeHasher(id);
-              value = await store.verify(id, expected, resolved);
-            } else {
-              if (op === 'recover' || op === 'close' || op === 'discard')
-                disposeHasher(request.args[0]);
-              const method = store[op] as (...args: unknown[]) => Promise<unknown>;
-              value = await method.apply(store, request.args);
-            }
-          }
+          const value = await dispatchStorageOp(store, request, hashers, disposeHasher);
           scope.postMessage({ id: request.id, value });
         } catch (error) {
           const code =

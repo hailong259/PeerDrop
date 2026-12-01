@@ -1,3 +1,5 @@
+import type { HashWorkerRequest, HashWorkerResponse } from './hash-worker-protocol';
+
 export function hashSource(
   file: Blob,
   signal: AbortSignal,
@@ -18,23 +20,31 @@ export function hashSource(
       else resolve(hash!);
     };
     const aborted = () => finish(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-    worker.onmessage = event => {
+    worker.onmessage = (event: MessageEvent<HashWorkerResponse>) => {
       if (settled) return;
       const value = event.data;
-      if (typeof value.bufferBytes === 'number') {
-        try {
-          onBuffer(value.bufferBytes);
-        } catch (error) {
-          finish(error);
-        }
-      } else if (typeof value.bytes === 'number') {
-        try {
-          onProgress(value.bytes);
-        } catch (error) {
-          finish(error);
-        }
-      } else if (typeof value.hash === 'string') finish(undefined, value.hash);
-      else finish(new Error('SOURCE_READ_FAILED'));
+      switch (value.kind) {
+        case 'buffer':
+          try {
+            onBuffer(value.bufferBytes);
+          } catch (error) {
+            finish(error);
+          }
+          break;
+        case 'progress':
+          try {
+            onProgress(value.bytes);
+          } catch (error) {
+            finish(error);
+          }
+          break;
+        case 'hash':
+          finish(undefined, value.hash);
+          break;
+        case 'error':
+          finish(new Error(value.error || 'SOURCE_READ_FAILED'));
+          break;
+      }
     };
     worker.onerror = () => finish(new Error('HASH_WORKER_FAILED'));
     worker.onmessageerror = () => finish(new Error('HASH_WORKER_FAILED'));
@@ -44,7 +54,8 @@ export function hashSource(
       return;
     }
     try {
-      worker.postMessage({ file });
+      const request: HashWorkerRequest = { op: 'hashFile', file };
+      worker.postMessage(request);
     } catch (error) {
       finish(error);
     }

@@ -95,7 +95,7 @@ describe('Streaming Hasher', () => {
         const msg = data as { op?: string };
         if (msg.op === 'digest') {
           queueMicrotask(() =>
-            this.onmessage?.({ data: { hash: 'f'.repeat(64) } } as MessageEvent)
+            this.onmessage?.({ data: { kind: 'hash', hash: 'f'.repeat(64) } } as MessageEvent)
           );
         }
       }

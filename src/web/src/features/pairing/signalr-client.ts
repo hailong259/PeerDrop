@@ -6,6 +6,7 @@ import {
   type HubConnection
 } from '@microsoft/signalr';
 import { ApiError, SessionClient } from './session-client';
+import { HubEvents, HubMethods, parseHubErrorCode, type HubMethodName } from './signalr-contract';
 import type {
   Attempt,
   BatchOfferPermit,
@@ -278,42 +279,42 @@ export class SignalingClient {
       connection.on(name, value => {
         if (this.connection === connection) handler(value);
       });
-    receive('JoinRequested', value => this.emit('JoinRequested', value));
-    connection.on('JoinRequestResolved', (requestId: string, reason: string) => {
+    receive(HubEvents.JoinRequested, value => this.emit('JoinRequested', value));
+    connection.on(HubEvents.JoinRequestResolved, (requestId: string, reason: string) => {
       if (this.connection === connection) this.emit('JoinRequestResolved', { requestId, reason });
     });
-    receive('SessionChanged', value => {
+    receive(HubEvents.SessionChanged, value => {
       this.emit('SessionChanged', value);
     });
-    receive('AttemptStarted', value => {
+    receive(HubEvents.AttemptStarted, value => {
       this.latestAttempt = value;
       this.earlySdp = [];
       this.earlyIce = [];
       this.emit('AttemptStarted', value);
     });
-    receive('SdpReceived', value => {
+    receive(HubEvents.SdpReceived, value => {
       if (this.listenerCounts.get('SdpReceived')) this.emit('SdpReceived', value);
       else if (this.earlySdp.length < 2) this.earlySdp.push(value);
       else this.backlogFailed(value.sessionId);
     });
-    receive('IceReceived', value => {
+    receive(HubEvents.IceReceived, value => {
       if (this.listenerCounts.get('IceReceived')) this.emit('IceReceived', value);
       else if (this.earlyIce.length < 256) this.earlyIce.push(value);
       else this.backlogFailed(value.sessionId);
     });
-    receive('FileOfferAuthorized', value => this.emit('FileOfferAuthorized', value));
-    receive('BatchOfferAuthorized', value => this.emit('BatchOfferAuthorized', value));
-    connection.on('ControlSessionExpired', (sessionId: string, reason: string) => {
+    receive(HubEvents.FileOfferAuthorized, value => this.emit('FileOfferAuthorized', value));
+    receive(HubEvents.BatchOfferAuthorized, value => this.emit('BatchOfferAuthorized', value));
+    connection.on(HubEvents.ControlSessionExpired, (sessionId: string, reason: string) => {
       if (this.connection !== connection) return;
       this.sessionExpired = true;
       this.clearReconnectTimer();
       this.authorityValid = false;
       this.emit('ControlSessionExpired', { sessionId, reason });
     });
-    connection.on('UserClosedSession', (sessionId: string) => {
+    connection.on(HubEvents.UserClosedSession, (sessionId: string) => {
       if (this.connection === connection) this.emit('UserClosedSession', { sessionId });
     });
-    connection.on('CredentialInvalidated', (reason: string) => {
+    connection.on(HubEvents.CredentialInvalidated, (reason: string) => {
       if (this.connection !== connection) return;
       this.invalidated = true;
       this.clearReconnectTimer();
@@ -374,7 +375,7 @@ export class SignalingClient {
     this.observed = sessionId;
     this.sessionExpired = false;
     try {
-      await this.invoke<void>('ObserveSession', sessionId);
+      await this.invoke<void>(HubMethods.ObserveSession, sessionId);
       this.authorityValid = true;
     } catch (error) {
       this.observed = previous;
@@ -382,40 +383,37 @@ export class SignalingClient {
     }
   }
   beginAttempt(sessionId: string) {
-    return this.invoke<Attempt>('BeginAttempt', sessionId);
+    return this.invoke<Attempt>(HubMethods.BeginAttempt, sessionId);
   }
   relaySdp(envelope: SdpEnvelope) {
-    return this.invoke<void>('RelaySdp', envelope);
+    return this.invoke<void>(HubMethods.RelaySdp, envelope);
   }
   relayIce(envelope: IceEnvelope) {
-    return this.invoke<void>('RelayIce', envelope);
+    return this.invoke<void>(HubMethods.RelayIce, envelope);
   }
   heartbeat(sessionId: string) {
-    return this.invoke<void>('Heartbeat', sessionId);
+    return this.invoke<void>(HubMethods.Heartbeat, sessionId);
   }
   authorizeFileOffer(sessionId: string, transferId: string) {
-    return this.invoke<TransferPermit>('AuthorizeFileOffer', sessionId, transferId);
+    return this.invoke<TransferPermit>(HubMethods.AuthorizeFileOffer, sessionId, transferId);
   }
   authorizeBatchOffer(sessionId: string, batchId: string) {
-    return this.invoke<BatchOfferPermit>('AuthorizeBatchOffer', sessionId, batchId);
+    return this.invoke<BatchOfferPermit>(HubMethods.AuthorizeBatchOffer, sessionId, batchId);
   }
-  private async invoke<T>(method: string, ...args: unknown[]): Promise<T> {
+  private async invoke<T>(method: HubMethodName, ...args: unknown[]): Promise<T> {
     if (this.connection?.state !== HubConnectionState.Connected)
       throw new ApiError('SIGNALING_UNAVAILABLE', 0);
     try {
       return await this.connection.invoke<T>(method, ...args);
     } catch (error) {
-      const code =
-        error instanceof Error
-          ? error.message.match(/\b([A-Z][A-Z0-9_]{2,63})\s*$/)?.[1]
-          : undefined;
+      const code = parseHubErrorCode(error);
       if (code === 'SESSION_EXPIRED' && this.observed) {
         this.sessionExpired = true;
         this.clearReconnectTimer();
         this.authorityValid = false;
         this.emit('ControlSessionExpired', { sessionId: this.observed, reason: code });
       }
-      throw new ApiError(code ?? 'SIGNALING_ERROR', 0);
+      throw new ApiError(code, 0);
     }
   }
   async stop() {

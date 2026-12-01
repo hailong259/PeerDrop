@@ -1,5 +1,13 @@
 import type { FileManifest, TransferStage } from '../transfer/protocol-types';
-import type { Checkpoint, StoragePort, TransferRecord } from './storage-types';
+import type {
+  Checkpoint,
+  StoragePort,
+  StorageWorkerArgs,
+  StorageWorkerOperation,
+  StorageWorkerRequest,
+  StorageWorkerResponse,
+  TransferRecord
+} from './storage-types';
 import { StorageError } from './storage-types';
 export class OpfsClient implements StoragePort {
   readonly handlesStreamingHash = true;
@@ -42,18 +50,20 @@ export class OpfsClient implements StoragePort {
     this.attach(this.worker);
   }
   private attach(worker: Worker) {
-    worker.onmessage = event => {
+    worker.onmessage = (event: MessageEvent<StorageWorkerResponse>) => {
       if (this.disposed || this.worker !== worker) return;
-      if (event.data?.type === 'storage-buffer') {
-        for (const listener of this.bufferListeners) listener(event.data.bufferBytes);
+      const data = event.data;
+      if (!data) return;
+      if ('type' in data && data.type === 'storage-buffer') {
+        for (const listener of this.bufferListeners) listener(data.bufferBytes);
         return;
       }
-      const { id, value, error } = event.data ?? {};
-      const pending = this.pending.get(id);
+      if (!('id' in data)) return;
+      const pending = this.pending.get(data.id);
       if (!pending) return;
-      this.pending.delete(id);
-      if (error) pending.reject(new StorageError(error));
-      else pending.resolve(value);
+      this.pending.delete(data.id);
+      if ('error' in data && data.error) pending.reject(new StorageError(data.error));
+      else if ('value' in data) pending.resolve(data.value);
     };
     worker.onerror = () => {
       if (this.worker === worker) this.dispose('STORAGE_WORKER_FAILED');
@@ -62,14 +72,19 @@ export class OpfsClient implements StoragePort {
       if (this.worker === worker) this.dispose('STORAGE_WORKER_FAILED');
     };
   }
-  private call<T>(op: string, args: unknown[] = [], transfer: Transferable[] = []): Promise<T> {
+  private call<T, Op extends StorageWorkerOperation>(
+    op: Op,
+    args: StorageWorkerArgs<Op>,
+    transfer: Transferable[] = []
+  ): Promise<T> {
     if (this.disposed) return Promise.reject(new StorageError('STORAGE_CLOSED'));
     if (this.pending.size >= 8) return Promise.reject(new StorageError('STORAGE_QUEUE_LIMIT'));
     const id = ++this.nextId;
+    const message: StorageWorkerRequest = { id, op, args } as StorageWorkerRequest;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: value => resolve(value as T), reject });
       try {
-        this.worker.postMessage({ id, op, args }, transfer);
+        this.worker.postMessage(message, transfer);
       } catch (error) {
         this.pending.delete(id);
         reject(error);
@@ -77,7 +92,7 @@ export class OpfsClient implements StoragePort {
     });
   }
   probe() {
-    return this.call<{ opfs: boolean; syncAccessHandle: boolean }>('probe');
+    return this.call<{ opfs: boolean; syncAccessHandle: boolean }, 'probe'>('probe', []);
   }
   onBuffer(listener: (bytes: number) => void) {
     this.bufferListeners.add(listener);
@@ -86,7 +101,7 @@ export class OpfsClient implements StoragePort {
     };
   }
   create(manifest: FileManifest) {
-    return this.call<TransferRecord>('create', [manifest]);
+    return this.call<TransferRecord, 'create'>('create', [manifest]);
   }
   commitBlock(id: string, index: number, bytes: Uint8Array, hash: string) {
     if (bytes.length > 1048576) return Promise.reject(new StorageError('STORAGE_BLOCK_INVALID'));
@@ -98,38 +113,38 @@ export class OpfsClient implements StoragePort {
       bytes.buffer instanceof ArrayBuffer
         ? bytes
         : new Uint8Array(bytes);
-    return this.call<Checkpoint>(
+    return this.call<Checkpoint, 'commitBlock'>(
       'commitBlock',
       [id, index, owned, hash],
       [owned.buffer as ArrayBuffer]
     );
   }
   recover(id: string) {
-    return this.call<TransferRecord>('recover', [id]);
+    return this.call<TransferRecord, 'recover'>('recover', [id]);
   }
   verify(id: string, expectedSha256?: string, computedSha256?: string) {
-    return this.call<boolean>('verify', [id, expectedSha256, computedSha256]);
+    return this.call<boolean, 'verify'>('verify', [id, expectedSha256, computedSha256]);
   }
   getFile(id: string) {
-    return this.call<File>('getFile', [id]);
+    return this.call<File, 'getFile'>('getFile', [id]);
   }
   get(id: string) {
-    return this.call<TransferRecord | null>('get', [id]);
+    return this.call<TransferRecord | null, 'get'>('get', [id]);
   }
   setStage(id: string, stage: TransferStage) {
-    return this.call<TransferRecord>('setStage', [id, stage]);
+    return this.call<TransferRecord, 'setStage'>('setStage', [id, stage]);
   }
   markSaved(id: string, savedFileName: string) {
-    return this.call<TransferRecord>('markSaved', [id, savedFileName]);
+    return this.call<TransferRecord, 'markSaved'>('markSaved', [id, savedFileName]);
   }
   list() {
-    return this.call<TransferRecord[]>('list');
+    return this.call<TransferRecord[], 'list'>('list', []);
   }
   close(id: string) {
-    return this.call<void>('close', [id]);
+    return this.call<void, 'close'>('close', [id]);
   }
   discard(id: string) {
-    return this.call<void>('discard', [id]);
+    return this.call<void, 'discard'>('discard', [id]);
   }
   dispose(code = 'STORAGE_CLOSED') {
     if (this.disposed) return;

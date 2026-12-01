@@ -78,4 +78,36 @@ export interface JournalPort {
   rollback(record: TransferRecord): Promise<void>;
   remove(id: string): Promise<void>;
 }
+
+export type StorageWorkerOperation =
+  | 'probe'
+  | 'create'
+  | 'commitBlock'
+  | 'recover'
+  | 'verify'
+  | 'getFile'
+  | 'get'
+  | 'setStage'
+  | 'markSaved'
+  | 'list'
+  | 'close'
+  | 'discard';
+
+export type StorageWorkerArgs<Op extends StorageWorkerOperation> = Op extends 'probe'
+  ? []
+  : Op extends keyof StoragePort
+    ? StoragePort[Op] extends (...args: infer A) => unknown
+      ? A
+      : never
+    : never;
+
+export type StorageWorkerRequest = {
+  [Op in StorageWorkerOperation]: { id: number; op: Op; args: StorageWorkerArgs<Op> };
+}[StorageWorkerOperation];
+
+export type StorageWorkerResponse =
+  | { type: 'storage-buffer'; bufferBytes: number }
+  | { id: number; value: unknown }
+  | { id: number; error: string };
+
 export type StorageBoundary = 'hash' | 'write-complete' | 'flush' | 'journal-commit';

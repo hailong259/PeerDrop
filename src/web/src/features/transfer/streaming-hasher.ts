@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import type { HashWorkerRequest, HashWorkerResponse } from './hash-worker-protocol';
 
 export interface StreamingHasher {
   update(chunk: Uint8Array): void;
@@ -69,25 +70,29 @@ export function createBackgroundStreamingHasher(): AsyncStreamingHasher {
     pendingReject?.(error);
   };
 
-  worker.onmessage = event => {
-    const data = event.data as { hash?: string; error?: string };
-    if (typeof data?.hash === 'string') {
+  const postRequest = (request: HashWorkerRequest, transfer: Transferable[] = []) => {
+    worker.postMessage(request, transfer);
+  };
+
+  worker.onmessage = (event: MessageEvent<HashWorkerResponse>) => {
+    const data = event.data;
+    if (data?.kind === 'hash') {
       settled = true;
       worker.terminate();
       pendingResolve?.(data.hash);
-    } else if (data?.error) {
+    } else if (data?.kind === 'error') {
       fail(new Error(data.error));
     }
   };
   worker.onerror = () => fail(new Error('HASH_WORKER_FAILED'));
   worker.onmessageerror = () => fail(new Error('HASH_WORKER_FAILED'));
-  worker.postMessage({ op: 'init' });
+  postRequest({ op: 'init' });
 
   return {
     update(chunk: Uint8Array) {
       if (settled) throw new Error('STREAMING_HASHER_FINALIZED');
       const copy = chunk.slice();
-      worker.postMessage({ op: 'chunk', buffer: copy.buffer }, [copy.buffer]);
+      postRequest({ op: 'chunk', buffer: copy.buffer }, [copy.buffer]);
     },
     digest() {
       if (failed) return Promise.reject(failed);
@@ -95,7 +100,7 @@ export function createBackgroundStreamingHasher(): AsyncStreamingHasher {
       return new Promise<string>((resolve, reject) => {
         pendingResolve = resolve;
         pendingReject = reject;
-        worker.postMessage({ op: 'digest' });
+        postRequest({ op: 'digest' });
       });
     },
     destroy() {
