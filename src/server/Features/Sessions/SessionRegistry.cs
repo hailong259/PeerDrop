@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Sessions;
 
-public sealed class SessionRegistry
+public sealed partial class SessionRegistry
 {
     private sealed class Entry(SessionView view, Invitation invitation, DateTimeOffset now)
     {
@@ -19,10 +20,14 @@ public sealed class SessionRegistry
     private readonly SessionOptions options;
     private readonly LimitsOptions _limits;
     private readonly PeerDropMetrics? _metrics;
+    private readonly ILogger<SessionRegistry> _logger;
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Entry> _sessions = [];
     private readonly Dictionary<string, Guid> _invitations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SlidingWindowBudget> _budgets = new(StringComparer.Ordinal);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Global pairing join rate budget ({Limit}/min) exhausted")]
+    private static partial void LogGlobalJoinRateLimited(ILogger logger, int limit);
 
     [ActivatorUtilitiesConstructor]
     public SessionRegistry(
@@ -30,13 +35,15 @@ public sealed class SessionRegistry
         PairingCodeGenerator codes,
         IOptions<SessionOptions> sessionOptions,
         IOptions<LimitsOptions> limitsOptions,
-        PeerDropMetrics? metrics = null)
+        PeerDropMetrics? metrics = null,
+        ILogger<SessionRegistry>? logger = null)
     {
         this.clock = clock;
         this.codes = codes;
         this.options = sessionOptions.Value;
         _limits = limitsOptions.Value;
         _metrics = metrics;
+        _logger = logger ?? NullLogger<SessionRegistry>.Instance;
     }
 
     public SessionRegistry(TimeProvider clock, PairingCodeGenerator codes, SessionOptions options)
@@ -79,10 +86,18 @@ public sealed class SessionRegistry
             Sweep();
             EnsureCanCharge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
             EnsureCanCharge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
-            EnsureCanCharge("join:global", _limits.JoinGlobalPerMinute);
+            EnsureCanCharge(
+                "join:global",
+                _limits.JoinGlobalPerMinute,
+                "pairing-global",
+                () => LogGlobalJoinRateLimited(_logger, _limits.JoinGlobalPerMinute));
             Charge($"ip:{sourceIp}", _limits.JoinPerIpPerMinute);
             Charge($"actor:{guestId}", _limits.JoinPerActorPerMinute);
-            Charge("join:global", _limits.JoinGlobalPerMinute);
+            Charge(
+                "join:global",
+                _limits.JoinGlobalPerMinute,
+                "pairing-global",
+                () => LogGlobalJoinRateLimited(_logger, _limits.JoinGlobalPerMinute));
 
             var normalizedCode = NormalizeCode(code);
             if (!_invitations.TryGetValue(normalizedCode, out var sessionId))
@@ -429,17 +444,18 @@ public sealed class SessionRegistry
         }
     }
 
-    private void EnsureCanCharge(string key, int limit)
+    private void EnsureCanCharge(string key, int limit, string policy = "pairing-registry", Action? onRejected = null)
     {
         var now = clock.GetUtcNow();
         if (_budgets.TryGetValue(key, out var budget) && !budget.CanConsume(now, limit))
         {
-            _metrics?.RecordRateLimitRejected("pairing-registry");
+            _metrics?.RecordRateLimitRejected(policy);
+            onRejected?.Invoke();
             throw new DomainException("PAIRING_RATE_LIMITED", 429);
         }
     }
 
-    private void Charge(string key, int limit)
+    private void Charge(string key, int limit, string policy = "pairing-registry", Action? onRejected = null)
     {
         var now = clock.GetUtcNow();
         if (!_budgets.TryGetValue(key, out var budget))
@@ -452,7 +468,8 @@ public sealed class SessionRegistry
 
         if (!budget.TryConsume(now, limit))
         {
-            _metrics?.RecordRateLimitRejected("pairing-registry");
+            _metrics?.RecordRateLimitRejected(policy);
+            onRejected?.Invoke();
             throw new DomainException("PAIRING_RATE_LIMITED", 429);
         }
     }

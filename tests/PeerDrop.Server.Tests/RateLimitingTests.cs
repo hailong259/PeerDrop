@@ -1,6 +1,10 @@
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.Metrics.Testing;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PeerDrop.Server.Extensions;
 using PeerDrop.Server.Features.Actors;
@@ -59,6 +63,59 @@ public sealed class RateLimitUnitTests
         Assert.NotEqual(
             ServiceCollectionExtensions.FormatIpPartitionKey(a),
             ServiceCollectionExtensions.FormatIpPartitionKey(c));
+    }
+
+    [Fact]
+    public void Two_ipv6_addresses_in_same_slash_64_share_join_ip_budget_and_global_exhaustion_emits_warning_and_metric()
+    {
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
+        var limits = Options.Create(new LimitsOptions
+        {
+            JoinPerIpPerMinute = 2,
+            JoinPerActorPerMinute = 10,
+            JoinGlobalPerMinute = 3
+        });
+        var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var meterFactory = services.GetRequiredService<IMeterFactory>();
+        using var metrics = new PeerDropMetrics(meterFactory);
+        using var collector = new MetricCollector<long>(meterFactory, PeerDropMetrics.MeterName, "peerdrop.ratelimit.rejected");
+        var logs = new TestLogCapture();
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Warning));
+
+        var registry = new SessionRegistry(
+            clock,
+            new PairingCodeGenerator(),
+            Options.Create(new SessionOptions()),
+            limits,
+            metrics,
+            loggerFactory.CreateLogger<SessionRegistry>());
+
+        var key1 = ServiceCollectionExtensions.FormatIpPartitionKey(IPAddress.Parse("2001:db8:cafe:1::10"));
+        var key2 = ServiceCollectionExtensions.FormatIpPartitionKey(IPAddress.Parse("2001:db8:cafe:1::beef"));
+        Assert.Equal(key1, key2);
+
+        Assert.Equal("INVITATION_INVALID", Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", key1)).Code);
+        Assert.Equal("INVITATION_INVALID", Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", key2)).Code);
+
+        var ipLimited = Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", key2));
+        Assert.Equal("PAIRING_RATE_LIMITED", ipLimited.Code);
+
+        // Exhaust global budget using another /64 prefix.
+        var otherKey = ServiceCollectionExtensions.FormatIpPartitionKey(IPAddress.Parse("2001:db8:cafe:2::1"));
+        Assert.Equal("INVITATION_INVALID", Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", otherKey)).Code);
+
+        var globalLimited = Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", otherKey));
+        Assert.Equal("PAIRING_RATE_LIMITED", globalLimited.Code);
+        Assert.Equal(429, globalLimited.StatusCode);
+
+        var measurements = collector.GetMeasurementSnapshot();
+        Assert.Contains(measurements, m => m.Value == 1 && Equals(m.Tags["policy"], "pairing-global"));
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("global", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -165,5 +222,56 @@ public sealed class RateLimitingIntegrationTests
         Assert.Equal("RATE_LIMITED", body.GetProperty("code").GetString());
 
         Assert.Equal(HttpStatusCode.OK, (await actor2.Client.GetAsync("/api/turn-credentials", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Join_requests_normalize_ipv6_to_slash_64_for_registry_ip_budget()
+    {
+        await using var app = new ServerFixture();
+        app.ConfigurationOverrides["PeerDrop:Limits:PairingPermitLimit"] = "100";
+        app.ConfigurationOverrides["PeerDrop:Limits:JoinPerIpPerMinute"] = "2";
+        app.ConfigurationOverrides["PeerDrop:Limits:JoinPerActorPerMinute"] = "100";
+        app.ConfigurationOverrides["PeerDrop:Limits:JoinGlobalPerMinute"] = "100";
+
+        var owner = await app.CreateActorAsync();
+        var create = await owner.Client.PostAsJsonAsync("/api/sessions", new { }, Token);
+        create.EnsureSuccessStatusCode();
+        var session = (await create.Content.ReadFromJsonAsync<CreateSessionReply>(Token))!;
+
+        var guest1 = await app.CreateActorAsync();
+        guest1.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "2001:db8:aaaa:1::1");
+        Assert.Equal(HttpStatusCode.BadRequest, (await guest1.Client.PostAsJsonAsync("/api/join-requests", new { code = "ZZZZZ" }, Token)).StatusCode);
+
+        var guest2 = await app.CreateActorAsync();
+        guest2.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "2001:db8:aaaa:1::2");
+        Assert.Equal(HttpStatusCode.BadRequest, (await guest2.Client.PostAsJsonAsync("/api/join-requests", new { code = "ZZZZZ" }, Token)).StatusCode);
+
+        var guest3 = await app.CreateActorAsync();
+        guest3.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "2001:db8:aaaa:1::3");
+        using var limited = await guest3.Client.PostAsJsonAsync("/api/join-requests", new { code = session.Invitation.Code }, Token);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        var body = await limited.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal("PAIRING_RATE_LIMITED", body.GetProperty("code").GetString());
+
+        var otherSubnetGuest = await app.CreateActorAsync();
+        otherSubnetGuest.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "2001:db8:aaaa:2::1");
+        using var allowed = await otherSubnetGuest.Client.PostAsJsonAsync("/api/join-requests", new { code = session.Invitation.Code }, Token);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Fact]
+    public async Task X_Test_Remote_IP_header_is_ignored_in_production()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        app.ConfigurationOverrides["PeerDrop:Limits:ActorCreatePermitLimit"] = "1";
+
+        using var client1 = app.NewClient();
+        client1.DefaultRequestHeaders.Add("X-Test-Remote-IP", "198.51.100.1");
+        Assert.Equal(HttpStatusCode.OK, (await client1.PostAsJsonAsync("/api/actor", new { }, Token)).StatusCode);
+
+        using var client2 = app.NewClient();
+        client2.DefaultRequestHeaders.Add("X-Test-Remote-IP", "198.51.100.2");
+        using var limited = await client2.PostAsJsonAsync("/api/actor", new { }, Token);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
     }
 }

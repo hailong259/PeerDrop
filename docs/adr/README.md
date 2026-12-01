@@ -11,3 +11,4 @@ PeerDrop records significant architectural, security, and tooling decisions usin
 | [0005](0005-csp-and-safe-media-preview.md) | Application-Managed CSP, HSTS, and Safe Media Preview | Accepted |
 | [0006](0006-remove-batch-kv-storage.md) | Remove Experimental `batch-kv` Endpoint and Unused Storage Adapters | Accepted |
 | [0007](0007-docker-tag-and-supply-chain-strategy.md) | Separate Edge vs. Release Docker Tags with Provenance and Signing | Accepted |
+| [0008](0008-join-global-budget-and-brute-force-tradeoff.md) | Keep Pre-Lookup Global Join Rate Budget and IPv6 /64 Normalization | Accepted |

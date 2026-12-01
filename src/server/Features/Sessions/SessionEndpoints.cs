@@ -1,5 +1,6 @@
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Signaling;
+using PeerDrop.Server.Infrastructure;
 using PeerDrop.Server.Security;
 
 namespace PeerDrop.Server.Features.Sessions;
@@ -31,7 +32,7 @@ public static class SessionEndpoints
         });
         group.MapPost("/join-requests", async (JoinBody body, HttpContext context, SessionRegistry registry, SignalRConnections connections) =>
         {
-            var outcome = registry.RequestJoinOutcome(ActorAuthentication.ActorId(context.User), body.Code ?? "", context.Connection.RemoteIpAddress?.ToString() ?? "local", body.Label ?? "");
+            var outcome = registry.RequestJoinOutcome(ActorAuthentication.ActorId(context.User), body.Code ?? "", ClientIp.GetPartitionKey(context), body.Label ?? "");
             if (outcome.PairedSession is not null)
             {
                 await connections.NotifySessionAsync(outcome.PairedSession);

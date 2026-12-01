@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -238,26 +237,8 @@ public static class ServiceCollectionExtensions
     }
 
     internal static string GetClientIpPartitionKey(HttpContext context) =>
-        FormatIpPartitionKey(context.Connection.RemoteIpAddress);
+        ClientIp.GetPartitionKey(context);
 
-    internal static string FormatIpPartitionKey(IPAddress? address)
-    {
-        if (address is null)
-            return "unknown";
-
-        if (address.IsIPv4MappedToIPv6)
-            return address.MapToIPv4().ToString();
-
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            Span<byte> bytes = stackalloc byte[16];
-            if (address.TryWriteBytes(bytes, out _))
-            {
-                bytes[8..].Clear();
-                return $"{new IPAddress(bytes)}/64";
-            }
-        }
-
-        return address.ToString();
-    }
+    internal static string FormatIpPartitionKey(IPAddress? address) =>
+        ClientIp.FormatPartitionKey(address);
 }
