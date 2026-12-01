@@ -194,6 +194,9 @@ public static class ServiceCollectionExtensions
             options.MaximumReceiveMessageSize = limits.Value.MaxHubMessageBytes;
         });
 
+        services.AddSingleton<ConnectionTracker>();
+        services.AddSingleton<NegotiationCoordinator>();
+        services.AddSingleton<PermitIssuer>();
         services.AddSingleton<SignalRConnections>();
 
         services.AddOptions<ForwardedHeadersOptions>().Configure<PublicOrigin, IOptions<PeerDropOptions>>((options, origin, peerDrop) =>

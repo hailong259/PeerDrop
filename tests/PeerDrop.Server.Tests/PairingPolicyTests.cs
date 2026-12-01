@@ -6,7 +6,7 @@ namespace PeerDrop.Server.Tests;
 [Trait("Layer", "Unit")]
 public sealed class PairingPolicyTests
 {
-    private readonly ManualTimeProvider clock = new();
+    private readonly FakeTimeProvider clock = new(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
     private SessionRegistry Registry(PairingCodeGenerator? codes = null) => new(clock, codes ?? new PairingCodeGenerator(), new());
 
     [Fact]
@@ -212,7 +212,7 @@ public sealed class PairingPolicyTests
         registry.SweepExpired();
 
         Assert.Throws<DomainException>(() => registry.RequireMember(owner, unpaired.Session.SessionId));
-        Assert.Equal("paired", registry.RequirePaired(owner, pairedCreated.Session.SessionId).State);
+        Assert.Equal(SessionState.Paired, registry.RequirePaired(owner, pairedCreated.Session.SessionId).State);
 
         clock.Advance(options.PairedIdleTtl - options.IdleTtl);
         registry.SweepExpired();

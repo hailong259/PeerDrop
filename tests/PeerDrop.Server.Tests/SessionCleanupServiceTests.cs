@@ -35,8 +35,8 @@ public sealed class SessionCleanupServiceTests
             actors,
             sessions,
             clock,
-            Options.Create(new SignalingOptions { SendTimeout = TimeSpan.FromSeconds(5) }),
-            limits,
+            new SignalingOptions { SendTimeout = TimeSpan.FromSeconds(5) },
+            limits.Value,
             NullLogger<SignalRConnections>.Instance);
 
         await connections.RegisterAsync(new FakeCallerContext("conn-1", actor1.Identity));

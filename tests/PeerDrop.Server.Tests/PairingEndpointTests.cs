@@ -121,7 +121,7 @@ public sealed class PairingEndpointTests
         var ownerEnvelope = await ownerCurrent.Content.ReadFromJsonAsync<CurrentSessionEnvelope>(Token);
         Assert.NotNull(ownerEnvelope);
         Assert.Equal(session.Session.SessionId, ownerEnvelope.Session.SessionId);
-        Assert.Equal("paired", ownerEnvelope.Session.State);
+        Assert.Equal(SessionState.Paired, ownerEnvelope.Session.State);
 
         var guestCurrent = await guest.Client.GetAsync("/api/sessions/current", Token);
         Assert.Equal(HttpStatusCode.OK, guestCurrent.StatusCode);

@@ -12,20 +12,27 @@ public sealed class SignalRConnections
     private readonly NegotiationCoordinator _negotiations;
     private readonly PermitIssuer _permits;
 
-    [ActivatorUtilitiesConstructor]
+    public SignalRConnections(
+        ConnectionTracker tracker,
+        NegotiationCoordinator negotiations,
+        PermitIssuer permits)
+    {
+        _tracker = tracker;
+        _negotiations = negotiations;
+        _permits = permits;
+    }
+
     public SignalRConnections(
         IHubContext<PeerHub, IPeerClient> hub,
         ActorRegistry actors,
         SessionRegistry sessions,
         TimeProvider clock,
-        IOptions<SignalingOptions> signalingOptions,
-        IOptions<LimitsOptions> limitsOptions,
+        SignalingOptions options,
+        LimitsOptions limits,
         ILogger<SignalRConnections> logger)
     {
-        var options = signalingOptions.Value;
-        var limits = limitsOptions.Value;
         _tracker = new ConnectionTracker(hub, actors, sessions, clock, options, limits, logger);
-        _negotiations = new NegotiationCoordinator(hub, _tracker, sessions, options, limits);
+        _negotiations = new NegotiationCoordinator(hub, _tracker, sessions, options, limits, logger);
         _permits = new PermitIssuer(hub, _tracker, sessions, clock, options, logger);
     }
 
@@ -36,7 +43,7 @@ public sealed class SignalRConnections
         TimeProvider clock,
         SignalingOptions options,
         ILogger<SignalRConnections> logger)
-        : this(hub, actors, sessions, clock, Options.Create(options), Options.Create(new LimitsOptions()), logger)
+        : this(hub, actors, sessions, clock, options, new LimitsOptions(), logger)
     {
     }
 

@@ -1,18 +1,48 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Signaling;
 
-public sealed partial class PermitIssuer(
-    IHubContext<PeerHub, IPeerClient> hub,
-    ConnectionTracker tracker,
-    SessionRegistry sessions,
-    TimeProvider clock,
-    SignalingOptions options,
-    ILogger logger)
+public sealed partial class PermitIssuer
 {
-    [LoggerMessage(Level = LogLevel.Information, Message = "SignalR AuthorizeBatchOfferAsync: Caller={CallerId}, SessionId={SessionId}, BatchId={BatchId}, Recipient={RecipientId}")]
+    private readonly IHubContext<PeerHub, IPeerClient> hub;
+    private readonly ConnectionTracker tracker;
+    private readonly SessionRegistry sessions;
+    private readonly TimeProvider clock;
+    private readonly SignalingOptions options;
+    private readonly ILogger logger;
+
+    [ActivatorUtilitiesConstructor]
+    public PermitIssuer(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ConnectionTracker tracker,
+        SessionRegistry sessions,
+        TimeProvider clock,
+        IOptions<SignalingOptions> signalingOptions,
+        ILogger<PermitIssuer> logger)
+        : this(hub, tracker, sessions, clock, signalingOptions.Value, (ILogger)logger)
+    {
+    }
+
+    public PermitIssuer(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ConnectionTracker tracker,
+        SessionRegistry sessions,
+        TimeProvider clock,
+        SignalingOptions options,
+        ILogger logger)
+    {
+        this.hub = hub;
+        this.tracker = tracker;
+        this.sessions = sessions;
+        this.clock = clock;
+        this.options = options;
+        this.logger = logger;
+    }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "SignalR AuthorizeBatchOfferAsync: Caller={CallerId}, SessionId={SessionId}, BatchId={BatchId}, Recipient={RecipientId}")]
     private static partial void LogAuthorizeBatchOffer(ILogger logger, Guid callerId, Guid sessionId, Guid batchId, Guid recipientId);
 
     public async Task<TransferPermit> AuthorizeFileOfferAsync(HubCallerContext context, Guid sessionId, Guid transferId)

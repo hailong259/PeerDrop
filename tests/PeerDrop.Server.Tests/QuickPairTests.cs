@@ -8,7 +8,7 @@ public sealed class QuickPairTests
     [Fact]
     public void RequestJoin_auto_pairs_when_direct_join_enabled()
     {
-        var clock = new ManualTimeProvider();
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
         var registry = new SessionRegistry(clock, new PairingCodeGenerator(), new SessionOptions());
         var ownerId = Guid.NewGuid();
         var guestId = Guid.NewGuid();
@@ -19,7 +19,7 @@ public sealed class QuickPairTests
         var outcome = registry.RequestJoinOutcome(guestId, created.Invitation.Code, "127.0.0.1", "Guest Phone");
         Assert.Null(outcome.Request);
         Assert.NotNull(outcome.PairedSession);
-        Assert.Equal("paired", outcome.PairedSession.State);
+        Assert.Equal(SessionState.Paired, outcome.PairedSession.State);
         Assert.Equal(guestId, outcome.PairedSession.GuestId);
     }
 }

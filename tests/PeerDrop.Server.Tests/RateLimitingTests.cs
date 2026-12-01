@@ -15,7 +15,7 @@ public sealed class RateLimitUnitTests
     [Fact]
     public void Join_rate_limit_by_ip_does_not_consume_global_budget()
     {
-        var clock = new ManualTimeProvider();
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
         var limits = Options.Create(new LimitsOptions
         {
             JoinPerIpPerMinute = 2,
@@ -64,7 +64,7 @@ public sealed class RateLimitUnitTests
     [Fact]
     public void Unconnected_actors_are_reclaimed_after_unconnected_ttl()
     {
-        var clock = new ManualTimeProvider();
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
         var limits = Options.Create(new LimitsOptions
         {
             MaxActors = 2,

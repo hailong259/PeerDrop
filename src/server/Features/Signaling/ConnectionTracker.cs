@@ -1,19 +1,51 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Actors;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Signaling;
 
-public sealed partial class ConnectionTracker(
-    IHubContext<PeerHub, IPeerClient> hub,
-    ActorRegistry actors,
-    SessionRegistry sessions,
-    TimeProvider clock,
-    SignalingOptions options,
-    LimitsOptions limits,
-    ILogger logger)
+public sealed partial class ConnectionTracker
 {
+    private readonly IHubContext<PeerHub, IPeerClient> hub;
+    private readonly ActorRegistry actors;
+    private readonly SessionRegistry sessions;
+    private readonly TimeProvider clock;
+    private readonly SignalingOptions options;
+    private readonly LimitsOptions limits;
+    private readonly ILogger logger;
+
+    [ActivatorUtilitiesConstructor]
+    public ConnectionTracker(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ActorRegistry actors,
+        SessionRegistry sessions,
+        TimeProvider clock,
+        IOptions<SignalingOptions> signalingOptions,
+        IOptions<LimitsOptions> limitsOptions,
+        ILogger<ConnectionTracker> logger)
+        : this(hub, actors, sessions, clock, signalingOptions.Value, limitsOptions.Value, (ILogger)logger)
+    {
+    }
+
+    public ConnectionTracker(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ActorRegistry actors,
+        SessionRegistry sessions,
+        TimeProvider clock,
+        SignalingOptions options,
+        LimitsOptions limits,
+        ILogger logger)
+    {
+        this.hub = hub;
+        this.actors = actors;
+        this.sessions = sessions;
+        this.clock = clock;
+        this.options = options;
+        this.limits = limits;
+        this.logger = logger;
+    }
     [LoggerMessage(Level = LogLevel.Warning, Message = "Control notification cancelled after its write deadline")]
     private static partial void LogNotificationCancelled(ILogger logger);
     public sealed class Binding(Guid actorId, Guid credentialId, HubCallerContext context)
@@ -128,7 +160,7 @@ public sealed partial class ConnectionTracker(
             sessions.Heartbeat(binding.ActorId, sessionId);
             pending = session.OwnerId == binding.ActorId ? sessions.PendingForOwner(binding.ActorId, sessionId) : [];
 
-            if (session.State == "paired")
+            if (session.State == SessionState.Paired)
             {
                 var otherActorId = session.OwnerId == binding.ActorId ? session.GuestId!.Value : session.OwnerId;
                 if (_bindings.TryGetValue(otherActorId, out var otherBinding) && otherBinding.Observed.Contains(sessionId))
@@ -227,7 +259,7 @@ public sealed partial class ConnectionTracker(
         await Parallel.ForEachAsync(
             snapshot,
             new ParallelOptions { MaxDegreeOfParallelism = 8 },
-            async (binding, _) =>
+            async (binding, ct) =>
             {
                 if (!actors.IsCurrent(binding.ActorId, binding.CredentialId))
                 {
@@ -240,11 +272,7 @@ public sealed partial class ConnectionTracker(
 
                 foreach (var sessionId in observed)
                 {
-                    try
-                    {
-                        sessions.RequireMember(binding.ActorId, sessionId);
-                    }
-                    catch (DomainException)
+                    if (!sessions.TryGetMember(binding.ActorId, sessionId, out _))
                     {
                         lock (_gate) binding.Observed.Remove(sessionId);
                         onSessionExpired(sessionId);

@@ -1,8 +1,20 @@
+using System.Text.Json.Serialization;
 using PeerDrop.Server.Features.Sessions;
+
 namespace PeerDrop.Server.Features.Signaling;
 
+[JsonConverter(typeof(JsonStringEnumConverter<SdpType>))]
+public enum SdpType
+{
+    [JsonStringEnumMemberName("offer")]
+    Offer,
+
+    [JsonStringEnumMemberName("answer")]
+    Answer
+}
+
 public sealed record Attempt(Guid SessionId, Guid AttemptId, int Generation);
-public sealed record SdpEnvelope(Guid SessionId, Guid AttemptId, string Type, string Sdp);
+public sealed record SdpEnvelope(Guid SessionId, Guid AttemptId, SdpType Type, string Sdp);
 public sealed record IceEnvelope(Guid SessionId, Guid AttemptId, string? Candidate, string? SdpMid, int? SdpMLineIndex);
 public sealed record TransferPermit(Guid PermitId, Guid SessionId, Guid SenderId, Guid ReceiverId, Guid TransferId, DateTimeOffset ExpiresAt);
 public sealed record BatchOfferPermit(Guid PermitId, Guid SessionId, Guid SenderId, Guid ReceiverId, Guid BatchId, DateTimeOffset ExpiresAt);

@@ -14,13 +14,15 @@ public sealed class SignalingBackpressureTests
     [Fact]
     public async Task Slow_notification_cancels_underlying_write_without_failing_committed_state()
     {
-        var clock = new ManualTimeProvider(); var actors = new ActorRegistry(clock); var actor = actors.Create();
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero)); var actors = new ActorRegistry(clock); var actor = actors.Create();
         var sessions = new SessionRegistry(clock, new PairingCodeGenerator(), new());
         var client = new BlockedClient();
         var connections = new SignalRConnections(new TestHubContext(client), actors, sessions, clock, new() { SendTimeout = TimeSpan.FromMilliseconds(50) }, NullLogger<SignalRConnections>.Instance);
         await connections.RegisterAsync(new TestContext(actor.Identity));
         var created = sessions.Create(actor.Identity.ActorId);
-        await connections.NotifySessionAsync(created.Session);
+        var notify = connections.NotifySessionAsync(created.Session);
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        await notify;
         Assert.True(client.WriteToken.IsCancellationRequested);
         Assert.Equal(created.Session, sessions.RequireMember(actor.Identity.ActorId, created.Session.SessionId));
     }
@@ -28,13 +30,15 @@ public sealed class SignalingBackpressureTests
     [Fact]
     public async Task Credential_invalidation_attempts_notice_revokes_binding_and_aborts_even_when_write_times_out()
     {
-        var clock = new ManualTimeProvider(); var actors = new ActorRegistry(clock); var actor = actors.Create();
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero)); var actors = new ActorRegistry(clock); var actor = actors.Create();
         var sessions = new SessionRegistry(clock, new PairingCodeGenerator(), new());
         var client = new BlockedClient { BlockInvalidation = true }; var context = new TestContext(actor.Identity);
         var connections = new SignalRConnections(new TestHubContext(client), actors, sessions, clock, new() { SendTimeout = TimeSpan.FromMilliseconds(50) }, NullLogger<SignalRConnections>.Instance);
         await connections.RegisterAsync(context); var created = sessions.Create(actor.Identity.ActorId);
         actors.Renew(actor.Identity.ActorId, actor.Identity.CredentialId);
-        await connections.InvalidateAsync(actor.Identity.ActorId, actor.Identity.CredentialId, "CREDENTIAL_ROTATED");
+        var invalidate = connections.InvalidateAsync(actor.Identity.ActorId, actor.Identity.CredentialId, "CREDENTIAL_ROTATED");
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        await invalidate;
         Assert.Equal("CREDENTIAL_ROTATED", client.InvalidatedReason);
         Assert.True(client.WriteToken.IsCancellationRequested); Assert.True(context.Aborted);
         Assert.Null(actors.Authenticate(actor.Value));

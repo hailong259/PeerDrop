@@ -1,5 +1,18 @@
+using System.Text.Json.Serialization;
+
 namespace PeerDrop.Server.Features.Sessions;
-public sealed record SessionView(Guid SessionId, Guid OwnerId, Guid? GuestId, string State, string OwnerLabel = "", string GuestLabel = "", bool DirectJoin = false);
+
+[JsonConverter(typeof(JsonStringEnumConverter<SessionState>))]
+public enum SessionState
+{
+    [JsonStringEnumMemberName("inviting")]
+    Inviting,
+
+    [JsonStringEnumMemberName("paired")]
+    Paired
+}
+
+public sealed record SessionView(Guid SessionId, Guid OwnerId, Guid? GuestId, SessionState State, string OwnerLabel = "", string GuestLabel = "", bool DirectJoin = false);
 public sealed record Invitation(string Code, DateTimeOffset ExpiresAt);
 public sealed record InvitationReply(string Code, DateTimeOffset ExpiresAt, string Url);
 public sealed record CreateSessionReply(SessionView Session, Invitation Invitation);

@@ -20,16 +20,16 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
     }
 
     private readonly LimitsOptions _limits = limitsOptions?.Value ?? new LimitsOptions();
-    private readonly Lock gate = new();
-    private readonly Dictionary<Guid, Entry> actors = [];
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, Entry> _actors = [];
 
     public IssuedCredential Create()
     {
-        lock (gate)
+        lock (_gate)
         {
             var now = clock.GetUtcNow();
-            foreach (var id in actors.Where(p => IsEvictableOnCreate(p.Value, now)).Select(p => p.Key).ToArray()) actors.Remove(id);
-            if (actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
+            foreach (var id in _actors.Where(p => IsEvictableOnCreate(p.Value, now)).Select(p => p.Key).ToArray()) _actors.Remove(id);
+            if (_actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
             return Issue(Guid.NewGuid(), hasConnected: false);
         }
     }
@@ -38,29 +38,29 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
     {
         if (credential.Length != 76 || credential[32] != '.' || !Guid.TryParseExact(credential[..32], "N", out var id)) return null;
         var verifier = SHA256.HashData(Encoding.ASCII.GetBytes(credential[33..]));
-        lock (gate)
+        lock (_gate)
         {
             var now = clock.GetUtcNow();
-            return actors.TryGetValue(id, out var entry) && entry.Identity.ExpiresAt > now
+            return _actors.TryGetValue(id, out var entry) && entry.Identity.ExpiresAt > now
                 && CryptographicOperations.FixedTimeEquals(entry.Verifier, verifier) ? entry.Identity : null;
         }
     }
 
     public bool IsCurrent(Guid actorId, Guid credentialId)
     {
-        lock (gate)
+        lock (_gate)
         {
             var now = clock.GetUtcNow();
-            return actors.TryGetValue(actorId, out var entry)
+            return _actors.TryGetValue(actorId, out var entry)
                 && entry.Identity.CredentialId == credentialId && entry.Identity.ExpiresAt > now;
         }
     }
 
     public void MarkConnected(Guid actorId)
     {
-        lock (gate)
+        lock (_gate)
         {
-            if (actors.TryGetValue(actorId, out var entry))
+            if (_actors.TryGetValue(actorId, out var entry))
             {
                 entry.HasConnected = true;
             }
@@ -69,10 +69,10 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
 
     public IssuedCredential Renew(Guid actorId, Guid credentialId)
     {
-        lock (gate)
+        lock (_gate)
         {
             if (!IsCurrent(actorId, credentialId)) throw new DomainException("UNAUTHENTICATED", 401);
-            var wasConnected = actors.TryGetValue(actorId, out var existing) && existing.HasConnected;
+            var wasConnected = _actors.TryGetValue(actorId, out var existing) && existing.HasConnected;
             return Issue(actorId, wasConnected);
         }
     }
@@ -86,7 +86,7 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         var now = clock.GetUtcNow();
         var secret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var identity = new ActorIdentity(actorId, Guid.NewGuid(), now + _limits.ActorTtl);
-        actors[actorId] = new Entry(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)), now) { HasConnected = hasConnected };
+        _actors[actorId] = new Entry(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)), now) { HasConnected = hasConnected };
         return new(identity, $"{actorId:N}.{secret}");
     }
 }

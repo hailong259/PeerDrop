@@ -80,7 +80,7 @@ public sealed class HubSecurityTests
         await using var app = new ServerFixture(); var pair = await Pending(app);
         await using var pending = await SignalRTestClient.ConnectAsync(app, pair.Guest);
         await Denied(() => pending.Connection.InvokeAsync("ObserveSession", pair.Request.SessionId, Token), "NOT_A_MEMBER");
-        await Denied(() => pending.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(pair.Request.SessionId, Guid.NewGuid(), "offer", "pending"), Token), "NOT_A_MEMBER");
+        await Denied(() => pending.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(pair.Request.SessionId, Guid.NewGuid(), SdpType.Offer, "pending"), Token), "NOT_A_MEMBER");
         Assert.Empty(pending.ReceivedSdp);
     }
 
@@ -95,7 +95,7 @@ public sealed class HubSecurityTests
         await Denied(() => owner.Connection.InvokeAsync("ObserveSession", Guid.NewGuid(), Token), "SESSION_EXPIRED");
         await Denied(() => guest.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token), "OWNER_REQUIRED");
         var attempt = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
-        await owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, "offer", "owner-offer"), Token);
+        await owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, SdpType.Offer, "owner-offer"), Token);
         await guest.SdpArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
         Assert.Single(guest.ReceivedSdp, envelope => envelope.Sdp == "owner-offer");
         Assert.Empty(owner.ReceivedSdp); Assert.Empty(outsider.ReceivedSdp);
@@ -144,7 +144,7 @@ public sealed class HubSecurityTests
         await using var owner = await SignalRTestClient.ConnectAsync(app, pair.Owner);
         await using var guest = await SignalRTestClient.ConnectAsync(app, pair.Guest);
         var attempt = await owner.Connection.InvokeAsync<Attempt>("BeginAttempt", pair.Request.SessionId, Token);
-        await Denied(() => owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, "offer", new string('a', 65537)), Token), "SDP_TOO_LARGE");
+        await Denied(() => owner.Connection.InvokeAsync("RelaySdp", new SdpEnvelope(attempt.SessionId, attempt.AttemptId, SdpType.Offer, new string('a', 65537)), Token), "SDP_TOO_LARGE");
         await Denied(() => owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, new string('a', 4097), "0", 0), Token), "CANDIDATE_TOO_LARGE");
         for (var i = 0; i < 256; i++) await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, $"candidate:{i}", "0", 0), Token);
         await owner.Connection.InvokeAsync("RelayIce", new IceEnvelope(attempt.SessionId, attempt.AttemptId, "", null, null), Token);

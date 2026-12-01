@@ -56,7 +56,7 @@ public sealed class SessionRegistry
 
             Charge($"create:{ownerId}", _limits.SessionCreatePerActorPerMinute);
             var cleanLabel = ValidateAndTrimLabel(label);
-            var view = new SessionView(Guid.NewGuid(), ownerId, null, "inviting", cleanLabel, "", directJoin);
+            var view = new SessionView(Guid.NewGuid(), ownerId, null, SessionState.Inviting, cleanLabel, "", directJoin);
             var invitation = NewInvitation();
             _sessions.Add(view.SessionId, new(view, invitation, clock.GetUtcNow()));
             _invitations.Add(invitation.Code, view.SessionId);
@@ -84,13 +84,13 @@ public sealed class SessionRegistry
             Charge($"session:{sessionId}", _limits.JoinPerSessionPerMinute);
             if (entry.View.OwnerId == guestId)
                 throw new DomainException("SELF_JOIN", 400);
-            if (entry.View.State != "inviting")
+            if (entry.View.State != SessionState.Inviting)
                 throw new DomainException("SESSION_FULL", 409);
 
             var cleanLabel = ValidateAndTrimLabel(label);
             if (entry.View.DirectJoin)
             {
-                entry.View = entry.View with { GuestId = guestId, GuestLabel = cleanLabel, State = "paired" };
+                entry.View = entry.View with { GuestId = guestId, GuestLabel = cleanLabel, State = SessionState.Paired };
                 entry.LastActivity = clock.GetUtcNow();
                 RetireInvitation(entry);
                 entry.Pending.Clear();
@@ -128,12 +128,12 @@ public sealed class SessionRegistry
         {
             Sweep();
             var entry = Owner(ownerId, sessionId);
-            if (entry.View.State != "inviting")
+            if (entry.View.State != SessionState.Inviting)
                 throw new DomainException("SESSION_FULL", 409);
             if (!entry.Pending.TryGetValue(requestId, out var pending))
                 throw new DomainException("REQUEST_EXPIRED", 404);
 
-            entry.View = entry.View with { GuestId = pending.GuestId, GuestLabel = pending.Label, State = "paired" };
+            entry.View = entry.View with { GuestId = pending.GuestId, GuestLabel = pending.Label, State = SessionState.Paired };
             entry.LastActivity = clock.GetUtcNow();
             RetireInvitation(entry);
             entry.Pending.Clear();
@@ -159,7 +159,7 @@ public sealed class SessionRegistry
         {
             Sweep();
             var entry = Owner(ownerId, sessionId);
-            if (entry.View.State != "inviting")
+            if (entry.View.State != SessionState.Inviting)
                 throw new DomainException("SESSION_FULL", 409);
 
             var replacement = NewInvitation(); // Reserve a different code before retiring the previous one.
@@ -189,7 +189,7 @@ public sealed class SessionRegistry
             var entry = Find(sessionId);
             if (entry.View.OwnerId != actorId && entry.View.GuestId != actorId)
                 throw new DomainException("NOT_A_MEMBER", 403);
-            if (entry.View.State != "paired")
+            if (entry.View.State != SessionState.Paired)
                 throw new DomainException("NOT_PAIRED", 403);
             return entry.View;
         }
@@ -203,7 +203,7 @@ public sealed class SessionRegistry
             if (sessionId.HasValue)
             {
                 if (_sessions.TryGetValue(sessionId.Value, out var entry)
-                    && entry.View.State == "paired"
+                    && entry.View.State == SessionState.Paired
                     && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
                 {
                     return entry.View;
@@ -214,7 +214,7 @@ public sealed class SessionRegistry
 
             foreach (var entry in _sessions.Values)
             {
-                if (entry.View.State == "paired" && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
+                if (entry.View.State == SessionState.Paired && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
                 {
                     return entry.View;
                 }
@@ -227,6 +227,23 @@ public sealed class SessionRegistry
     public void SweepExpired()
     {
         lock (_gate) Sweep();
+    }
+
+    public bool TryGetMember(Guid actorId, Guid sessionId, out SessionView? session)
+    {
+        lock (_gate)
+        {
+            Sweep();
+            if (_sessions.TryGetValue(sessionId, out var entry)
+                && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
+            {
+                session = entry.View;
+                return true;
+            }
+
+            session = null;
+            return false;
+        }
     }
 
     public SessionView RequireMember(Guid actorId, Guid sessionId)
@@ -247,6 +264,22 @@ public sealed class SessionRegistry
         {
             RequireMember(actorId, sessionId);
             Find(sessionId).LastActivity = clock.GetUtcNow();
+        }
+    }
+
+    internal bool TryGetSnapshot(Guid sessionId, out SessionView? view)
+    {
+        lock (_gate)
+        {
+            Sweep();
+            if (_sessions.TryGetValue(sessionId, out var entry))
+            {
+                view = entry.View;
+                return true;
+            }
+
+            view = null;
+            return false;
         }
     }
 
@@ -366,7 +399,7 @@ public sealed class SessionRegistry
         var now = clock.GetUtcNow();
         foreach (var entry in _sessions.Values.ToArray())
         {
-            var ttl = entry.View.State == "paired" ? options.PairedIdleTtl : options.IdleTtl;
+            var ttl = entry.View.State == SessionState.Paired ? options.PairedIdleTtl : options.IdleTtl;
             if (now - entry.LastActivity >= ttl)
             {
                 Remove(entry);
@@ -400,7 +433,7 @@ public sealed class SessionRegistry
         var now = clock.GetUtcNow();
         if (!_budgets.TryGetValue(key, out var budget))
         {
-            // At most 100 global join attempts/minute, 100 actors/sessions, and 1000 create keys.
+            // Cap tracked rate-limit keys according to LimitsOptions.MaxRateKeys.
             if (_budgets.Count >= _limits.MaxRateKeys)
                 throw new DomainException("RATE_CAPACITY", 429);
             _budgets.Add(key, budget = new(_limits.RateWindow));

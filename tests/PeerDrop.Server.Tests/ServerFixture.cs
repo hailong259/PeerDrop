@@ -14,13 +14,14 @@ public sealed class ServerFixture : WebApplicationFactory<Program>
     public const string Origin = "https://localhost:5173";
     public string ConfiguredOrigin => ConfigurationOverrides.GetValueOrDefault("PeerDrop:PublicOrigin") ?? Origin;
     public string EnvironmentName { get; init; } = "Testing";
-    public ManualTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
+    public LogLevel MinimumLogLevel { get; init; } = LogLevel.Information;
+    public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UtcNow);
     public TestLogCapture Logs { get; } = new();
     public Dictionary<string,string?> ConfigurationOverrides { get; } = new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(EnvironmentName);
-        builder.ConfigureLogging(logging => { logging.ClearProviders(); logging.AddProvider(Logs); });
+        builder.ConfigureLogging(logging => { logging.ClearProviders(); logging.AddProvider(Logs); logging.SetMinimumLevel(MinimumLogLevel); });
         builder.ConfigureAppConfiguration((_, config) => config
             .AddInMemoryCollection(new Dictionary<string,string?> { ["PeerDrop:PublicOrigin"] = Origin })
             .AddInMemoryCollection(ConfigurationOverrides));
@@ -47,20 +48,26 @@ public sealed class ServerFixture : WebApplicationFactory<Program>
     private sealed record ActorReply(Guid ActorId, string CsrfToken);
 }
 
+public sealed record CapturedLogEntry(string Category, LogLevel Level, string Message);
+
 public sealed class TestLogCapture : ILoggerProvider
 {
     private readonly ConcurrentQueue<string> messages = new();
+    public ConcurrentQueue<CapturedLogEntry> Entries { get; } = new();
     public string Text => string.Join('\n', messages);
-    public ILogger CreateLogger(string categoryName) => new CaptureLogger(this);
+    public ILogger CreateLogger(string categoryName) => new CaptureLogger(this, categoryName);
     public void Dispose() { }
-    private sealed class CaptureLogger(TestLogCapture owner) : ILogger
+    private sealed class CaptureLogger(TestLogCapture owner, string category) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel level) => true;
         public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? error, Func<TState, Exception?, string> formatter)
         {
-            owner.messages.Enqueue(formatter(state, error));
+            var text = formatter(state, error);
+            owner.messages.Enqueue(text);
+            owner.Entries.Enqueue(new(category, level, text));
             while (owner.messages.Count > 1000) owner.messages.TryDequeue(out _);
+            while (owner.Entries.Count > 1000) owner.Entries.TryDequeue(out _);
         }
     }
 }

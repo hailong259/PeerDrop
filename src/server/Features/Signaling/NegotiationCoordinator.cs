@@ -1,17 +1,51 @@
 using System.Text;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using PeerDrop.Server.Features.Sessions;
 using PeerDrop.Server.Infrastructure;
 
 namespace PeerDrop.Server.Features.Signaling;
 
-public sealed class NegotiationCoordinator(
-    IHubContext<PeerHub, IPeerClient> hub,
-    ConnectionTracker tracker,
-    SessionRegistry sessions,
-    SignalingOptions options,
-    LimitsOptions limits)
+public sealed partial class NegotiationCoordinator
 {
+    private readonly IHubContext<PeerHub, IPeerClient> hub;
+    private readonly ConnectionTracker tracker;
+    private readonly SessionRegistry sessions;
+    private readonly SignalingOptions options;
+    private readonly LimitsOptions limits;
+    private readonly ILogger logger;
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Pruned expired signaling negotiation slot for SessionId={SessionId}")]
+    private static partial void LogPrunedNegotiation(ILogger logger, Guid sessionId);
+
+    [ActivatorUtilitiesConstructor]
+    public NegotiationCoordinator(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ConnectionTracker tracker,
+        SessionRegistry sessions,
+        IOptions<SignalingOptions> signalingOptions,
+        IOptions<LimitsOptions> limitsOptions,
+        ILogger<NegotiationCoordinator> logger)
+        : this(hub, tracker, sessions, signalingOptions.Value, limitsOptions.Value, (ILogger)logger)
+    {
+    }
+
+    public NegotiationCoordinator(
+        IHubContext<PeerHub, IPeerClient> hub,
+        ConnectionTracker tracker,
+        SessionRegistry sessions,
+        SignalingOptions options,
+        LimitsOptions limits,
+        ILogger? logger = null)
+    {
+        this.hub = hub;
+        this.tracker = tracker;
+        this.sessions = sessions;
+        this.options = options;
+        this.limits = limits;
+        this.logger = logger ?? NullLogger.Instance;
+    }
     private sealed class Negotiation
     {
         public Attempt? Current;
@@ -72,7 +106,7 @@ public sealed class NegotiationCoordinator(
         lock (_gate)
         {
             var slot = Current(envelope.SessionId, envelope.AttemptId);
-            if (envelope.Type == "offer")
+            if (envelope.Type == SdpType.Offer)
             {
                 if (binding.ActorId != session.OwnerId)
                     throw new DomainException("OWNER_REQUIRED", 403);
@@ -80,7 +114,7 @@ public sealed class NegotiationCoordinator(
                     throw new DomainException("SDP_SEQUENCE", 409);
                 slot.OfferSent = true;
             }
-            else if (envelope.Type == "answer")
+            else if (envelope.Type == SdpType.Answer)
             {
                 if (binding.ActorId != session.GuestId || !slot.OfferSent || slot.AnswerSent)
                     throw new DomainException("SDP_SEQUENCE", 409);
@@ -131,12 +165,16 @@ public sealed class NegotiationCoordinator(
 
     public void PruneExpiredSessions()
     {
-        lock (_gate)
+        Guid[] keys;
+        lock (_gate) keys = [.. _negotiations.Keys];
+
+        foreach (var id in keys)
         {
-            foreach (var id in _negotiations.Keys.ToArray())
+            if (!sessions.TryGetSnapshot(id, out _))
             {
-                try { sessions.Snapshot(id); }
-                catch (DomainException) { _negotiations.Remove(id); }
+                bool removed;
+                lock (_gate) removed = _negotiations.Remove(id);
+                if (removed) LogPrunedNegotiation(logger, id);
             }
         }
     }
