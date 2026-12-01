@@ -19,4 +19,4 @@ Chosen option: **Option 1** — split [`.github/workflows/cd.yml`](../../.github
 ### Consequences
 
 - **Pros:** Consumers pulling `:latest` only receive approved tagged releases and can verify SBOM, provenance, and Cosign signatures against Sigstore before deploying; automated tracking of `main` still works via `:edge`.
-- **Cons:** Releasing `:latest` requires tagging and manual `production` environment approval; multi-arch promotion requires a temporary staging tag before promoting verified digests.
+- **Cons:** Releasing `:latest` requires tagging and manual `production` environment approval; multi-arch promotion requires a staging tag (`:sha-<full-sha>-staging`) that is retained on Docker Hub and must be pruned manually.

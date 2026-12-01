@@ -73,7 +73,11 @@ export class KeepaliveMonitor {
       const elapsedSinceTick = now - this.lastTickAt;
       this.lastTickAt = now;
       const isHidden = doc?.visibilityState === 'hidden';
-      if (!isHidden && elapsedSinceTick > KEEPALIVE_INTERVAL_MS * 2) {
+      // A gap longer than any throttled interval means the page was suspended/frozen. When hidden,
+      // background throttling (~60s) never produces a gap above HIDDEN_KEEPALIVE_TIMEOUT_MS, so only a
+      // real OS suspend does; Safari/iOS may run this tick before dispatching visibilitychange.
+      const suspendThreshold = isHidden ? HIDDEN_KEEPALIVE_TIMEOUT_MS : KEEPALIVE_INTERVAL_MS * 2;
+      if (elapsedSinceTick > suspendThreshold) {
         this.lastInboundAt = now;
         this.dispatchPing();
         return;

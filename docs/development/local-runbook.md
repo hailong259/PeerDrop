@@ -13,7 +13,7 @@ pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 
 `Test-Local.ps1` runs locked .NET restore/build, TypeScript checks, normal/test builds, server and frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. `Test-Compose.ps1` exercises the Production image over loopback HTTP, direct HTTPS with a disposable CA, and non-loopback HTTP. Both check the normal build for test-control leakage. The browser trust store belongs to the disposable container.
 
-The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.115` (Playwright 1.65.1, SDK 10.0.115, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
+The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.404` (Playwright 1.65.1, SDK 10.0.404, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
 
 ## Focused gates
 
@@ -77,16 +77,28 @@ docker compose -f compose.yaml -f compose.https.yaml up --build
 
 For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL. Because PeerDrop sets its own security headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cross-Origin-Opener-Policy`), do not duplicate or overwrite those headers at the reverse proxy.
 
-To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER`, a random `PEERDROP_TURN_SECRET` of at least 32 characters, and `PEERDROP_TURN_EXTERNAL_IP` set to the host's reachable public IP (or `public-ip/private-ip` when behind NAT):
+To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER`, a random `PEERDROP_TURN_SECRET` of at least 32 characters, and `PEERDROP_TURN_EXTERNAL_IP` set to the host's reachable public IP:
 
 ```powershell
 $env:PEERDROP_TURN_SERVER = 'turn.example.com'
 $env:PEERDROP_TURN_SECRET = '<32+-char-random-secret>'
-$env:PEERDROP_TURN_EXTERNAL_IP = '203.0.113.10' # or '203.0.113.10/10.0.0.5' behind NAT
+$env:PEERDROP_TURN_EXTERNAL_IP = '203.0.113.10' # the host's public IP only
 docker compose -f compose.yaml -f compose.turn.yaml up --build
 ```
 
-The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-tcp-relay`; clients can still connect to TURN over TCP on port `3478`, while peer relays use UDP) and blocks private, loopback, link-local, CGNAT, and ULA peer IP ranges via `--denied-peer-ip` to prevent SSRF. Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
+With the default Docker bridge network, coturn's local address is the container's bridge IP (`172.x`), not the host's LAN IP. Set `PEERDROP_TURN_EXTERNAL_IP` to the public IP alone; a `public/private` pair that names the host LAN IP (for example `203.0.113.10/10.0.0.5`) does not match any coturn interface and breaks relay candidates. Use the pair form only when coturn runs with host networking and the private half is an address coturn actually listens on.
+
+Optional relay limits (defaults in parentheses):
+
+| Variable | coturn flag | Meaning |
+| --- | --- | --- |
+| `PEERDROP_TURN_USER_QUOTA` (`12`) | `--user-quota` | Concurrent allocations per TURN username. |
+| `PEERDROP_TURN_TOTAL_QUOTA` (`1200`) | `--total-quota` | Concurrent allocations for the whole server. |
+| `PEERDROP_TURN_MAX_BPS` (`0`) | `--max-bps` | Per-session bandwidth cap in bytes per second; `0` means no cap. |
+
+The published relay port range `49152-49200/udp` allows at most about 49 concurrent relay allocations, regardless of the quotas; widen both `--min-port/--max-port` and the port mapping if you need more.
+
+The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-tcp-relay`; clients can still connect to TURN over TCP on port `3478`, while peer relays use UDP) and blocks private, loopback, link-local, CGNAT, benchmarking, reserved, ULA, IPv4-mapped (`::ffff:0:0/96`), and NAT64 (`64:ff9b::/96`) peer ranges via `--denied-peer-ip` to prevent SSRF. Do not add `--denied-peer-ip=::`: coturn treats a bare `::` as a wildcard and refuses every peer. The container runs with a read-only root filesystem, all capabilities dropped except `NET_BIND_SERVICE`, and tmpfs mounts for `/var/run`, `/var/lib/coturn`, and `/tmp`. `npm run test:compose` starts this overlay and checks that private and IPv4-mapped private peers are refused while a public peer is relayed. Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
 
 ## Troubleshooting
 

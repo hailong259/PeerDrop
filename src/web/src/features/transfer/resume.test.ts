@@ -400,3 +400,32 @@ it('sendResumeAvailable_is_safe_noop_when_pre_protocol_closed_or_disposed', asyn
   ).not.toThrow();
   expect(disposed.a.controls.some(c => c.includes('RESUME_AVAILABLE'))).toBe(false);
 });
+it('missing_partial_during_requestResume_before_handshake_does_not_close_channel_or_report_protocol_unsupported', async () => {
+  const unavailable: string[] = [];
+  const f = fixture({
+    noProtocol: true,
+    onProtocolUnavailable: code => unavailable.push(code)
+  });
+  f.target.api.recover = async () => {
+    throw new Error('PARTIAL_NOT_FOUND');
+  };
+
+  await expect(f.receiver.requestResume(record)).rejects.toThrow('PARTIAL_NOT_FOUND');
+  expect(f.receiver.progress?.stage).toBe('failed');
+  expect(f.b.readyState).toBe('open');
+  expect(unavailable).toEqual([]);
+});
+it('local_cancel_before_handshake_does_not_report_protocol_unsupported', async () => {
+  const unavailable: string[] = [];
+  const f = fixture({
+    noProtocol: true,
+    onProtocolUnavailable: code => unavailable.push(code)
+  });
+  f.target.seed(record, bytes.slice(0, 1048576));
+  const pending = f.receiver.requestResume(record).catch(error => (error as Error).message);
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('recovering'));
+  await f.receiver.cancel(true);
+  await pending;
+  expect(f.b.readyState).toBe('closed');
+  expect(unavailable).toEqual([]);
+});

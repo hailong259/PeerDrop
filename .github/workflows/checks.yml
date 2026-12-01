@@ -65,8 +65,8 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
 
-      - name: Verify SDK pin alignment
-        run: node scripts/check-sdk-pin.mjs
+      - name: Verify SDK pin alignment and Dockerfile SDK image version
+        run: node scripts/check-sdk-pin.mjs --verify-image
 
       - name: Restore (.NET locked mode)
         run: dotnet restore PeerDrop.slnx --locked-mode

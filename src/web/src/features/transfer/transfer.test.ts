@@ -458,6 +458,50 @@ it('closes_silently_unresponsive_datachannel_when_tab_is_hidden_with_60s_throttl
   }
 });
 
+it('does_not_close_datachannel_when_hidden_tab_wakes_from_os_suspend_before_visibilitychange', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal('document', {
+    visibilityState: 'hidden' as DocumentVisibilityState,
+    addEventListener: (type: string, fn: () => void) => {
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn);
+      listeners.set(type, set);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    }
+  });
+
+  try {
+    const f = fixture();
+    await vi.advanceTimersByTimeAsync(10);
+    const pingsBeforeSuspend = f.a.controls.filter(c => JSON.parse(c).type === 'PING').length;
+
+    // OS suspends the hidden page for ~10 minutes; the first late tick runs while still hidden
+    // (Safari/iOS fire no `resume` event and dispatch visibilitychange as a later task).
+    f.b.dropMessages = true;
+    vi.setSystemTime(Date.now() + 600_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.a.readyState).toBe('open');
+    expect(f.a.controls.filter(c => JSON.parse(c).type === 'PING').length).toBeGreaterThan(
+      pingsBeforeSuspend
+    );
+
+    // Afterwards the peer stays genuinely silent with throttled 60s hidden ticks: it must close.
+    vi.setSystemTime(Date.now() + 45_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.a.readyState).toBe('open');
+    vi.setSystemTime(Date.now() + 45_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(f.a.readyState).toBe('closed');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('removes_visibility_and_resume_listeners_when_keepalive_stops', async () => {
   const listeners = new Map<string, Set<() => void>>();
   vi.stubGlobal('document', {

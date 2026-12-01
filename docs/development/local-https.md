@@ -4,7 +4,7 @@ This guide explains how to configure the pinned .NET toolchain and trusted HTTPS
 
 ## Containerized Isolated Browser Runner
 
-All automated browser tests run inside a disposable Linux Docker image (`peerdrop-tests:pw1.65.1-sdk10.0.115`) with Playwright `1.65.1`, .NET SDK `10.0.115`, D-Bus/Avahi mDNS, and Node `26.13.1`.
+All automated browser tests run inside a disposable Linux Docker image (`peerdrop-tests:pw1.65.1-sdk10.0.404`) with Playwright `1.65.1`, .NET SDK `10.0.404`, D-Bus/Avahi mDNS, and Node `26.13.1`.
 
 Key isolation properties:
 
@@ -29,7 +29,7 @@ D-Bus and `avahi-daemon` run inside the test container so WebKit's GLib WebRTC s
 
 Pins across CI and local builds:
 
-- **.NET SDK**: `10.0.115` (`rollForward: latestFeature`, runtime `ASP.NET Core 10.0.15`; see [`global.json`](../../global.json) and [`scripts/sdk-pin.json`](../../scripts/sdk-pin.json)).
+- **.NET SDK**: `10.0.404` (`rollForward: latestFeature`, runtime `ASP.NET Core 10.0.15`; see [`global.json`](../../global.json) and [`scripts/sdk-pin.json`](../../scripts/sdk-pin.json)).
 - **Node.js**: `26.13.1` (see [`.nvmrc`](../../.nvmrc); `engines.node >= 26.0.0`).
 
 [`scripts/dotnet.ps1`](../../scripts/dotnet.ps1) and [`scripts/Start-Local.ps1`](../../scripts/Start-Local.ps1) automatically prefer an isolated toolchain under `.dotnet/` when present, or fall back to any matching `dotnet` executable on `PATH` (cross-platform on Windows, macOS, and Linux).
@@ -38,7 +38,7 @@ Pins across CI and local builds:
 
 If you prefer not to modify your global .NET installation:
 
-1. Download the `.NET SDK 10.0.115` archive for your OS from Microsoft's release metadata, verify its SHA-512 checksum against [`scripts/sdk-pin.json`](../../scripts/sdk-pin.json), and extract it into `.dotnet/` (gitignored).
+1. Download the `.NET SDK 10.0.404` archive for your OS from Microsoft's release metadata, verify its SHA-512 checksum against [`scripts/sdk-pin.json`](../../scripts/sdk-pin.json), and extract it into `.dotnet/` (gitignored).
 2. Restore and build:
 
 ```powershell

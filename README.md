@@ -53,7 +53,7 @@ Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/developm
 
 ### Run Prebuilt Docker Hub Image
 
-Multi-arch images (`linux/amd64`, `linux/arm64`) are published automatically by [CD](.github/workflows/cd.yml) on pushes to `main` (`:edge`) and `v*` release tags (`:latest` is available starting from the first tagged release) when the `DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN` secret are configured in the `production` GitHub environment:
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published automatically by [CD](.github/workflows/cd.yml) on pushes to `main` (`:edge`) and `v*` release tags (`:latest` is available starting from the first tagged release). Configure `DOCKERHUB_USERNAME` as a **repository variable** (it is not a secret, and the scheduled edge scan needs it outside the `production` environment) and `DOCKERHUB_TOKEN` as a secret in the `production` GitHub environment:
 
 ```sh
 docker run --rm -p 8080:8080 \

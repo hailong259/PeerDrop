@@ -8,6 +8,11 @@ services:
     image: coturn/coturn:4.6.3@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888
     restart: unless-stopped
     read_only: true
+    # read_only root filesystem: give coturn writable scratch space for its pid file and runtime state.
+    tmpfs:
+      - /var/run:mode=1777,size=1m
+      - /var/lib/coturn:mode=1777,size=16m
+      - /tmp:mode=1777,size=16m
     cap_drop:
       - ALL
     # /usr/bin/turnserver carries cap_net_bind_service=+ep; kernel rejects execve with EPERM if dropped from CapBnd.
@@ -29,9 +34,14 @@ services:
       - --use-auth-secret
       - --static-auth-secret=${PEERDROP_TURN_SECRET:?Set PEERDROP_TURN_SECRET to a random secret of at least 32 characters}
       - --realm=${PEERDROP_TURN_REALM:-${PEERDROP_TURN_SERVER}}
-      - --external-ip=${PEERDROP_TURN_EXTERNAL_IP:?Set PEERDROP_TURN_EXTERNAL_IP to the reachable external IP (or external/internal pair)}
+      - --external-ip=${PEERDROP_TURN_EXTERNAL_IP:?Set PEERDROP_TURN_EXTERNAL_IP to the host's reachable public IP}
       - --min-port=49152
       - --max-port=49200
+      - --pidfile=/var/run/turnserver.pid
+      # Per-user and total concurrent allocation quotas; max-bps 0 means no per-session bandwidth cap.
+      - --user-quota=${PEERDROP_TURN_USER_QUOTA:-12}
+      - --total-quota=${PEERDROP_TURN_TOTAL_QUOTA:-1200}
+      - --max-bps=${PEERDROP_TURN_MAX_BPS:-0}
       - --no-cli
       - --no-multicast-peers
       - --no-tcp-relay
@@ -41,7 +51,12 @@ services:
       - --denied-peer-ip=127.0.0.0-127.255.255.255
       - --denied-peer-ip=169.254.0.0-169.254.255.255
       - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.0.0.0-192.0.0.255
       - --denied-peer-ip=192.168.0.0-192.168.255.255
-      - --denied-peer-ip=::1
-      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
-      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=198.18.0.0-198.19.255.255
+      - --denied-peer-ip=240.0.0.0-255.255.255.255
+      - "--denied-peer-ip=::1"
+      - "--denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255"
+      - "--denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff"
+      - "--denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+      - "--denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"

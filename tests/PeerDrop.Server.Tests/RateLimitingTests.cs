@@ -66,6 +66,84 @@ public sealed class RateLimitUnitTests
     }
 
     [Fact]
+    public void Valid_joins_consume_global_budget_so_valid_codes_are_rejected_once_exhausted()
+    {
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
+        var limits = Options.Create(new LimitsOptions
+        {
+            JoinPerIpPerMinute = 100,
+            JoinPerActorPerMinute = 100,
+            JoinGlobalPerMinute = 2
+        });
+        var registry = new SessionRegistry(clock, new PairingCodeGenerator(), Options.Create(new SessionOptions()), limits);
+        var sessions = Enumerable.Range(0, 3).Select(_ => registry.Create(Guid.NewGuid())).ToArray();
+
+        // Two successful joins with valid codes (distinct IPs and actors) must use up the global budget.
+        Assert.NotNull(registry.RequestJoinOutcome(Guid.NewGuid(), sessions[0].Invitation.Code, "198.51.100.1").Request);
+        Assert.NotNull(registry.RequestJoinOutcome(Guid.NewGuid(), sessions[1].Invitation.Code, "198.51.100.2").Request);
+
+        // A third valid code from a fresh IP/actor is rejected: global is charged before code lookup,
+        // so a 429 never reveals whether a guessed code is valid.
+        var limited = Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), sessions[2].Invitation.Code, "198.51.100.3"));
+        Assert.Equal("PAIRING_RATE_LIMITED", limited.Code);
+        Assert.Equal(429, limited.StatusCode);
+    }
+
+    [Fact]
+    public void Global_join_exhaustion_logs_once_per_window_but_counts_every_rejection()
+    {
+        var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
+        var limits = Options.Create(new LimitsOptions
+        {
+            JoinPerIpPerMinute = 100,
+            JoinPerActorPerMinute = 100,
+            JoinGlobalPerMinute = 1
+        });
+        var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var meterFactory = services.GetRequiredService<IMeterFactory>();
+        using var metrics = new PeerDropMetrics(meterFactory);
+        using var collector = new MetricCollector<long>(meterFactory, PeerDropMetrics.MeterName, "peerdrop.ratelimit.rejected");
+        var logs = new TestLogCapture();
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Warning));
+        var registry = new SessionRegistry(
+            clock,
+            new PairingCodeGenerator(),
+            Options.Create(new SessionOptions()),
+            limits,
+            metrics,
+            loggerFactory.CreateLogger<SessionRegistry>());
+
+        int GlobalRejections() => collector.GetMeasurementSnapshot()
+            .Where(m => Equals(m.Tags["policy"], "pairing-global"))
+            .Sum(m => (int)m.Value);
+        int GlobalWarnings() => logs.Entries.Count(e =>
+            e.Level == LogLevel.Warning && e.Message.Contains("global", StringComparison.OrdinalIgnoreCase));
+        void Attempt(int i) => Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", $"198.51.100.{i}"));
+
+        Attempt(1); // consumes the single global permit (INVITATION_INVALID)
+        for (var i = 0; i < 10; i++)
+        {
+            var limited = Assert.Throws<DomainException>(() =>
+                registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", $"203.0.113.{i}"));
+            Assert.Equal("PAIRING_RATE_LIMITED", limited.Code);
+        }
+
+        Assert.Equal(10, GlobalRejections());
+        Assert.Equal(1, GlobalWarnings());
+
+        clock.Advance(limits.Value.RateWindow + TimeSpan.FromSeconds(1));
+        Attempt(2); // new window: consumes the refreshed permit
+        var nextWindow = Assert.Throws<DomainException>(() =>
+            registry.RequestJoinOutcome(Guid.NewGuid(), "ZZZZZ", "192.0.2.50"));
+        Assert.Equal("PAIRING_RATE_LIMITED", nextWindow.Code);
+
+        Assert.Equal(11, GlobalRejections());
+        Assert.Equal(2, GlobalWarnings());
+    }
+
+    [Fact]
     public void Two_ipv6_addresses_in_same_slash_64_share_join_ip_budget_and_global_exhaustion_emits_warning_and_metric()
     {
         var clock = new FakeTimeProvider(new(2026, 11, 16, 0, 0, 0, TimeSpan.Zero));
