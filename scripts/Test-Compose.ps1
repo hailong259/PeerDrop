@@ -80,6 +80,59 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw "Could not clean up Compose project $project." }
             }
         }
+
+        # TURN overlay smoke: start the real coturn with the hardened (read-only, cap-dropped) settings and
+        # check that private and IPv4-mapped private peers are refused while a public peer is relayed.
+        $turnProject = "peerdrop-$runId-turn"
+        $noHostPorts = Join-Path $artifactRoot 'turn-no-host-ports.yaml'
+        Set-Content -LiteralPath $noHostPorts -Value "services:`n  coturn:`n    ports: !reset []`n"
+        $turnProfile = @('compose','--project-name',$turnProject,'-f','compose.yaml','-f','compose.turn.yaml','-f',$noHostPorts)
+        $env:PeerDrop__PublicOrigin = 'http://localhost:8080'
+        foreach ($k in $turnVars.Keys) { [Environment]::SetEnvironmentVariable($k, $turnVars[$k]) }
+        try {
+            Invoke-Checked docker ($turnProfile + @('up','--detach','--build','--wait'))
+            $service = & docker @turnProfile ps -q peerdrop
+            if ($LASTEXITCODE -ne 0 -or !$service) { throw 'TURN profile: peerdrop container is missing.' }
+            $healthStatus = (& docker inspect --format '{{.State.Health.Status}}' $service).Trim()
+            if ($healthStatus -ne 'healthy') { throw "TURN profile: peerdrop health status is '$healthStatus', expected 'healthy'." }
+            $coturn = & docker @turnProfile ps -q coturn
+            if ($LASTEXITCODE -ne 0 -or !$coturn) { throw 'TURN profile: coturn container is missing.' }
+            $coturnState = (& docker inspect --format '{{.State.Status}}' $coturn).Trim()
+            if ($coturnState -ne 'running') { throw "TURN profile: coturn state is '$coturnState', expected 'running'." }
+            $coturnLog = (& docker logs $coturn 2>&1) -join "`n"
+            if ($coturnLog -match 'Cannot create pid file|Permission denied|Read-only file system') {
+                throw 'TURN profile: coturn reported a filesystem write failure under read_only.'
+            }
+
+            $secret = $turnVars.PEERDROP_TURN_SECRET
+            function Invoke-TurnProbe([string[]]$ProbeArgs) {
+                ((& docker exec $coturn timeout 8 turnutils_uclient -W $secret -u smoke -n 1 -c @ProbeArgs 2>&1) -join "`n")
+            }
+            $privatePeer = Invoke-TurnProbe @('-e','10.0.0.1','127.0.0.1')
+            if ($privatePeer -notmatch 'Forbidden IP') { throw 'TURN profile: relay to private peer 10.0.0.1 was not refused.' }
+            $mappedPeer = Invoke-TurnProbe @('-x','-e','::ffff:10.0.0.1','::1')
+            # With a single IPv4 --external-ip coturn cannot hand out IPv6 relays, so this probe usually fails at
+            # allocation; either way no data may reach the IPv4-mapped private peer, and the deny range must be set.
+            if ($mappedPeer -match 'tot_send_msgs=[1-9]' -and $mappedPeer -notmatch 'Forbidden IP') {
+                throw 'TURN profile: data was relayed to IPv4-mapped private peer ::ffff:10.0.0.1.'
+            }
+            $coturnCmd = (& docker inspect --format '{{json .Config.Cmd}}' $coturn) -join ''
+            if ($coturnCmd -notmatch [regex]::Escape('--denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255')) {
+                throw 'TURN profile: IPv4-mapped deny range is missing from the coturn command.'
+            }
+            $publicPeer = Invoke-TurnProbe @('-e','203.0.113.50','127.0.0.1')
+            if ($publicPeer -match 'Forbidden IP' -or $publicPeer -notmatch 'tot_send_msgs=[1-9]') {
+                throw 'TURN profile: relay to public peer 203.0.113.50 did not succeed.'
+            }
+            Set-Content -LiteralPath (Join-Path $artifactRoot 'turn-probes.log') -Value @($privatePeer, $mappedPeer, $publicPeer)
+        }
+        finally {
+            & docker @turnProfile logs --no-color | Set-Content -LiteralPath (Join-Path $artifactRoot 'turn-service.log')
+            & docker @turnProfile down --volumes --remove-orphans --rmi local
+            $turnDownExit = $LASTEXITCODE
+            foreach ($k in $turnVars.Keys) { [Environment]::SetEnvironmentVariable($k, $prevTurnVars[$k]) }
+            if ($turnDownExit -ne 0) { throw "Could not clean up Compose project $turnProject." }
+        }
     }
     finally {
         foreach ($variable in $variables) { [Environment]::SetEnvironmentVariable($variable, $previous[$variable]) }
