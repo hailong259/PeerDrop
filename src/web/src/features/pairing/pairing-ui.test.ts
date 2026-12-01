@@ -83,8 +83,8 @@ describe('PairingPanel UI', () => {
     expect(source).not.toContain('close-session-btn');
   });
 
-  it('PairingPanel source conditionally applies status-line-hidden when phase is paired', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, './PairingPanel.tsx'), 'utf-8');
+  it('PairedSummary conditionally applies status-line-hidden when phase is paired', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, './PairedSummary.tsx'), 'utf-8');
     expect(source).toContain("status-line${phase === 'paired' ? ' status-line-hidden' : ''}");
   });
 
@@ -107,7 +107,7 @@ describe('PairingPanel UI', () => {
   });
 
   it('onRequestCloseRef contract binds close and guards api.close by ownerId', () => {
-    const source = fs.readFileSync(path.resolve(__dirname, './PairingPanel.tsx'), 'utf-8');
+    const source = fs.readFileSync(path.resolve(__dirname, './usePairingState.ts'), 'utf-8');
     expect(source).toContain('onRequestCloseRef.current = close');
     expect(source).toContain('onRequestCloseRef.current = null');
     expect(source).toContain('if (current.ownerId === actorRef.current)');
