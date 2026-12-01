@@ -6,14 +6,15 @@ RUN npm ci --no-audit --no-fund
 COPY src/web src/web
 RUN npm run build --workspace @peerdrop/web
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS server-build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS server-build
+ARG TARGETARCH
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/server/PeerDrop.Server.csproj src/server/packages.lock.json src/server/
 RUN dotnet restore src/server/PeerDrop.Server.csproj --locked-mode
 COPY src/server src/server
 COPY --from=web-build /source/src/web/dist/ src/server/wwwroot/
-RUN dotnet publish src/server/PeerDrop.Server.csproj --configuration Release --no-restore --output /publish \
+RUN dotnet publish src/server/PeerDrop.Server.csproj --configuration Release --no-restore -p:UseAppHost=false --output /publish \
     && mkdir -p /dp-keys && chmod 700 /dp-keys
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:bcdfe6b8e923ad3d05f01dfa805ab97c99d742823ce030856002a6db38122712

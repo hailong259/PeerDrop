@@ -68,13 +68,61 @@ internal static class ContainerHealthCheck
         }
     }
 
+    public static Uri ResolveLiveUriFromEnvironment(Func<string, string?> getEnvironmentVariable)
+    {
+        var urls = FirstNonEmpty(
+            getEnvironmentVariable("URLS"),
+            getEnvironmentVariable("ASPNETCORE_URLS"));
+        if (urls is not null)
+        {
+            return ResolveLiveUri(urls);
+        }
+
+        var httpPort = FirstPort(getEnvironmentVariable("ASPNETCORE_HTTP_PORTS"));
+        if (httpPort is not null)
+        {
+            return new Uri($"http://127.0.0.1:{httpPort.Value}/health/live");
+        }
+
+        var httpsPort = FirstPort(getEnvironmentVariable("ASPNETCORE_HTTPS_PORTS"));
+        if (httpsPort is not null)
+        {
+            return new Uri($"https://127.0.0.1:{httpsPort.Value}/health/live");
+        }
+
+        return new Uri("http://127.0.0.1:8080/health/live");
+    }
+
     public static Task<int> RunFromEnvironmentAsync(CancellationToken cancellationToken = default)
     {
-        var urls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
-            ?? Environment.GetEnvironmentVariable("URLS");
-        var certPath = Environment.GetEnvironmentVariable("Kestrel__Certificates__Default__Path")
-            ?? Environment.GetEnvironmentVariable("ASPNETCORE_Kestrel__Certificates__Default__Path");
-        return RunAsync(ResolveLiveUri(urls), configuredCertificatePath: certPath, cancellationToken: cancellationToken);
+        var certPath = FirstNonEmpty(
+            Environment.GetEnvironmentVariable("Kestrel__Certificates__Default__Path"),
+            Environment.GetEnvironmentVariable("ASPNETCORE_Kestrel__Certificates__Default__Path"));
+        return RunAsync(
+            ResolveLiveUriFromEnvironment(Environment.GetEnvironmentVariable),
+            configuredCertificatePath: certPath,
+            cancellationToken: cancellationToken);
+    }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static int? FirstPort(string? portsValue)
+    {
+        if (string.IsNullOrWhiteSpace(portsValue))
+        {
+            return null;
+        }
+
+        foreach (var token in portsValue.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(token, out var port) && port is > 0 and <= 65535)
+            {
+                return port;
+            }
+        }
+
+        return null;
     }
 
     private static SocketsHttpHandler CreateLoopbackHandler(Uri liveUri, string? configuredCertificatePath)
