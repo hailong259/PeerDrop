@@ -77,15 +77,16 @@ docker compose -f compose.yaml -f compose.https.yaml up --build
 
 For TLS termination at a reverse proxy, use the HTTP Compose file with an HTTPS public origin. Configure `PeerDrop__TrustedProxies__0` as the proxy IP, and forward the public host, protocol, client IP and WebSocket upgrade. Set `PeerDrop__StunUrls__0` to an optional STUN URL. Because PeerDrop sets its own security headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cross-Origin-Opener-Policy`), do not duplicate or overwrite those headers at the reverse proxy.
 
-To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER` and a random `PEERDROP_TURN_SECRET` of at least 32 characters:
+To add a coturn TURN relay overlay, pass `compose.turn.yaml` with a non-localhost `PEERDROP_TURN_SERVER`, a random `PEERDROP_TURN_SECRET` of at least 32 characters, and `PEERDROP_TURN_EXTERNAL_IP` set to the host's reachable public IP (or `public-ip/private-ip` when behind NAT):
 
 ```powershell
 $env:PEERDROP_TURN_SERVER = 'turn.example.com'
 $env:PEERDROP_TURN_SECRET = '<32+-char-random-secret>'
+$env:PEERDROP_TURN_EXTERNAL_IP = '203.0.113.10' # or '203.0.113.10/10.0.0.5' behind NAT
 docker compose -f compose.yaml -f compose.turn.yaml up --build
 ```
 
-Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
+The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-tcp-relay`; clients can still connect to TURN over TCP on port `3478`, while peer relays use UDP) and blocks private, loopback, link-local, CGNAT, and ULA peer IP ranges via `--denied-peer-ip` to prevent SSRF. Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
 
 ## Troubleshooting
 

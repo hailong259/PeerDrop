@@ -44,7 +44,7 @@ Open `http://localhost:8080`. To invite a second device on your LAN or behind a 
 PeerDrop__PublicOrigin=http://192.168.1.10:8080 docker compose up --build
 ```
 
-Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), STUN/TURN configuration, and reverse-proxy setup.
+Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), STUN/TURN configuration (`compose.turn.yaml` with `PEERDROP_TURN_SERVER`, `PEERDROP_TURN_SECRET`, and `PEERDROP_TURN_EXTERNAL_IP`), and reverse-proxy setup (`PeerDrop__TrustedProxies__0`; do not duplicate or overwrite PeerDrop's CSP/HSTS headers at the reverse proxy).
 
 ### Run Prebuilt Docker Hub Image
 

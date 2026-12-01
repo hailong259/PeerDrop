@@ -14,6 +14,22 @@ Push-Location $repoRoot
 try {
     Invoke-Checked node @('scripts/prune-test-artifacts.mjs')
     Invoke-Checked docker @('compose','config','--quiet')
+    $turnVars = @{
+        PEERDROP_TURN_SERVER = 'turn.example.invalid'
+        PEERDROP_TURN_SECRET = '0123456789abcdef0123456789abcdef'
+        PEERDROP_TURN_EXTERNAL_IP = '203.0.113.10'
+    }
+    $prevTurnVars = @{}
+    foreach ($k in $turnVars.Keys) {
+        $prevTurnVars[$k] = [Environment]::GetEnvironmentVariable($k)
+        [Environment]::SetEnvironmentVariable($k, $turnVars[$k])
+    }
+    try {
+        Invoke-Checked docker @('compose','-f','compose.yaml','-f','compose.turn.yaml','config','--quiet')
+    }
+    finally {
+        foreach ($k in $turnVars.Keys) { [Environment]::SetEnvironmentVariable($k, $prevTurnVars[$k]) }
+    }
     New-Item -ItemType Directory -Path $artifactRoot | Out-Null
     $sourceManifest = Join-Path $artifactRoot 'source-manifest.json'
     Invoke-Checked node @('scripts/write-test-evidence.mjs','capture',$sourceManifest)
