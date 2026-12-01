@@ -29,15 +29,19 @@ jobs:
           fetch-depth: 0
 
       - name: Enforce release branch and tag policy
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          FULL_REF: ${{ github.ref }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.ref_name }}" != "main" ]; then
-            echo "workflow_dispatch is allowed from main only (got ${{ github.ref_name }})." >&2
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF_NAME" != "main" ]; then
+            echo "workflow_dispatch is allowed from main only (got $REF_NAME)." >&2
             exit 1
           fi
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [[ "$FULL_REF" == refs/tags/v* ]]; then
             git fetch --no-tags origin main
             if ! git merge-base --is-ancestor HEAD origin/main; then
-              echo "Release tag ${{ github.ref_name }} must be on main." >&2
+              echo "Release tag $REF_NAME must be on main." >&2
               exit 1
             fi
           fi
@@ -52,8 +56,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      security-events: write
     steps:
       - name: Verify Docker Hub configuration
+        id: repo
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -62,6 +68,8 @@ jobs:
             echo "Missing DOCKERHUB_USERNAME variable or DOCKERHUB_TOKEN secret." >&2
             exit 1
           fi
+          image=$(printf '%s/peerdrop' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -70,25 +78,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build local amd64 image for Trivy scan
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: peerdrop:cd-scan
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Scan image with Trivy before push
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: peerdrop:cd-scan
-          format: table
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -100,7 +89,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ vars.DOCKERHUB_USERNAME }}/peerdrop
+          images: ${{ steps.repo.outputs.image }}
           tags: |
             type=sha,prefix=sha-
             type=raw,value=edge,enable={{is_default_branch}}
@@ -108,7 +97,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
 
-      - name: Build and push multi-arch Docker image with SBOM and provenance
+      - name: Build and push multi-arch staging image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -117,18 +106,101 @@ jobs:
           push: true
           sbom: true
           provenance: mode=max
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.repo.outputs.image }}:sha-${{ github.sha }}-staging
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Scan pushed amd64 manifest with Trivy (SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: sarif
+          output: trivy-amd64.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: Upload amd64 Trivy SARIF report
+        if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-amd64.sarif
+          category: trivy-cd-amd64
+
+      - name: Scan pushed arm64 manifest with Trivy (SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: sarif
+          output: trivy-arm64.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: Upload arm64 Trivy SARIF report
+        if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-arm64.sarif
+          category: trivy-cd-arm64
+
+      - name: Fail on fixed HIGH/CRITICAL vulnerabilities (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Fail on fixed HIGH/CRITICAL vulnerabilities (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Promote scanned multi-arch digest to target tags
+        id: promote
+        env:
+          IMAGE: ${{ steps.repo.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          tag_args=()
+          first_tag=""
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              tag_args+=(--tag "$tag")
+              if [ -z "$first_tag" ]; then
+                first_tag="$tag"
+              fi
+            fi
+          done <<< "$META_TAGS"
+          if [ "${#tag_args[@]}" -eq 0 ]; then
+            echo "No target tags generated by metadata-action." >&2
+            exit 1
+          fi
+          docker buildx imagetools create "${tag_args[@]}" "${IMAGE}@${DIGEST}"
+          promoted_digest=$(docker buildx imagetools inspect "$first_tag" --format '{{.Manifest.Digest}}')
+          echo "digest=${promoted_digest}" >> "$GITHUB_OUTPUT"
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign published image digest with Cosign
         env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          image=$(printf '%s/peerdrop' "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')
-          cosign sign --yes "${image}@${DIGEST}"
+          IMAGE: ${{ steps.repo.outputs.image }}
+          DIGEST: ${{ steps.promote.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
