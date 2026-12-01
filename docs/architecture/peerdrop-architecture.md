@@ -170,7 +170,7 @@ HTTP Request -> ForwardedHeaders -> SecurityHeaders (CSP/HSTS/nosniff) -> Except
 
 - All `/api` and `/hubs` routes validate exact `PublicOrigin` host/scheme/origin (handling reverse-proxy headers only from configured `TrustedProxies`).
 - Mutating HTTP endpoints enforce `X-CSRF-TOKEN` header matching via ASP.NET Core Antiforgery.
-- `PeerHub` runs an `IHubFilter` (`PeerHubFilter`) mapping `DomainException` codes cleanly and checking live membership, session expiry, attempt generation, and message caps (`96 KB`) on every invocation.
+- `PeerHub` runs an `IHubFilter` (`PeerHubErrors`) mapping `DomainException` codes cleanly and checking live membership, session expiry, attempt generation, and message caps (`96 KB`) on every invocation.
 - Every browser response sets strict `Content-Security-Policy` (`script-src 'self'`, `frame-src blob:`, `object-src 'none'`, `frame-ancestors 'none'`). Untrusted media previews render text via escaped `<pre>` (size-capped) and PDFs via newly constructed `application/pdf` Blobs (see [ADR 0005](../adr/0005-csp-and-safe-media-preview.md)).
 
 ### 7.4 Resume Boundaries
@@ -197,10 +197,10 @@ stateDiagram-v2
     Closed --> [*]
 ```
 
-Default server limits (all configurable via `PeerDrop:Limits` and validated via `ValidateOnStart`):
+Default server session lifetimes (`PeerDrop:Sessions`) and rate/capacity limits (`PeerDrop:Limits`, all validated via `ValidateOnStart`):
 
-- Invitation TTL: 10 minutes (`RefreshInvitation` issues a fresh code and clears stale requests).
-- Pending join request TTL: 60 seconds; max 3 pending requests per session.
+- Invitation TTL: 10 minutes (`PeerDrop:Sessions:InvitationTtl`; `RefreshInvitation` issues a fresh code and clears stale requests).
+- Pending join request TTL: 60 seconds (`PeerDrop:Sessions:PendingTtl`); max 3 pending requests per session (`PeerDrop:Limits:MaxPendingPerSession`).
 - Actor cap: bounded active actors, sessions, bindings, and rate-limiter keys with periodic sweep (`PeriodicTimer`).
 - Credential lifetime: 24 hours with active sliding renewal.
 - DataChannel keepalive (`keepalive.ts`): 15s `PING`/`PONG` heartbeat with tab suspension tolerance (`visibilitychange`/`resume`) and 45s active-tick silence timeout so sleeping mobile tabs do not spuriously drop healthy channels.
@@ -213,7 +213,7 @@ If a DataChannel has already been authorized and accepted, in-flight file transf
 
 - `GET /api/connection-config` returns authenticated `iceServers` built from configured `stun:`/`stuns:` URLs plus optional HMAC-SHA1 time-limited TURN credentials (`TurnOptions`).
 - When TURN is enabled (`compose.turn.yaml` or `PeerDrop__Turn__*`), `TurnOptionsValidator` rejects loopback/default/weak (`< 32` chars) secrets on startup.
-- Client `transfer-controller.ts` checks `getRoute()` before offering files over `TURN` and rejects files above `300 MiB` (`RELAY_MAX_BYTES`) with `RELAY_LIMIT_EXCEEDED` to protect relay bandwidth.
+- Client `transfer-controller.ts` checks `getRoute()` before offering files over `TURN` and rejects files above `300 MiB` (`RELAY_MAX_BYTES` in `transfer-types.ts`) with `RELAY_LIMIT_EXCEEDED` to protect relay bandwidth.
 
 ## 10. File Identity and Transfer Protocol
 

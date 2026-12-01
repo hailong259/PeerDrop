@@ -93,7 +93,7 @@ The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-
 | Observation | Check |
 | --- | --- |
 | TLS/readiness failure | Docker is running; chosen ports are free; retain setup log. Do not bypass TLS validation. |
-| Direct connection fails | Inspect local candidate type/protocol/RTT from the connection panel; a missing stat remains unknown. No TURN/upload fallback is attempted. |
+| Direct connection fails | Inspect local candidate type/protocol/RTT from the connection panel; a missing stat remains unknown. Without a configured TURN overlay, no TURN relay or server-side upload fallback is attempted; when `compose.turn.yaml` is enabled, relayed transfers above 300 MiB (`RELAY_MAX_BYTES`) are rejected. |
 | Signaling unavailable mid-file | Keep both pages visible. The current approved file can finish on a healthy DataChannel. The next file waits for signaling authorization. |
 | Browser reopened | Open **Resume unfinished files**, re-pair if needed, and choose the partial file and destination directory. The sender reselects the original source. PeerDrop checks the full source hash and the retained prefix. |
 | Download started | Verify the downloaded file, then explicitly confirm saved. The retained browser copy is removed only on request. |

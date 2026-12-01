@@ -4,9 +4,10 @@
 
 Security fixes are applied to the `main` branch and latest tagged release.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| `main`  | :white_check_mark: |
+| Version | Supported |
+| --- | --- |
+| `main` | :white_check_mark: |
+| latest release (`v*` tags) | :white_check_mark: |
 
 ## Security Architecture Summary
 
@@ -19,7 +20,7 @@ PeerDrop is designed around strict separation between signaling and data transfe
 - **Single-Use Transfer Permits**: File and batch offers require short-lived, actor-bound SignalR permits before data transfer begins.
 - **Integrity Verification**: Every transferred block and completed file is verified with SHA-256 (`@noble/hashes` and WebCrypto inside dedicated Web Workers) before export/confirmation; untrusted text and PDF previews use size-bounded escaped `<pre>` blocks and fixed-MIME Blob isolation without `<iframe sandbox="allow-scripts allow-same-origin">`.
 - **STUN-Only / Bounded TURN Policy**: By default, only local host candidates and credential-free `stun:`/`stuns:` URLs are permitted; optional `compose.turn.yaml` TURN credentials validate against weak/default secrets on startup and reject relay transfers above 300 MiB.
-- **Hardened Supply Chain & Container**: Release container images run non-root on chiseled Ubuntu (`read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`), pinned by digest and accompanied by Trivy scans, SPDX SBOMs, SLSA provenance, and keyless Cosign signatures.
+- **Hardened Supply Chain & Container**: Release container images run non-root on chiseled Ubuntu (paired with Compose runtime hardening `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true` in `compose.yaml`), pinned by digest and accompanied by Trivy scans, SPDX SBOMs, SLSA provenance, and keyless Cosign signatures.
 
 ## Reporting a Vulnerability
 

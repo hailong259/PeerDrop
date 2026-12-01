@@ -44,14 +44,22 @@ Open `http://localhost:8080`. To invite a second device on your LAN or behind a 
 PeerDrop__PublicOrigin=http://192.168.1.10:8080 docker compose up --build
 ```
 
-Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), STUN/TURN configuration (`compose.turn.yaml` with `PEERDROP_TURN_SERVER`, `PEERDROP_TURN_SECRET`, and `PEERDROP_TURN_EXTERNAL_IP`), and reverse-proxy setup (`PeerDrop__TrustedProxies__0`; do not duplicate or overwrite PeerDrop's CSP/HSTS headers at the reverse proxy).
+Set `PEERDROP_HOST_PORT` if publishing on a non-default port. See [docs/development/local-runbook.md](docs/development/local-runbook.md) for optional HTTPS (`compose.https.yaml`), TURN relay (`compose.turn.yaml`), and reverse-proxy configuration.
+
+#### Optional TURN Relay & Reverse Proxy
+
+- **TURN relay (`compose.turn.yaml`)**: Attach `compose.turn.yaml` with `PEERDROP_TURN_SERVER`, `PEERDROP_TURN_SECRET`, and `PEERDROP_TURN_EXTERNAL_IP` when direct P2P cannot traverse restrictive NATs (see [local-runbook.md](docs/development/local-runbook.md#compose-deployment)).
+- **Reverse proxy**: Set `PeerDrop__PublicOrigin` to the public HTTPS URL and `PeerDrop__TrustedProxies__0` to your proxy IP. Do not re-add or overwrite PeerDrop's `Content-Security-Policy` or `Strict-Transport-Security` headers at the proxy.
 
 ### Run Prebuilt Docker Hub Image
 
-Multi-arch images (`linux/amd64`, `linux/arm64`) are published automatically by [CD](.github/workflows/cd.yml) on pushes to `main` and `v*` release tags when `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets are configured:
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published automatically by [CD](.github/workflows/cd.yml) on pushes to `main` (`:edge`) and `v*` release tags (`:latest` is available starting from the first tagged release) when the `DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN` secret are configured in the `production` GitHub environment:
 
 ```sh
-docker run --rm -p 8080:8080 -e PeerDrop__PublicOrigin=http://localhost:8080 <dockerhub-username>/peerdrop:latest
+docker run --rm -p 8080:8080 \
+  -e PeerDrop__PublicOrigin=http://localhost:8080 \
+  -v peerdrop-keys:/home/app/.aspnet/DataProtection-Keys \
+  <dockerhub-username>/peerdrop:edge
 ```
 
 ### Local Development
