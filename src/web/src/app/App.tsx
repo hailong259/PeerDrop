@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectedPeerCard } from '../features/connection/ConnectedPeerCard';
 import { InAppBrowserBanner } from '../features/device/InAppBrowserBanner';
 import { labelKey, PairingPanel, savedLabel } from '../features/pairing/PairingPanel';
 import { SessionClient } from '../features/pairing/session-client';
 import { SignalingClient } from '../features/pairing/signalr-client';
 import { useI18n } from '../i18n/I18nContext';
-import { SectionErrorBoundary } from '../shared/ErrorBoundary';
+import { SectionErrorBoundary, SuspenseFallback } from '../shared/ErrorBoundary';
+import { lazyWithRetry } from '../shared/lazyWithRetry';
 import '../styles/app.css';
 import '../styles/theme.css';
 import { AppHeader } from './AppHeader';
@@ -15,13 +16,13 @@ import { usePeerConnection, type PairState } from './hooks/usePeerConnection';
 import { useTheme } from './hooks/useTheme';
 import { useTransferSession } from './hooks/useTransferSession';
 
-const DiagnosticsPanel = lazy(() =>
+const DiagnosticsPanel = lazyWithRetry(() =>
   import('../features/connection/DiagnosticsPanel').then(m => ({ default: m.DiagnosticsPanel }))
 );
-const MediaPreviewModal = lazy(() =>
+const MediaPreviewModal = lazyWithRetry(() =>
   import('../features/storage/MediaPreviewModal').then(m => ({ default: m.MediaPreviewModal }))
 );
-const TransferWorkspace = lazy(() =>
+const TransferWorkspace = lazyWithRetry(() =>
   import('../features/transfer/TransferWorkspace').then(m => ({ default: m.TransferWorkspace }))
 );
 
@@ -102,7 +103,7 @@ export default function App() {
       ));
   const workspaceNode = (
     <SectionErrorBoundary sectionName="transfer-workspace">
-      <Suspense fallback={null}>
+      <Suspense fallback={<SuspenseFallback />}>
         <TransferWorkspace {...transferSession.workspaceProps} />
       </Suspense>
     </SectionErrorBoundary>
@@ -153,7 +154,7 @@ export default function App() {
             }}
           >
             <SectionErrorBoundary sectionName="diagnostics-panel">
-              <Suspense fallback={null}>
+              <Suspense fallback={<SuspenseFallback inline />}>
                 <DiagnosticsPanel
                   pc={peer.peerConnection}
                   transfer={transferSession.transfer}
@@ -168,20 +169,25 @@ export default function App() {
         <StandbyZone />
       )}
       {transferSession.preview && (
-        <Suspense fallback={null}>
-          <MediaPreviewModal
-            file={transferSession.preview.file}
-            fileName={transferSession.preview.name}
-            mimeType={transferSession.preview.mimeType}
-            onClose={() => transferSession.setPreview(null)}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          sectionName="media-preview"
+          onReset={() => transferSession.setPreview(null)}
+        >
+          <Suspense fallback={<SuspenseFallback />}>
+            <MediaPreviewModal
+              file={transferSession.preview.file}
+              fileName={transferSession.preview.name}
+              mimeType={transferSession.preview.mimeType}
+              onClose={() => transferSession.setPreview(null)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
       <footer>
         <span>{t.app.footerNotice}</span>
         {isPaired && (
           <SectionErrorBoundary sectionName="footer-diagnostics" variant="inline">
-            <Suspense fallback={null}>
+            <Suspense fallback={<SuspenseFallback inline />}>
               <DiagnosticsPanel
                 pc={peer.peerConnection}
                 transfer={transferSession.transfer}

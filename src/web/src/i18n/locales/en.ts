@@ -10,6 +10,7 @@ export const en: TranslationDictionary = {
     remove: 'Remove',
     retry: 'Retry',
     preview: 'Preview',
+    loading: 'Loading…',
     unknownError: 'Something went wrong. Please check your connection and try again.',
     languageToggleAria: 'Switch language',
     languageCode: 'EN'
@@ -279,6 +280,7 @@ export const en: TranslationDictionary = {
     sectionTitle: 'This section could not be displayed',
     sectionDescription: 'An unexpected interface error occurred. Active transfers keep running.',
     reloadSection: 'Reload section',
+    reloadPageHint: 'Still could not load this section. Try reloading the page.',
     rootTitle: 'Something went wrong',
     rootDescription: 'PeerDrop ran into an unexpected interface error.',
     reloadApp: 'Reload app'

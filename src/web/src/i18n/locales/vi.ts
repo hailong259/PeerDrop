@@ -10,6 +10,7 @@ export const vi: TranslationDictionary = {
     remove: 'Xóa',
     retry: 'Thử lại',
     preview: 'Xem trước',
+    loading: 'Đang tải…',
     unknownError: 'Không thể hoàn tất thao tác. Hãy kiểm tra kết nối rồi thử lại.',
     languageToggleAria: 'Chuyển ngôn ngữ',
     languageCode: 'VI'
@@ -282,6 +283,7 @@ export const vi: TranslationDictionary = {
     sectionTitle: 'Không thể hiển thị phần này',
     sectionDescription: 'Đã xảy ra lỗi giao diện ngoài ý muốn. Lượt truyền đang chạy vẫn được giữ.',
     reloadSection: 'Tải lại phần này',
+    reloadPageHint: 'Vẫn không thể tải phần này. Hãy thử tải lại trang.',
     rootTitle: 'Đã xảy ra sự cố',
     rootDescription: 'PeerDrop gặp lỗi giao diện ngoài ý muốn.',
     reloadApp: 'Tải lại ứng dụng'

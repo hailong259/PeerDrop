@@ -9,18 +9,22 @@ export interface ErrorBoundaryProps {
   title?: string;
   description?: string;
   actionLabel?: string;
+  reloadPageHint?: string;
+  reloadPageLabel?: string;
   variant?: ErrorBoundaryVariant;
   onReset?: () => void;
+  onReloadPage?: () => void;
 }
 
 interface ErrorBoundaryState {
   error: Error | null;
+  retryCount: number;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  override state: ErrorBoundaryState = { error: null };
+  override state: ErrorBoundaryState = { error: null, retryCount: 0 };
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
   }
 
@@ -30,7 +34,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   private handleReset = (): void => {
     this.props.onReset?.();
-    this.setState({ error: null });
+    this.setState(prev => ({ error: null, retryCount: prev.retryCount + 1 }));
+  };
+
+  private handleReloadPage = (): void => {
+    if (this.props.onReloadPage) {
+      this.props.onReloadPage();
+    } else {
+      window.location.reload();
+    }
   };
 
   override render(): ReactNode {
@@ -51,14 +63,26 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       this.props.description ??
       'An unexpected interface error occurred. Active transfers keep running.';
     const actionLabel = this.props.actionLabel ?? 'Reload section';
+    const showReloadPageHint = variant !== 'root' && this.state.retryCount > 0;
+    const reloadPageHint =
+      this.props.reloadPageHint ?? 'Still could not load this section. Try reloading the page.';
+    const reloadPageLabel = this.props.reloadPageLabel ?? 'Reload app';
 
     return (
       <section className={className} role="alert" data-error-boundary={this.props.sectionName}>
         <h3 className="error-boundary-title">{title}</h3>
         {variant !== 'inline' && <p className="error-boundary-description">{description}</p>}
-        <button type="button" className="btn-secondary" onClick={this.handleReset}>
-          {actionLabel}
-        </button>
+        {showReloadPageHint && <p className="error-boundary-description">{reloadPageHint}</p>}
+        <div className="error-boundary-actions">
+          <button type="button" className="btn-secondary" onClick={this.handleReset}>
+            {actionLabel}
+          </button>
+          {showReloadPageHint && (
+            <button type="button" className="btn-secondary" onClick={this.handleReloadPage}>
+              {reloadPageLabel}
+            </button>
+          )}
+        </div>
       </section>
     );
   }
@@ -85,9 +109,23 @@ export function SectionErrorBoundary({
       title={isRoot ? t.errorBoundary.rootTitle : t.errorBoundary.sectionTitle}
       description={isRoot ? t.errorBoundary.rootDescription : t.errorBoundary.sectionDescription}
       actionLabel={isRoot ? t.errorBoundary.reloadApp : t.errorBoundary.reloadSection}
+      reloadPageHint={t.errorBoundary.reloadPageHint}
+      reloadPageLabel={t.errorBoundary.reloadApp}
       onReset={onReset}
     >
       {children}
     </ErrorBoundary>
+  );
+}
+
+export function SuspenseFallback({ inline = false }: { inline?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <output
+      aria-busy="true"
+      className={inline ? 'suspense-fallback suspense-fallback-inline' : 'suspense-fallback'}
+    >
+      {t.common.loading}
+    </output>
   );
 }

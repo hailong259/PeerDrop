@@ -15,6 +15,7 @@ export interface TranslationDictionary {
     remove: string;
     retry: string;
     preview: string;
+    loading: string;
     unknownError: string;
     languageToggleAria: string;
     languageCode: string;
@@ -231,6 +232,7 @@ export interface TranslationDictionary {
     sectionTitle: string;
     sectionDescription: string;
     reloadSection: string;
+    reloadPageHint: string;
     rootTitle: string;
     rootDescription: string;
     reloadApp: string;
