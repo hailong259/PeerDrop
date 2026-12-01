@@ -46,5 +46,5 @@ export function formatFriendlyError(
     return dict.sourceMismatchGeneric;
   }
 
-  return Object.hasOwn(dict.codes, code) ? dict.codes[code] : dict.defaultMessage;
+  return (Object.hasOwn(dict.codes, code) ? dict.codes[code] : undefined) ?? dict.defaultMessage;
 }

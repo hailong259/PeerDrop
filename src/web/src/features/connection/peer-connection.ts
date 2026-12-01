@@ -94,7 +94,7 @@ export class PeerConnectionController {
         this.fail('RELAY_NOT_ALLOWED');
         return;
       }
-      const fragment = pc.localDescription?.sdp.match(/^a=ice-ufrag:(.+)$/m)?.[1].trim();
+      const fragment = pc.localDescription?.sdp.match(/^a=ice-ufrag:(.+)$/m)?.[1]?.trim();
       if (candidate?.usernameFragment && fragment && candidate.usernameFragment !== fragment)
         return;
       const envelope: IceEnvelope = {

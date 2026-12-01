@@ -118,7 +118,7 @@ it('rejects_resume_source_with_mismatched_fast_fingerprint_immediately', async (
     }
   };
   const changedBytes = new Uint8Array(bytes);
-  changedBytes[0] ^= 1;
+  changedBytes[0] = (changedBytes[0] ?? 0) ^ 1;
   const changedFile = new File([changedBytes], testFile.name, { lastModified: 1 });
   await expect(
     validateResumeSource(changedFile, fastRecord, new AbortController().signal, () => {})
@@ -160,7 +160,7 @@ it('resumes_only_reverified_contiguous_prefix', async () => {
   f.target.seed(record, bytes.slice(0, 1048576));
   await f.receiver.requestResume(record);
   await vi.waitFor(() => expect(f.resumeOffers).toHaveLength(1));
-  await f.sender.resume(new File([bytes], 'renamed.bin', { lastModified: 99 }), f.resumeOffers[0]);
+  await f.sender.resume(new File([bytes], 'renamed.bin', { lastModified: 99 }), f.resumeOffers[0]!);
   await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
   expect(f.target.record!.checkpoint.durableOffset).toBe(bytes.length);
   expect(f.sender.metrics.binaryFramesSent).toBe(1);
@@ -190,7 +190,7 @@ it('resumes_v2_transfer_with_fast_fingerprint_and_background_hash', async () => 
   f.target.seed(v2Record, bytes.slice(0, 1048576));
   await f.receiver.requestResume(v2Record);
   await vi.waitFor(() => expect(f.resumeOffers).toHaveLength(1));
-  await f.sender.resume(testFile, f.resumeOffers[0]);
+  await f.sender.resume(testFile, f.resumeOffers[0]!);
   await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
   expect(f.target.record!.checkpoint.durableOffset).toBe(bytes.length);
   expect(f.target.record!.manifest.fullFileSha256).toBe(
@@ -223,7 +223,7 @@ it('new_epoch_discards_old_acks_during_resume', async () => {
   );
   await Promise.resolve();
   expect(f.sender.progress?.durableOffset).toBe(1048576);
-  await f.sender.resume(new File([bytes], 'original.bin'), f.resumeOffers[0]);
+  await f.sender.resume(new File([bytes], 'original.bin'), f.resumeOffers[0]!);
   await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
 });
 it('session_expired_does_not_close_approved_live_file', async () => {
@@ -364,8 +364,8 @@ it('sendResumeAvailable_truncates_to_16_entries_and_respects_byte_budget', async
   }));
   constrained.sender.sendResumeAvailable(longEntries);
   await vi.waitFor(() => expect(constrainedReceived).toHaveLength(1));
-  expect(constrainedReceived[0].length).toBeGreaterThanOrEqual(1);
-  expect(constrainedReceived[0].length).toBeLessThan(5);
+  expect(constrainedReceived[0]!.length).toBeGreaterThanOrEqual(1);
+  expect(constrainedReceived[0]!.length).toBeLessThan(5);
 
   const oversizedOnly = [
     { transferId: randomUUID(), name: 'b'.repeat(350), size: 1024, durableOffset: 0 }

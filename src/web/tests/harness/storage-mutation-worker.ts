@@ -9,7 +9,7 @@ self.onmessage = async event => {
       else {
         const byte = new Uint8Array(1);
         handle.read(byte, { at: 1048576 + 3 });
-        byte[0] ^= 1;
+        byte[0] = (byte[0] ?? 0) ^ 1;
         handle.write(byte, { at: 1048576 + 3 });
       }
       handle.flush();

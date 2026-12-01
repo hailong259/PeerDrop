@@ -10,8 +10,9 @@ describe('text-protocol', () => {
     const text = 'a'.repeat(7500);
     const parts = sliceTextSafely(text, 3000);
     expect(parts).toHaveLength(3);
-    expect(parts[0].length).toBe(3000);
-    expect(parts[2].length).toBe(1500);
+    const [p0 = '', , p2 = ''] = parts;
+    expect(p0.length).toBe(3000);
+    expect(p2.length).toBe(1500);
 
     const serialized = serializeTextMessage(
       {
@@ -19,7 +20,7 @@ describe('text-protocol', () => {
         epoch,
         textId,
         partIndex: 0,
-        payload: parts[0]
+        payload: p0
       },
       CONTROL_BYTES
     );
@@ -30,9 +31,10 @@ describe('text-protocol', () => {
     const emoji = '🔥'; // 2 UTF-16 code units (\uD83D\uDD25)
     const text = 'a'.repeat(2999) + emoji + 'b'.repeat(10);
     const parts = sliceTextSafely(text, 3000);
-    expect(parts[0].length).toBe(2999);
-    expect(parts[0].endsWith('a')).toBe(true);
-    expect(parts[1].startsWith(emoji)).toBe(true);
+    const [p0 = '', p1 = ''] = parts;
+    expect(p0.length).toBe(2999);
+    expect(p0.endsWith('a')).toBe(true);
+    expect(p1.startsWith(emoji)).toBe(true);
   });
 
   it('sliceTextSafely_throws_when_exceeding_6_million_characters', () => {

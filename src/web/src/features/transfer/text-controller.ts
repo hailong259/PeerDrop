@@ -45,12 +45,14 @@ export class TextTransferController {
     this.sendMsg(offer);
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+      const payload = parts[partIndex];
+      if (payload === undefined) continue;
       const chunk: TextMessage = {
         type: 'TEXT_CHUNK',
         epoch: this.epoch,
         textId,
         partIndex,
-        payload: parts[partIndex]
+        payload
       };
       this.sendMsg(chunk);
     }

@@ -103,7 +103,10 @@ export function redactDiagnostics(value: unknown): Record<string, unknown> {
       if (item === null || nonnegative(item)) result[key] = item;
     } else if (key === 'scopeViolation') {
       if (typeof item === 'boolean') result[key] = item;
-    } else if (item === null || choice(item, enums[key])) result[key] = item;
+    } else {
+      const allowed = enums[key];
+      if (allowed && (item === null || choice(item, allowed))) result[key] = item;
+    }
   }
   return result;
 }

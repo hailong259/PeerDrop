@@ -47,7 +47,8 @@ test('qr_encodes_canonical_invitation_and_joins_same_session', async ({ app }, t
     contentType: 'image/png'
   });
   const image = (await peers.owner.getByTestId('pair-qr').getAttribute('src'))!;
-  const png = PNG.sync.read(Buffer.from(image.split(',')[1], 'base64'));
+  const base64Data = image.split(',')[1] ?? '';
+  const png = PNG.sync.read(Buffer.from(base64Data, 'base64'));
   const decoded = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
   expect(decoded?.data).toBe(invitation);
   const cookie = (await peers.ownerContext.cookies()).find(c => c.name === '__Host-peerdrop')!;

@@ -29,7 +29,7 @@ function collectLeafEntries(obj: unknown, prefix = ''): Map<string, string> {
 }
 
 function extractPlaceholders(value: string): string[] {
-  return [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map(match => match[1]).sort();
+  return [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map(match => match[1] ?? '').sort();
 }
 
 describe('i18n', () => {

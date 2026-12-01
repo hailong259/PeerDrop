@@ -635,7 +635,7 @@ export class BatchController {
 
   private advance(batch: Batch, reason?: string) {
     const entry = batch.view.entries[batch.view.currentIndex];
-    entry.stage = 'saved';
+    if (entry) entry.stage = 'saved';
     batch.view.currentIndex++;
     if (batch.view.currentIndex === batch.view.entries.length) {
       if (batch.view.direction === 'send')

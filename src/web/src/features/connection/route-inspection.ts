@@ -29,11 +29,12 @@ function asCandidate(report: unknown): IceCandidateStats | undefined {
 
 function normalizeAddress(address: unknown): string {
   if (typeof address !== 'string') return '';
-  const stripped = address
-    .trim()
-    .replace(/^\[|\]$/g, '')
-    .split('%')[0]
-    .toLowerCase();
+  const stripped = (
+    address
+      .trim()
+      .replace(/^\[|\]$/g, '')
+      .split('%')[0] ?? ''
+  ).toLowerCase();
   return stripped.startsWith('::ffff:') ? stripped.slice(7) : stripped;
 }
 
@@ -44,7 +45,18 @@ function isLocalAddress(address: unknown): boolean {
   const v4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ipv4);
   if (v4Match) {
     const [a, b, c, d] = v4Match.slice(1).map(Number);
-    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (
+      a === undefined ||
+      b === undefined ||
+      c === undefined ||
+      d === undefined ||
+      a > 255 ||
+      b > 255 ||
+      c > 255 ||
+      d > 255
+    ) {
+      return false;
+    }
     return (
       a === 10 ||
       a === 127 ||

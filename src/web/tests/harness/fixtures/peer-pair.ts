@@ -44,8 +44,10 @@ export class PeerPair {
         );
       }
       const [ownerContext, guestContext] = contexts;
+      if (!ownerContext || !guestContext) throw new Error('Expected owner and guest contexts');
       const owner = ownerContext.pages()[0];
       const guest = guestContext.pages()[0];
+      if (!owner || !guest) throw new Error('Expected owner and guest pages');
       const ownerSockets: string[] = [];
       const guestSockets: string[] = [];
       owner.on('websocket', socket => ownerSockets.push(socket.url()));

@@ -83,6 +83,7 @@ export class LocalApp {
     });
     this.extraContexts.add(context);
     const page = context.pages()[0];
+    if (!page) throw new Error('Expected extra context page');
     await page.goto(this.origin);
     return page;
   }

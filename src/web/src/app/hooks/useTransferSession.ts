@@ -232,7 +232,7 @@ export function useTransferSession({
         if (value.state !== 'connected' && cohortRef.current) {
           transferRef.current?.handleControlEvent({
             type: 'unavailable',
-            sessionId: cohortRef.current.split(':')[0]
+            sessionId: cohortRef.current.split(':')[0] ?? ''
           });
         }
       }),
@@ -248,7 +248,7 @@ export function useTransferSession({
         if (cohortRef.current) {
           transferRef.current?.handleControlEvent({
             type: 'credential-invalidated',
-            sessionId: cohortRef.current.split(':')[0]
+            sessionId: cohortRef.current.split(':')[0] ?? ''
           });
         }
       })

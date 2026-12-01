@@ -128,7 +128,10 @@ function fixture() {
       return readCount;
     },
     corrupt: () => {
-      data[blockBytes + 1] ^= 1;
+      const targetIndex = blockBytes + 1;
+      if (targetIndex < data.length) {
+        data[targetIndex] = (data[targetIndex] ?? 0) ^ 1;
+      }
     },
     truncate: (n: number) => {
       data = data.slice(0, n);
@@ -375,11 +378,12 @@ it('interrupt_terminates_pending_worker_and_reopens_a_fresh_rpc_channel', async 
     const pending = client.verify(id).catch(error => (error as { code: string }).code);
     await client.interrupt(id);
     expect(await pending).toBe('STORAGE_INTERRUPTED');
-    expect(workers[0].terminate).toHaveBeenCalledOnce();
+    expect(workers[0]?.terminate).toHaveBeenCalledOnce();
     expect(workers).toHaveLength(2);
+    const secondWorker = workers[1]!;
     const query = client.get(id);
-    const request = workers[1].postMessage.mock.calls.at(-1)![0];
-    workers[1].onmessage!({ data: { id: request.id, value: null } });
+    const request = secondWorker.postMessage.mock.calls.at(-1)![0];
+    secondWorker.onmessage!({ data: { id: request.id, value: null } });
     expect(await query).toBeNull();
   } finally {
     client.dispose();
@@ -398,7 +402,8 @@ it('flushes_periodically_on_large_transfers_and_on_final_block', async () => {
   await store.create(manifest);
   f.events.length = 0;
   for (let i = 0; i < blocks.length; i++) {
-    await store.commitBlock(id, i, blocks[i], hash(blocks[i]));
+    const block = blocks[i]!;
+    await store.commitBlock(id, i, block, hash(block));
   }
   const flushCount = f.events.filter(event => event === 'flush').length;
   expect(flushCount).toBe(4); // indices 0, 1, 7, 9 (last block)

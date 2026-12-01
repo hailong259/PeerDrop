@@ -14,11 +14,12 @@ describe('TextTransferController', () => {
     });
 
     const promise = controller.sendText('hello world');
-    expect(sent[0]).toMatchObject({ type: 'TEXT_OFFER', totalChars: 11, totalParts: 1 });
+    const offerMsg = sent[0]!;
+    expect(offerMsg).toMatchObject({ type: 'TEXT_OFFER', totalChars: 11, totalParts: 1 });
     expect(sent[1]).toMatchObject({ type: 'TEXT_CHUNK', partIndex: 0, payload: 'hello world' });
 
-    controller.handleMessage({ type: 'TEXT_ACK', epoch, textId: sent[0].textId, success: true });
-    await expect(promise).resolves.toBe(sent[0].textId);
+    controller.handleMessage({ type: 'TEXT_ACK', epoch, textId: offerMsg.textId, success: true });
+    await expect(promise).resolves.toBe(offerMsg.textId);
   });
 
   it('receive_assembles_chunks_in_order_and_dispatches_ack', () => {

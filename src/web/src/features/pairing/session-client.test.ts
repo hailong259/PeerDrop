@@ -29,9 +29,12 @@ describe('session API authorization boundary', () => {
     await client.bootstrap();
     await client.renew();
     await client.create();
-    expect(fetch.mock.calls[1][1].headers['X-CSRF-TOKEN']).toBe('initial-csrf');
-    expect(fetch.mock.calls[2][1].headers['X-CSRF-TOKEN']).toBe('renewed-csrf');
-    expect(fetch.mock.calls[2][1].credentials).toBe('same-origin');
+    const headers1 = fetch.mock.calls[1]?.[1]?.headers as Record<string, string> | undefined;
+    const init2 = fetch.mock.calls[2]?.[1] as
+      { headers?: Record<string, string>; credentials?: string } | undefined;
+    expect(headers1?.['X-CSRF-TOKEN']).toBe('initial-csrf');
+    expect(init2?.headers?.['X-CSRF-TOKEN']).toBe('renewed-csrf');
+    expect(init2?.credentials).toBe('same-origin');
   });
   it('rejects mutations before bootstrap without sending a request', async () => {
     const fetch = vi.fn();

@@ -44,7 +44,7 @@ it('requires file identity and an in-range index for a saved receipt', () => {
     epoch,
     batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   };
   expect(parseBatchMessage(JSON.stringify(message), 8192)).toEqual(message);
   expect(() =>

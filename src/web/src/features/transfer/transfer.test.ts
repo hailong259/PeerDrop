@@ -172,7 +172,7 @@ it('approved_current_file_can_pause_and_continue_without_new_authorization', asy
 }, 15000);
 it('a_legacy_peer_never_receives_application_messages', async () => {
   const f = fixture({ noProtocol: true });
-  const hello = JSON.parse(f.a.controls[0]);
+  const hello = JSON.parse(f.a.controls[0]!);
   f.a.dispatchEvent(
     new MessageEvent('message', { data: JSON.stringify({ ...hello, protocolVersion: 1 }) })
   );
@@ -195,7 +195,7 @@ it('v2_accepts_an_offer_from_the_first_ready_peer_without_waiting_for_a_hello_re
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
   });
   const f = fixture({ noProtocol: true }),
-    hello = JSON.parse(f.b.controls[0]);
+    hello = JSON.parse(f.b.controls[0]!);
   f.a.dropMessages = f.b.dropMessages = false;
   f.a.dispatchEvent(new MessageEvent('message', { data: f.b.controls[0] }));
   await f.receiver.waitForProtocol();
@@ -220,8 +220,8 @@ it('sender_emits_file_end_with_exact_full_file_sha256', async () => {
     .digest('hex');
   await f.sender.offer(testFile);
   await vi.waitFor(() => expect(f.offers).toHaveLength(1));
-  expect(f.offers[0].fullFileSha256).toBeUndefined();
-  expect(f.offers[0].fastFingerprint).toBeDefined();
+  expect(f.offers[0]!.fullFileSha256).toBeUndefined();
+  expect(f.offers[0]!.fastFingerprint).toBeDefined();
   await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'));
   const fileEnd = f.a.controls.map(c => JSON.parse(c)).find(c => c.type === 'FILE_END');
   expect(fileEnd).toBeDefined();

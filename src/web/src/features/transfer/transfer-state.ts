@@ -17,8 +17,10 @@ export class ProgressRateEstimator {
       this.samples = [];
       return { ...value, bytesPerSecond: null, etaSeconds: null };
     }
-    if (this.samples.length && now - this.samples.at(-1)!.at > 2000) this.samples = [];
-    while (this.samples.length > 1 && this.samples[0].at < now - 2000) this.samples.shift();
+    const last = this.samples.at(-1);
+    if (last && now - last.at > 2000) this.samples = [];
+    while (this.samples.length > 1 && (this.samples[0]?.at ?? now) < now - 2000)
+      this.samples.shift();
     const first = this.samples[0];
     const elapsed = first ? now - first.at : 0;
     const speed =

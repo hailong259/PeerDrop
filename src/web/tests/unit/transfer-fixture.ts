@@ -41,7 +41,8 @@ export class Channel extends EventTarget {
       this.binaryCount++;
       delivered = data.slice(0);
       if (this.corrupt) {
-        new Uint8Array(delivered)[64] ^= 1;
+        const view = new Uint8Array(delivered);
+        view[64] = (view[64] ?? 0) ^ 1;
         this.corrupt = false;
       }
     }

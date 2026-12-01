@@ -8,7 +8,11 @@ import { hashSource } from '../../src/features/transfer/hashing';
 import { blockSha256 } from '../../src/features/storage/recovery';
 import { IndexedDbJournal } from '../../src/features/storage/journal';
 import type { StorageBoundary } from '../../src/features/storage/storage-types';
-const source = (id: string) => (document.getElementById(id) as HTMLInputElement).files![0];
+const source = (id: string) => {
+  const file = (document.getElementById(id) as HTMLInputElement).files?.[0];
+  if (!file) throw new Error(`No file selected in input #${id}`);
+  return file;
+};
 async function commitInput(client: OpfsClient, file: File, id: string, index: number) {
   const bytes = new Uint8Array(
     await file.slice(index * 1048576, Math.min(file.size, (index + 1) * 1048576)).arrayBuffer()

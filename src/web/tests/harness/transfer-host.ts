@@ -62,11 +62,13 @@ export const transferHost = {
           injected = true;
           const fault = data.slice(0);
           if (options.corruptFrame) {
-            new Uint8Array(fault)[64] ^= 1;
+            const view = new Uint8Array(fault);
+            view[64] = (view[64] ?? 0) ^ 1;
             send(fault);
             return;
           }
-          new Uint8Array(fault)[24] ^= 1;
+          const view = new Uint8Array(fault);
+          view[24] = (view[24] ?? 0) ^ 1;
           send(fault);
         }
         send(data as string);
@@ -98,7 +100,8 @@ export const transferHost = {
     return capabilities;
   },
   async offerInput(this: TransferHarness, input: string) {
-    const file = (document.getElementById(input) as HTMLInputElement).files![0];
+    const file = (document.getElementById(input) as HTMLInputElement).files?.[0];
+    if (!file) throw new Error(`No file selected in input #${input}`);
     await this.transfer!.controller!.offer(file);
   },
   acceptTransfer(this: TransferHarness) {

@@ -28,7 +28,8 @@ export function parseInvitationUrl(value: string, expectedOrigin: string): strin
   )
     return null;
   const params = [...url.searchParams];
-  if (params.length !== 1 || params[0][0] !== 'code' || !pairingCode.test(params[0][1]))
+  const first = params[0];
+  if (params.length !== 1 || !first || first[0] !== 'code' || !pairingCode.test(first[1]))
     return null;
-  return params[0][1];
+  return first[1];
 }

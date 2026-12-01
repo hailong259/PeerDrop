@@ -67,7 +67,8 @@ describe('binary protocol', () => {
   it('rejects_nonzero_reserved_bytes_unknown_magic_version_and_type', () => {
     for (const offset of [0, 4, 5, 6, 7, 56, 63]) {
       const mutated = encodeFrame(frame, 16384);
-      new Uint8Array(mutated)[offset] ^= 2;
+      const view = new Uint8Array(mutated);
+      view[offset] = (view[offset] ?? 0) ^ 2;
       expect(() => decodeFrame(mutated, limits)).toThrow();
     }
   });

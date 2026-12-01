@@ -70,7 +70,7 @@ it('content_credit_is_zero_until_directory_accept', async () => {
   expect(f.send).not.toHaveBeenCalled();
   expect(
     f.controller.allowsFile({
-      transferId: f.controller.snapshot!.entries[0].transferId,
+      transferId: f.controller.snapshot!.entries[0]!.transferId,
       name: 'Ảnh.bin',
       size: 3
     })
@@ -261,21 +261,21 @@ it('second_file_stays_queued_until_matching_saved_message', async () => {
   await f.controller.offer([file(), file(), new File([], 'empty')]);
   const { batchId, entries } = f.controller.snapshot!;
   f.controller.onControl({ type: 'BATCH_ACCEPT', epoch, batchId });
-  expect(start).toHaveBeenCalledExactlyOnceWith(expect.any(File), entries[0].transferId);
-  f.controller.onFileProgress(progress(entries[0].transferId, 'verified'));
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.any(File), entries[0]!.transferId);
+  f.controller.onFileProgress(progress(entries[0]!.transferId, 'verified'));
   f.controller.onControl({
     type: 'BATCH_FILE_SAVED',
     epoch,
     batchId,
     index: 1,
-    transferId: entries[1].transferId
+    transferId: entries[1]!.transferId
   });
   f.controller.onControl({
     type: 'BATCH_FILE_SAVED',
     epoch: randomUUID(),
     batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   });
   expect(start).toHaveBeenCalledTimes(1);
   f.controller.onControl({
@@ -283,7 +283,7 @@ it('second_file_stays_queued_until_matching_saved_message', async () => {
     epoch,
     batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   });
   expect(start).toHaveBeenCalledTimes(2);
   f.controller.onControl({
@@ -291,7 +291,7 @@ it('second_file_stays_queued_until_matching_saved_message', async () => {
     epoch,
     batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   });
   expect(start).toHaveBeenCalledTimes(2);
   f.controller.dispose();
@@ -313,20 +313,20 @@ it.each([false, true])(
     await f.controller.offer([file(), file()]);
     const { batchId, entries } = f.controller.snapshot!;
     f.controller.onControl({ type: 'BATCH_ACCEPT', epoch, batchId });
-    f.controller.onFileProgress(progress(entries[0].transferId, 'transferring'));
+    f.controller.onFileProgress(progress(entries[0]!.transferId, 'transferring'));
     online = false;
     f.controller.handleAuthorityChange();
     if (recoverEarly) {
       online = true;
       f.controller.handleAuthorityChange();
     }
-    f.controller.onFileProgress(progress(entries[0].transferId, 'verified'));
+    f.controller.onFileProgress(progress(entries[0]!.transferId, 'verified'));
     f.controller.onControl({
       type: 'BATCH_FILE_SAVED',
       epoch,
       batchId,
       index: 0,
-      transferId: entries[0].transferId
+      transferId: entries[0]!.transferId
     });
     expect(start).toHaveBeenCalledTimes(1);
     expect(f.controller.snapshot).toMatchObject({
@@ -355,9 +355,9 @@ it('sender_resumes_at_next_incomplete_file_upon_BATCH_RESUME', async () => {
   await f.controller.offer([file(), file(), file()]);
   const { batchId, entries } = f.controller.snapshot!;
   f.controller.onControl({ type: 'BATCH_RESUME', epoch, batchId, completedIndices: [0] });
-  expect(f.controller.snapshot?.entries[0].stage).toBe('saved');
+  expect(f.controller.snapshot?.entries[0]!.stage).toBe('saved');
   expect(f.controller.snapshot?.currentIndex).toBe(1);
-  expect(start).toHaveBeenCalledWith(expect.any(File), entries[1].transferId);
+  expect(start).toHaveBeenCalledWith(expect.any(File), entries[1]!.transferId);
   f.controller.dispose();
 });
 
@@ -367,8 +367,8 @@ it('getFile_returns_file_by_transfer_id_for_sender', async () => {
   const file2 = new File([new Uint8Array([4, 5, 6])], 'photo2.png');
   await f.controller.offer([file1, file2]);
   const entries = f.controller.snapshot!.entries;
-  expect(f.controller.getFile(entries[0].transferId)).toBe(file1);
-  expect(f.controller.getFile(entries[1].transferId)).toBe(file2);
+  expect(f.controller.getFile(entries[0]!.transferId)).toBe(file1);
+  expect(f.controller.getFile(entries[1]!.transferId)).toBe(file2);
   expect(f.controller.getFile('unknown')).toBeUndefined();
 
   // Complete batch to stage 'done'
@@ -378,10 +378,10 @@ it('getFile_returns_file_by_transfer_id_for_sender', async () => {
     epoch,
     batchId: f.controller.snapshot!.batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   });
   f.controller.onFileProgress({
-    transferId: entries[0].transferId,
+    transferId: entries[0]!.transferId,
     bytesQueued: 3,
     bytesReceived: 3,
     durableOffset: 3,
@@ -396,10 +396,10 @@ it('getFile_returns_file_by_transfer_id_for_sender', async () => {
     epoch,
     batchId: f.controller.snapshot!.batchId,
     index: 1,
-    transferId: entries[1].transferId
+    transferId: entries[1]!.transferId
   });
   f.controller.onFileProgress({
-    transferId: entries[1].transferId,
+    transferId: entries[1]!.transferId,
     bytesQueued: 3,
     bytesReceived: 3,
     durableOffset: 3,
@@ -410,8 +410,8 @@ it('getFile_returns_file_by_transfer_id_for_sender', async () => {
     updatedAt: Date.now()
   });
   expect(f.controller.snapshot?.stage).toBe('done');
-  expect(f.controller.getFile(entries[0].transferId)).toBe(file1);
-  expect(f.controller.getFile(entries[1].transferId)).toBe(file2);
+  expect(f.controller.getFile(entries[0]!.transferId)).toBe(file1);
+  expect(f.controller.getFile(entries[1]!.transferId)).toBe(file2);
 
   f.controller.dispose();
 });
@@ -484,7 +484,7 @@ it('resumeQueue_sends_BATCH_CONTINUE_even_when_current_file_has_durableOffset', 
   const { batchId, entries } = f.controller.snapshot!;
   f.controller.onControl({ type: 'BATCH_ACCEPT', epoch, batchId });
   f.controller.onFileProgress({
-    transferId: entries[0].transferId,
+    transferId: entries[0]!.transferId,
     stage: 'failed',
     bytesQueued: 512,
     bytesReceived: 512,
@@ -1174,7 +1174,7 @@ it('onResumeOffer_clears_holdQueue_so_next_file_starts_after_resumed_file_saves'
   online = false;
   f.controller.handleAuthorityChange();
   f.controller.onFileProgress({
-    transferId: entries[0].transferId,
+    transferId: entries[0]!.transferId,
     stage: 'failed',
     bytesQueued: 512,
     bytesReceived: 512,
@@ -1188,20 +1188,22 @@ it('onResumeOffer_clears_holdQueue_so_next_file_starts_after_resumed_file_saves'
 
   online = true;
   f.controller.handleAuthorityChange();
-  f.controller.onResumeOffer({ manifest: { transferId: entries[0].transferId } } as TransferRecord);
+  f.controller.onResumeOffer({
+    manifest: { transferId: entries[0]!.transferId }
+  } as TransferRecord);
   expect(f.controller.snapshot?.stage).toBe('transferring');
 
-  f.controller.onFileProgress(progress(entries[0].transferId, 'verified'));
+  f.controller.onFileProgress(progress(entries[0]!.transferId, 'verified'));
   f.controller.onControl({
     type: 'BATCH_FILE_SAVED',
     epoch,
     batchId,
     index: 0,
-    transferId: entries[0].transferId
+    transferId: entries[0]!.transferId
   });
   expect(f.controller.snapshot?.stage).toBe('transferring');
   expect(start).toHaveBeenCalledTimes(2);
-  expect(start).toHaveBeenLastCalledWith(expect.any(File), entries[1].transferId);
+  expect(start).toHaveBeenLastCalledWith(expect.any(File), entries[1]!.transferId);
   f.controller.dispose();
 });
 
@@ -1668,7 +1670,7 @@ it('awaiting_consent_waits_for_authority_grace_and_starts_delayed_BATCH_ACCEPT_o
   f.controller.handleAuthorityChange();
 
   expect(f.controller.snapshot?.stage).toBe('transferring');
-  expect(start).toHaveBeenCalledExactlyOnceWith(expect.any(File), entries[0].transferId);
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.any(File), entries[0]!.transferId);
   f.controller.dispose();
 });
 

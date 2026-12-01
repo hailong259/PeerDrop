@@ -25,9 +25,10 @@ export class SessionFileCache {
     if (!sessionId) return;
     this.ensureSession(sessionId);
     for (let i = 0; i < entries.length && i < files.length; i++) {
-      const { transferId } = entries[i];
-      if (!transferId) continue;
-      this.files.set(transferId, files[i]);
+      const entry = entries[i];
+      const file = files[i];
+      if (!entry?.transferId || !file) continue;
+      this.files.set(entry.transferId, file);
     }
   }
 

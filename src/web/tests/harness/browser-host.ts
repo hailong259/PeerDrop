@@ -40,7 +40,8 @@ const harness = {
       },
   rtc: undefined as RtcProbe | undefined,
   async hashInput(id: string, abort = false) {
-    const file = (document.getElementById(id) as HTMLInputElement).files![0];
+    const file = (document.getElementById(id) as HTMLInputElement).files?.[0];
+    if (!file) throw new Error(`No file selected in input #${id}`);
     const controller = new AbortController();
     const progress: number[] = [];
     try {
