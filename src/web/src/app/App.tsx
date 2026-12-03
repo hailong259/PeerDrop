@@ -40,6 +40,7 @@ export default function App() {
   const closeSessionRef = useRef<(() => Promise<void>) | null>(null);
   const beforePeerCloseRef = useRef<(cancelActive: boolean) => void>(() => {});
   const keepaliveTimeoutRef = useRef<() => void>(() => {});
+  const probeChannelRef = useRef<() => Promise<boolean>>(async () => false);
 
   useEffect(() => {
     const update = () => setCanSignal(services.signaling.canSignal);
@@ -58,7 +59,8 @@ export default function App() {
     pair,
     canOffer: canSignal,
     onPairChange: setPair,
-    onBeforeClose: cancelActive => beforePeerCloseRef.current(cancelActive)
+    onBeforeClose: cancelActive => beforePeerCloseRef.current(cancelActive),
+    probeChannel: () => probeChannelRef.current()
   });
 
   const transferSession = useTransferSession({
@@ -75,7 +77,10 @@ export default function App() {
 
   useEffect(() => {
     beforePeerCloseRef.current = transferSession.clearBeforePeerClose;
-  }, [transferSession.clearBeforePeerClose]);
+    keepaliveTimeoutRef.current = peer.handleKeepaliveTimeout;
+    probeChannelRef.current = () =>
+      transferSession.transfer?.probeLiveness?.() ?? Promise.resolve(false);
+  }, [transferSession.clearBeforePeerClose, transferSession.transfer, peer.handleKeepaliveTimeout]);
 
   const closePeerConnection = peer.closeConnection;
   const handleDisconnect = useCallback(() => {

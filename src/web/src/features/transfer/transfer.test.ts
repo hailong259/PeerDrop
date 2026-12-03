@@ -597,3 +597,19 @@ it('invokes_onKeepaliveTimeout_instead_of_closing_channel_when_provided', async 
     ctrlB.dispose();
   }
 });
+
+it('probeLiveness_returns_true_on_PONG_and_false_on_timeout', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const f = fixture();
+  await vi.advanceTimersByTimeAsync(10);
+
+  const live = await f.sender.probeLiveness?.(1500);
+  expect(live).toBe(true);
+
+  f.b.dropMessages = true;
+  const deadPromise = f.sender.probeLiveness?.(1500);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(await deadPromise).toBe(false);
+});

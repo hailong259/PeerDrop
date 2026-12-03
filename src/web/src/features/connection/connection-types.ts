@@ -19,6 +19,7 @@ export interface PeerConnectionOptions {
   refreshIceServers?: () => Promise<RTCIceServer[]>;
   clock?: ConnectionClock;
   createPeerConnection?: (configuration: RTCConfiguration) => RTCPeerConnection;
+  onNetworkChange?: () => void;
   onState: (state: ConnectionState, reason?: string) => void;
   onChannel: (channel: RTCDataChannel, epoch: string) => void;
 }

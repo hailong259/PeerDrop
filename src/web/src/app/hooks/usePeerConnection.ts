@@ -30,6 +30,7 @@ interface UsePeerConnectionOptions {
   canOffer: boolean;
   onPairChange: (pair: PairState | null) => void;
   onBeforeClose?: (cancelActive: boolean) => void;
+  probeChannel?: () => Promise<boolean>;
 }
 
 export function usePeerConnection({
@@ -38,17 +39,20 @@ export function usePeerConnection({
   pair,
   canOffer,
   onPairChange,
-  onBeforeClose
+  onBeforeClose,
+  probeChannel
 }: UsePeerConnectionOptions) {
   const controller = useRef<PeerConnectionController | null>(null);
   const cohort = useRef('');
   const generation = useRef(0);
   const activeChannel = useRef<{ channel: RTCDataChannel; epoch: string } | null>(null);
   const isConnecting = useRef(false);
+  const pendingReconnect = useRef(false);
   const peerRetryCountRef = useRef(0);
 
   const currentPair = useRef(pair);
   const onBeforeCloseRef = useRef(onBeforeClose);
+  const probeChannelRef = useRef(probeChannel);
 
   const [transport, setTransport] = useState<ActiveTransport | null>(null);
   const [peerConnection, setPeerConnection] = useState<RTCPeerConnection | null>(null);
@@ -67,6 +71,10 @@ export function usePeerConnection({
   useEffect(() => {
     onBeforeCloseRef.current = onBeforeClose;
   }, [onBeforeClose]);
+
+  useEffect(() => {
+    probeChannelRef.current = probeChannel;
+  }, [probeChannel]);
 
   useEffect(() => {
     currentRoute.current = routeType;
@@ -101,6 +109,7 @@ export function usePeerConnection({
 
   const closeConnection = useCallback((cancelActive = false) => {
     isConnecting.current = false;
+    pendingReconnect.current = false;
     onBeforeCloseRef.current?.(cancelActive);
     setTransport(null);
     setPeerConnection(null);
@@ -111,65 +120,123 @@ export function usePeerConnection({
     activeChannel.current = null;
   }, []);
 
-  const startPeerConnection = useCallback(
-    (session: SessionView, actorId: string) => {
-      const key = `${session.sessionId}:${actorId}`;
-      closeConnection(false);
-      cohort.current = key;
-      const ticket = ++generation.current;
-      if (typeof RTCPeerConnection !== 'function') {
-        setConnection({ state: 'failed', reason: 'UNSUPPORTED_BROWSER' });
+  const handleKeepaliveTimeout = useCallback(() => {
+    const current = currentPair.current;
+    const ctrl = controller.current;
+    if (!current || current.session.state !== 'paired') return;
+    if (current.actorId === current.session.ownerId) {
+      if (
+        ctrl &&
+        ctrl.connectionState !== 'failed' &&
+        ctrl.connectionState !== 'closed' &&
+        signaling.canSignal
+      ) {
+        void ctrl.restartIce().catch(() => {
+          activeChannel.current?.channel.close();
+        });
         return;
       }
-      isConnecting.current = true;
-      void (async () => {
-        try {
-          const [{ PeerConnectionController }, configuration] = await Promise.all([
-            import('../../features/connection/peer-connection'),
-            api.connectionConfig(true)
-          ]);
-          if (ticket !== generation.current) return;
-          const faults = getTestFaults();
-          const activeSignaling = faults?.dropCandidates
-            ? candidateFaultBoundary(signaling)
-            : signaling;
-          const peerCtrl = new PeerConnectionController({
-            signaling: activeSignaling,
-            session: { ...session, actorId },
-            iceServers: configuration.iceServers,
-            allowTurn: true,
-            refreshIceServers: async () => (await api.connectionConfig(true)).iceServers,
-            onState: (state, reason) => {
-              if (ticket === generation.current) {
-                setConnection({ state, reason });
-                setPeerConnection(controller.current?.peerConnection ?? null);
+      activeChannel.current?.channel.close();
+      return;
+    }
+    activeChannel.current?.channel.close();
+    if (signaling.canSignal) {
+      void signaling.observe(current.session.sessionId).catch(() => {});
+    }
+  }, [signaling]);
+
+  const startPeerConnection = useCallback(
+    (session: SessionView, actorId: string) => {
+      const launch = (targetSession: SessionView, targetActorId: string) => {
+        const key = `${targetSession.sessionId}:${targetActorId}`;
+        closeConnection(false);
+        cohort.current = key;
+        const ticket = ++generation.current;
+        if (typeof RTCPeerConnection !== 'function') {
+          setConnection({ state: 'failed', reason: 'UNSUPPORTED_BROWSER' });
+          return;
+        }
+        isConnecting.current = true;
+        pendingReconnect.current = false;
+        void (async () => {
+          try {
+            const [{ PeerConnectionController }, configuration] = await Promise.all([
+              import('../../features/connection/peer-connection'),
+              api.connectionConfig(true)
+            ]);
+            if (ticket !== generation.current) return;
+            const faults = getTestFaults();
+            const activeSignaling = faults?.dropCandidates
+              ? candidateFaultBoundary(signaling)
+              : signaling;
+            const peerCtrl = new PeerConnectionController({
+              signaling: activeSignaling,
+              session: { ...targetSession, actorId: targetActorId },
+              iceServers: configuration.iceServers,
+              allowTurn: true,
+              refreshIceServers: async () => (await api.connectionConfig(true)).iceServers,
+              onNetworkChange: () => {
+                const probe = probeChannelRef.current;
+                if (!probe || ticket !== generation.current) return;
+                void probe().then(alive => {
+                  if (
+                    !alive &&
+                    ticket === generation.current &&
+                    controller.current === peerCtrl &&
+                    peerCtrl.connectionState === 'connected'
+                  ) {
+                    handleKeepaliveTimeout();
+                  }
+                });
+              },
+              onState: (state, reason) => {
+                if (ticket === generation.current) {
+                  setConnection({ state, reason });
+                  setPeerConnection(controller.current?.peerConnection ?? null);
+                }
+              },
+              onChannel: (channel, epoch) => {
+                if (ticket === generation.current) {
+                  activeChannel.current = { channel, epoch };
+                  setTransport({
+                    channel,
+                    epoch,
+                    session: targetSession,
+                    actorId: targetActorId
+                  });
+                }
               }
-            },
-            onChannel: (channel, epoch) => {
-              if (ticket === generation.current) {
-                activeChannel.current = { channel, epoch };
-                setTransport({ channel, epoch, session, actorId });
+            });
+            controller.current = peerCtrl;
+            await peerCtrl.connect();
+            if (ticket === generation.current) {
+              setPeerConnection(peerCtrl.peerConnection ?? null);
+            }
+          } catch (error) {
+            if (ticket === generation.current) {
+              setConnection({
+                state: 'failed',
+                reason: error instanceof Error ? error.message : 'CONNECTION_ERROR'
+              });
+            }
+          } finally {
+            if (ticket === generation.current) {
+              isConnecting.current = false;
+              if (pendingReconnect.current) {
+                pendingReconnect.current = false;
+                const latest = currentPair.current;
+                const channelOpen = activeChannel.current?.channel.readyState === 'open';
+                if (latest && latest.session.state === 'paired' && !channelOpen) {
+                  launch(latest.session, latest.actorId);
+                }
               }
             }
-          });
-          controller.current = peerCtrl;
-          await peerCtrl.connect();
-          if (ticket === generation.current) {
-            setPeerConnection(peerCtrl.peerConnection ?? null);
           }
-        } catch (error) {
-          if (ticket === generation.current) {
-            setConnection({
-              state: 'failed',
-              reason: error instanceof Error ? error.message : 'CONNECTION_ERROR'
-            });
-          }
-        } finally {
-          if (ticket === generation.current) isConnecting.current = false;
-        }
-      })();
+        })();
+      };
+      launch(session, actorId);
     },
-    [api, signaling, closeConnection]
+    [api, signaling, closeConnection, handleKeepaliveTimeout]
   );
 
   const retryPeerConnection = useCallback(async () => {
@@ -204,10 +271,27 @@ export function usePeerConnection({
       if (session.state !== 'paired') return;
       const key = `${session.sessionId}:${actorId}`;
       if (cohort.current === key) {
-        if (!isReconnect || isConnecting.current) return;
+        if (!isReconnect) return;
+        if (isConnecting.current) {
+          pendingReconnect.current = true;
+          return;
+        }
         const currentState = controller.current?.connectionState;
+        if (currentState === 'recovering') return;
         const channelOpen = activeChannel.current?.channel.readyState === 'open';
         if (channelOpen && currentState !== 'failed' && currentState !== 'closed') {
+          const probe = probeChannelRef.current;
+          if (!probe) return;
+          const ticket = generation.current;
+          void probe().then(alive => {
+            if (
+              !alive &&
+              ticket === generation.current &&
+              currentPair.current?.session.sessionId === session.sessionId
+            ) {
+              startPeerConnection(session, actorId);
+            }
+          });
           return;
         }
       }
@@ -289,6 +373,7 @@ export function usePeerConnection({
     currentRoute,
     closeConnection,
     retryPeerConnection,
+    handleKeepaliveTimeout,
     sessionChanged
   };
 }

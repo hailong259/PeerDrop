@@ -1,6 +1,9 @@
 export const INITIAL_ICE_TIMEOUT = 20000;
 export const DISCONNECT_GRACE = 5000;
+export const NETWORK_CHANGE_GRACE = 1500;
 export const RESTART_TIMEOUT = 20000;
+export const RESTART_COOLDOWN_MS = 3000;
+export const MAX_ICE_RESTARTS_PER_PC = 3;
 export function directIceServers(servers: RTCIceServer[], allowTurn = false): RTCIceServer[] {
   return servers.map(server => {
     const urls = typeof server.urls === 'string' ? [server.urls] : server.urls;

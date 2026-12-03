@@ -355,6 +355,10 @@ class Controller implements TransferController, TransferContext {
     await cancelTransfer(this, keepPartial, true);
   }
 
+  probeLiveness(timeoutMs = 1500) {
+    return this.keepalive.probe(timeoutMs);
+  }
+
   code(error: unknown) {
     const value = error instanceof Error ? error.message : '';
     return /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : 'TRANSFER_FAILED';

@@ -19,6 +19,10 @@ export class SessionClient {
   private renewalListeners = new Set<() => Promise<void>>();
   private renewalFailureListeners = new Set<() => void>();
   private renewing = false;
+  private cachedTurn: {
+    data: { username: string; credential: string; ttlSeconds: number; urls: string[] };
+    refreshAfterMs: number;
+  } | null = null;
   get csrfToken() {
     return this.token;
   }
@@ -83,21 +87,39 @@ export class SessionClient {
     const data = await response.json();
     return data.session as SessionView;
   }
-  async getTurnCredentials(): Promise<{
+  async getTurnCredentials(forceRefresh = false): Promise<{
     username: string;
     credential: string;
     ttlSeconds: number;
     urls: string[];
   } | null> {
     if (!this.token) throw new ApiError('AUTH_NOT_READY', 401);
+    if (!forceRefresh && this.cachedTurn && Date.now() < this.cachedTurn.refreshAfterMs) {
+      return this.cachedTurn.data;
+    }
     let response: Response;
     try {
       response = await fetch('/api/turn-credentials', { credentials: 'same-origin' });
     } catch {
+      this.cachedTurn = null;
       return null;
     }
-    if (!response.ok) return null;
-    return await response.json();
+    if (!response.ok) {
+      this.cachedTurn = null;
+      return null;
+    }
+    const data = (await response.json()) as {
+      username: string;
+      credential: string;
+      ttlSeconds: number;
+      urls: string[];
+    };
+    const ttlMs = Math.max(0, (data.ttlSeconds ?? 1800) * 1000);
+    this.cachedTurn = {
+      data,
+      refreshAfterMs: Date.now() + Math.floor(ttlMs * 0.8)
+    };
+    return data;
   }
   async connectionConfig(
     allowTurn = false

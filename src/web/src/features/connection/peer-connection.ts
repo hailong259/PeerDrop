@@ -6,7 +6,10 @@ import {
   containsRelay,
   INITIAL_ICE_TIMEOUT,
   DISCONNECT_GRACE,
-  RESTART_TIMEOUT
+  NETWORK_CHANGE_GRACE,
+  RESTART_TIMEOUT,
+  RESTART_COOLDOWN_MS,
+  MAX_ICE_RESTARTS_PER_PC
 } from './connection-policy';
 
 const defaultClock: ConnectionClock = {
@@ -27,12 +30,16 @@ export class PeerConnectionController {
   private grace?: unknown;
   private waitSignalRestart?: () => void;
   private waitPeerRestart?: () => void;
+  private waitPeerConnect?: () => void;
+  private networkUnsubscribers: (() => void)[] = [];
   private starting?: Promise<void>;
   private chain: Promise<void> = Promise.resolve();
   private remoteReady = false;
   private candidates: (RTCIceCandidateInit | null)[] = [];
   private opened = false;
-  private restartUsed = false;
+  private restartCount = 0;
+  private lastRestartAt = 0;
+  private inFlightRestart = false;
   private get owner() {
     return this.options.session.actorId === this.options.session.ownerId;
   }
@@ -60,6 +67,7 @@ export class PeerConnectionController {
         void this.acceptIce(envelope).catch(() => {});
       })
     ];
+    this.bindNetworkListeners();
   }
   connect(): Promise<void> {
     if (this.channel?.readyState === 'open' && this.state === 'connected') return Promise.resolve();
@@ -75,7 +83,34 @@ export class PeerConnectionController {
       this.ensurePc();
       this.setState('negotiating');
       this.setDeadline(INITIAL_ICE_TIMEOUT);
-      if (this.owner) await this.offer(false);
+      if (this.owner) {
+        try {
+          await this.offer(false);
+        } catch (error) {
+          const code = this.code(error);
+          if (code === 'PEER_OFFLINE' || code === 'PEER_UNAVAILABLE') {
+            this.waitPeerConnect?.();
+            this.waitPeerConnect = this.options.signaling.on('SessionChanged', session => {
+              if (
+                session.sessionId !== this.options.session.sessionId ||
+                session.state !== 'paired'
+              )
+                return;
+              this.waitPeerConnect?.();
+              this.waitPeerConnect = undefined;
+              if (
+                this.state === 'negotiating' &&
+                !this.current &&
+                this.options.signaling.canSignal
+              ) {
+                void this.offer(false).catch(err => this.fail(this.code(err)));
+              }
+            });
+            return;
+          }
+          throw error;
+        }
+      }
     } catch (error) {
       this.fail(this.code(error));
       throw error;
@@ -264,7 +299,8 @@ export class PeerConnectionController {
     const opened = () => {
       if (this.channel !== channel || this.state === 'closed' || !this.epoch) return;
       this.opened = true;
-      this.restartUsed = false;
+      this.restartCount = 0;
+      this.inFlightRestart = false;
       this.clearTimers();
       this.setState('connected');
       this.options.onChannel(channel, this.epoch);
@@ -289,7 +325,8 @@ export class PeerConnectionController {
       }
       if (this.channel?.readyState === 'open') {
         this.clearTimers();
-        this.restartUsed = false;
+        this.restartCount = 0;
+        this.inFlightRestart = false;
         this.setState('connected');
       }
       return;
@@ -299,11 +336,24 @@ export class PeerConnectionController {
         this.fail('ICE_FAILED');
         return;
       }
+      if (
+        this.inFlightRestart &&
+        this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
+        this.clock.now() - this.lastRestartAt >= RESTART_COOLDOWN_MS
+      ) {
+        this.inFlightRestart = false;
+      }
       this.disconnected();
     } else if (value === 'disconnected' || ice === 'disconnected') this.disconnected();
   }
-  private disconnected() {
-    if (this.state === 'failed' || this.grace !== undefined || this.restartUsed) return;
+  private disconnected(graceDelay = DISCONNECT_GRACE) {
+    if (
+      this.state === 'failed' ||
+      this.grace !== undefined ||
+      this.inFlightRestart ||
+      this.restartCount >= MAX_ICE_RESTARTS_PER_PC
+    )
+      return;
     this.setState('recovering');
     this.grace = this.clock.setTimeout(() => {
       this.grace = undefined;
@@ -327,7 +377,11 @@ export class PeerConnectionController {
         this.waitSignalRestart = this.options.signaling.on('ConnectionState', value => {
           if (value.state !== 'connected' || !this.options.signaling.canSignal) return;
           this.clearSignalWait();
-          if (this.state === 'recovering' && !this.restartUsed)
+          if (
+            this.state === 'recovering' &&
+            !this.inFlightRestart &&
+            this.restartCount < MAX_ICE_RESTARTS_PER_PC
+          )
             void this.restartIce().catch(() => {});
         });
       } else if (this.options.signaling.canSignal) {
@@ -341,11 +395,11 @@ export class PeerConnectionController {
             this.setDeadline(RESTART_TIMEOUT);
         });
       }
-    }, DISCONNECT_GRACE);
+    }, graceDelay);
   }
   async restartIce() {
     if (!this.owner) throw new ApiError('OWNER_REQUIRED', 403);
-    if (this.restartUsed) throw new ApiError('RESTART_LIMIT', 0);
+    if (this.restartCount >= MAX_ICE_RESTARTS_PER_PC) throw new ApiError('RESTART_LIMIT', 0);
     if (!this.options.signaling.canSignal) {
       const healthy =
         this.pc?.connectionState === 'connected' &&
@@ -355,7 +409,9 @@ export class PeerConnectionController {
       throw new ApiError('CONTROL_UNAVAILABLE', 0);
     }
     const pc = this.pc;
-    this.restartUsed = true;
+    this.restartCount++;
+    this.lastRestartAt = this.clock.now();
+    this.inFlightRestart = true;
     this.setState('recovering');
     this.setDeadline(RESTART_TIMEOUT);
     try {
@@ -375,17 +431,24 @@ export class PeerConnectionController {
     } catch (error) {
       const code = this.code(error);
       if ((code === 'PEER_OFFLINE' || code === 'PEER_UNAVAILABLE') && this.opened) {
-        this.restartUsed = false;
+        this.restartCount = Math.max(0, this.restartCount - 1);
+        this.inFlightRestart = false;
         this.clearSignalWait();
         this.waitPeerRestart = this.options.signaling.on('SessionChanged', session => {
           if (session.sessionId !== this.options.session.sessionId || session.state !== 'paired')
             return;
           this.clearSignalWait();
-          if (this.state === 'recovering' && !this.restartUsed && this.options.signaling.canSignal)
+          if (
+            this.state === 'recovering' &&
+            !this.inFlightRestart &&
+            this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
+            this.options.signaling.canSignal
+          )
             void this.restartIce().catch(() => {});
         });
         return;
       }
+      this.inFlightRestart = false;
       this.fail(code);
       throw error;
     }
@@ -397,11 +460,57 @@ export class PeerConnectionController {
       this.fail('ICE_TIMEOUT');
     }, milliseconds);
   }
+  private bindNetworkListeners() {
+    const onNetworkSignal = () => {
+      if (!this.opened || this.state === 'closed' || this.state === 'failed') return;
+      if (this.state === 'recovering') {
+        if (this.grace !== undefined) {
+          this.clock.clearTimeout(this.grace);
+          this.grace = undefined;
+          this.disconnected(NETWORK_CHANGE_GRACE);
+          return;
+        }
+        if (
+          this.owner &&
+          this.options.signaling.canSignal &&
+          this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
+          this.clock.now() - this.lastRestartAt >= RESTART_COOLDOWN_MS
+        ) {
+          this.inFlightRestart = false;
+          void this.restartIce().catch(() => {});
+        }
+        return;
+      }
+      if (this.state === 'connected') {
+        this.options.onNetworkChange?.();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', onNetworkSignal);
+      this.networkUnsubscribers.push(() => {
+        if (typeof window.removeEventListener === 'function') {
+          window.removeEventListener('online', onNetworkSignal);
+        }
+      });
+    }
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const netInfo = nav ? (Reflect.get(nav, 'connection') as EventTarget | undefined) : undefined;
+    if (netInfo && typeof netInfo.addEventListener === 'function') {
+      netInfo.addEventListener('change', onNetworkSignal);
+      this.networkUnsubscribers.push(() => {
+        if (typeof netInfo.removeEventListener === 'function') {
+          netInfo.removeEventListener('change', onNetworkSignal);
+        }
+      });
+    }
+  }
   private clearSignalWait() {
     this.waitSignalRestart?.();
     this.waitSignalRestart = undefined;
     this.waitPeerRestart?.();
     this.waitPeerRestart = undefined;
+    this.waitPeerConnect?.();
+    this.waitPeerConnect = undefined;
   }
   private clearTimers() {
     this.clearSignalWait();
@@ -444,7 +553,9 @@ export class PeerConnectionController {
     this.candidates = [];
     this.remoteReady = false;
     this.opened = false;
-    this.restartUsed = false;
+    this.restartCount = 0;
+    this.lastRestartAt = 0;
+    this.inFlightRestart = false;
   }
   close(reason: string) {
     if (this.state === 'closed') return;
@@ -452,6 +563,8 @@ export class PeerConnectionController {
     this.clearTimers();
     this.unsubscribers.forEach(unsubscribe => unsubscribe());
     this.unsubscribers = [];
+    this.networkUnsubscribers.forEach(unsubscribe => unsubscribe());
+    this.networkUnsubscribers = [];
     this.resetAssociation();
   }
 }

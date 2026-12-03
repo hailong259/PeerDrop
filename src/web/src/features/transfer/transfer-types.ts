@@ -71,6 +71,7 @@ export interface TransferController {
   pause(): void;
   continueCurrent(): void;
   cancel(keepPartial: boolean): Promise<void>;
+  probeLiveness?(timeoutMs?: number): Promise<boolean>;
   dispose(): void;
 }
 

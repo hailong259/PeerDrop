@@ -462,4 +462,55 @@ describe('direct connection policy', () => {
     expect(f.states.at(-1)).toBe('failed');
     expect(f.failures).toEqual(['ICE_TIMEOUT']);
   });
+  it('allows_up_to_MAX_ICE_RESTARTS_PER_PC_after_cooldown_and_rejects_beyond_limit', async () => {
+    const f = fixture();
+    await f.controller.connect();
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+
+    for (let i = 1; i <= 3; i++) {
+      await vi.advanceTimersByTimeAsync(3000);
+      await f.controller.restartIce();
+      expect(f.rtc.restartIce).toHaveBeenCalledTimes(i);
+    }
+    await expect(f.controller.restartIce()).rejects.toMatchObject({ code: 'RESTART_LIMIT' });
+  });
+  it('begin_waits_for_SessionChanged_when_peer_offline_instead_of_immediate_failure', async () => {
+    const f = fixture();
+    f.signaling.beginAttempt.mockRejectedValueOnce(new ApiError('PEER_OFFLINE', 409));
+
+    await f.controller.connect();
+    expect(f.states.at(-1)).toBe('negotiating');
+    expect(f.failures).toEqual([]);
+
+    f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
+    await vi.waitFor(() =>
+      expect(f.signaling.relaySdp).toHaveBeenCalledWith(expect.objectContaining({ type: 'offer' }))
+    );
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+  });
+  it('network_online_event_triggers_immediate_restart_after_cooldown_when_recovering', async () => {
+    const fakeWin = new EventTarget();
+    vi.stubGlobal('window', fakeWin);
+    try {
+      const f = fixture();
+      await f.controller.connect();
+      f.rtc.channel.open();
+      f.rtc.iceConnectionState = 'connected';
+      f.rtc.state('connected');
+
+      f.rtc.iceConnectionState = 'disconnected';
+      f.rtc.state('disconnected');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(f.rtc.restartIce).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(3000);
+      fakeWin.dispatchEvent(new Event('online'));
+      await Promise.resolve();
+      expect(f.rtc.restartIce).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
