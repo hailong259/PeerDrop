@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialPairingState, pairingReducer } from './pairing-reducer';
+import { sessionStoreKey } from './pairing-storage';
 import type { SessionClient } from './session-client';
 import type { SessionView } from './session-types';
 import type { SignalingClient, SignalingEvents } from './signalr-client';
@@ -77,36 +78,52 @@ describe('pairingReducer and usePairingState resilience', () => {
     }
   });
 
-  it('restores paired session via getCurrentSession even when sessionStorage is empty', async () => {
+  it('requires re-pair when sessionStorage is empty after browser reopen, and restores when savedSessionId exists', async () => {
     const pairedSession: SessionView = {
       sessionId: 'sess-cookie',
       ownerId: 'actor-1',
       guestId: 'actor-2',
       state: 'paired'
     };
-    const h = makeHarness({ currentSession: pairedSession });
-    const onSessionChange = vi.fn();
 
-    const { result, unmount } = renderHook(() =>
+    const reopenHarness = makeHarness({ currentSession: pairedSession });
+    const reopenHook = renderHook(() =>
       usePairingState({
-        api: h.api as unknown as SessionClient,
-        signaling: h.signaling as unknown as SignalingClient,
+        api: reopenHarness.api as unknown as SessionClient,
+        signaling: reopenHarness.signaling as unknown as SignalingClient,
+        defaultDeviceLabel: 'My Device',
+        label: 'My Device'
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(reopenHarness.api.getCurrentSession).not.toHaveBeenCalled();
+    expect(reopenHook.result.current.state.phase).not.toBe('paired');
+    reopenHook.unmount();
+
+    sessionStorage.setItem(sessionStoreKey, 'sess-cookie');
+    const reloadHarness = makeHarness({ currentSession: pairedSession });
+    const onSessionChange = vi.fn();
+    const reloadHook = renderHook(() =>
+      usePairingState({
+        api: reloadHarness.api as unknown as SessionClient,
+        signaling: reloadHarness.signaling as unknown as SignalingClient,
         defaultDeviceLabel: 'My Device',
         label: 'My Device',
         onSessionChange
       })
     );
-
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-
-    expect(h.api.getCurrentSession).toHaveBeenCalledWith(undefined);
-    expect(result.current.state.phase).toBe('paired');
-    expect(result.current.state.session?.sessionId).toBe('sess-cookie');
-    expect(h.signaling.observe).toHaveBeenCalledWith('sess-cookie');
-    unmount();
+    expect(reloadHarness.api.getCurrentSession).toHaveBeenCalledWith('sess-cookie');
+    expect(reloadHook.result.current.state.phase).toBe('paired');
+    expect(reloadHook.result.current.state.session?.sessionId).toBe('sess-cookie');
+    expect(reloadHarness.signaling.observe).toHaveBeenCalledWith('sess-cookie');
+    reloadHook.unmount();
   });
 
   it('does not mark ready=false on transient heartbeat failure, and reacts to SESSION_EXPIRED', async () => {
@@ -117,6 +134,7 @@ describe('pairingReducer and usePairingState resilience', () => {
       guestId: 'actor-2',
       state: 'paired'
     };
+    sessionStorage.setItem(sessionStoreKey, 'sess-hb');
     const h = makeHarness({ currentSession: pairedSession });
     const { ApiError } = await import('./session-client');
     h.signaling.heartbeat.mockRejectedValueOnce(new ApiError('SIGNALING_UNAVAILABLE', 0));

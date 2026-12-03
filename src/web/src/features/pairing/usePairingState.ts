@@ -217,10 +217,10 @@ export function usePairingState({
         await signaling.start();
         if (active) dispatch({ type: 'BOOTSTRAP_READY', actorId: actor.actorId });
         const savedSessionId = readSavedSessionId();
-        if (active) {
+        if (savedSessionId && active) {
           const activeSession =
             typeof api.getCurrentSession === 'function'
-              ? await api.getCurrentSession(savedSessionId ?? undefined).catch(() => null)
+              ? await api.getCurrentSession(savedSessionId).catch(() => null)
               : null;
           if (activeSession && activeSession.state === 'paired' && active) {
             syncSession(activeSession, true);
