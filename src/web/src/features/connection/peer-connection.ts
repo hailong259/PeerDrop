@@ -183,12 +183,7 @@ export class PeerConnectionController {
     const pc = this.ensurePc();
     const attempt = await this.options.signaling.beginAttempt(this.options.session.sessionId);
     if (!this.isCurrent(pc)) return;
-    this.current = attempt;
-    this.epoch ??= attempt.attemptId;
-    this.remoteReady = false;
-    this.candidates = [];
-    this.clearSrflxTimer();
-    this.endSent = false;
+    this.activateAttempt(attempt);
     if (!this.channel) this.bindChannel(pc.createDataChannel('peerdrop.v1', { ordered: true }));
     if (restart) pc.restartIce();
     const offer = await pc.createOffer(restart ? { iceRestart: true } : undefined);
@@ -244,12 +239,7 @@ export class PeerConnectionController {
       this.resetAssociation();
     this.ensurePc();
     this.clearSignalWait();
-    this.current = attempt;
-    this.epoch = attempt.attemptId;
-    this.remoteReady = false;
-    this.candidates = [];
-    this.clearSrflxTimer();
-    this.endSent = false;
+    this.activateAttempt(attempt);
     this.setState(this.opened ? 'recovering' : 'negotiating');
     this.setDeadline(this.opened ? RESTART_TIMEOUT : INITIAL_ICE_TIMEOUT);
     if (
@@ -336,6 +326,16 @@ export class PeerConnectionController {
       }
       await this.ensurePc().addIceCandidate(candidate);
     });
+  }
+  private activateAttempt(attempt: Attempt) {
+    this.current = attempt;
+    // Update epoch while the channel has not opened yet (e.g. initial retries or TURN fallback);
+    // once opened, keep the association epoch stable across ICE restarts.
+    if (!this.opened || !this.epoch) this.epoch = attempt.attemptId;
+    this.remoteReady = false;
+    this.candidates = [];
+    this.clearSrflxTimer();
+    this.endSent = false;
   }
   private matches(envelope: { sessionId: string; attemptId: string }) {
     return (
