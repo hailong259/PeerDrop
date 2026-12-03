@@ -80,7 +80,8 @@ class Controller implements TransferController, TransferContext {
     this.keepalive = new KeepaliveMonitor({
       channel: deps.channel,
       isDisposed: () => this.disposed,
-      sendPing: () => this.control({ type: 'PING', epoch: this.deps.epoch })
+      sendPing: () => this.control({ type: 'PING', epoch: this.deps.epoch }),
+      onTimeout: deps.onKeepaliveTimeout
     });
     this.handshake = new ProtocolHandshake({
       epoch: deps.epoch,

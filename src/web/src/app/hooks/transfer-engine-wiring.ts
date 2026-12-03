@@ -37,6 +37,7 @@ export interface TransferEngineCallbacks {
   onSetResumeError: (code: string) => void;
   onSetWrongFileName: (name: string | undefined) => void;
   onRemoveRemoteResume: (transferId: string) => void;
+  onKeepaliveTimeout?: () => void;
 }
 
 export interface ReceiveProgressState {
@@ -304,6 +305,7 @@ export async function initializeTransferRuntime({
         ui.publish(value);
       },
       getRoute: () => refs.currentRouteRef.current,
+      onKeepaliveTimeout: () => refs.callbacksRef.current.onKeepaliveTimeout?.(),
       onTextMessage: msg => textCtrl.handleMessage(msg),
       onProtocolUnavailable: () => {
         if (runtime.active) setters.setStorageError('PROTOCOL_UNSUPPORTED');

@@ -8,6 +8,7 @@ interface KeepaliveOptions {
   channel: RTCDataChannel;
   isDisposed: () => boolean;
   sendPing: () => void;
+  onTimeout?: () => void;
 }
 
 /**
@@ -85,7 +86,8 @@ export class KeepaliveMonitor {
       const silenceTimeout = isHidden ? HIDDEN_KEEPALIVE_TIMEOUT_MS : KEEPALIVE_TIMEOUT_MS;
       if (now - this.lastInboundAt >= silenceTimeout) {
         this.stop();
-        this.options.channel.close();
+        if (this.options.onTimeout) this.options.onTimeout();
+        else this.options.channel.close();
         return;
       }
       this.dispatchPing();

@@ -40,6 +40,7 @@ export interface TransferDependencies {
   onBatchMessage?: (message: BatchMessage) => void;
   onTextMessage?: (message: TextMessage) => void;
   getRoute?: () => 'LAN' | 'P2P' | 'TURN';
+  onKeepaliveTimeout?: () => void;
   onProtocolUnavailable?: (code: string) => void;
   allowIncomingOffer?: (manifest: FileManifest) => boolean;
   canAuthorize?: () => boolean;

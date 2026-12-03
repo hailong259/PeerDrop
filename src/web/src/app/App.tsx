@@ -39,6 +39,7 @@ export default function App() {
   const { canInstall, promptInstall } = useInstallPrompt();
   const closeSessionRef = useRef<(() => Promise<void>) | null>(null);
   const beforePeerCloseRef = useRef<(cancelActive: boolean) => void>(() => {});
+  const keepaliveTimeoutRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const update = () => setCanSignal(services.signaling.canSignal);
@@ -68,7 +69,8 @@ export default function App() {
     connectionState: peer.connection.state,
     cohortRef: peer.cohort,
     currentRouteRef: peer.currentRoute,
-    maxMessageBytes: () => peer.controller.current?.peerConnection?.sctp?.maxMessageSize ?? 0
+    maxMessageBytes: () => peer.controller.current?.peerConnection?.sctp?.maxMessageSize ?? 0,
+    onKeepaliveTimeout: () => keepaliveTimeoutRef.current()
   });
 
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { WakeLockManager } from '../../features/device/wake-lock';
 
-export function useWakeLock(active: boolean): void {
+export function useWakeLock(active: boolean, transferringClass = active): void {
   const managerRef = useRef<WakeLockManager | null>(null);
 
   const getManager = (): WakeLockManager => {
@@ -18,7 +18,7 @@ export function useWakeLock(active: boolean): void {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.body.classList.toggle('transferring', active);
+      document.body.classList.toggle('transferring', transferringClass);
     }
     const manager = getManager();
     if (active) {
@@ -26,5 +26,5 @@ export function useWakeLock(active: boolean): void {
     } else {
       manager.release();
     }
-  }, [active]);
+  }, [active, transferringClass]);
 }

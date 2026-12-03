@@ -539,3 +539,61 @@ it('removes_visibility_and_resume_listeners_when_keepalive_stops', async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it('invokes_onKeepaliveTimeout_instead_of_closing_channel_when_provided', async () => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']
+  });
+  const { createTransferController } = await import('./transfer-controller');
+  const { Channel } = await import('../../../tests/unit/transfer-fixture');
+  const a = new Channel();
+  const b = new Channel();
+  a.peer = b;
+  b.peer = a;
+
+  const onTimeout = vi.fn();
+  const dummyStorage = {
+    create: vi.fn(),
+    commitBlock: vi.fn(),
+    verify: vi.fn(),
+    get: vi.fn(),
+    setStage: vi.fn(),
+    markSaved: vi.fn(),
+    list: vi.fn(async () => []),
+    getFile: vi.fn(),
+    recover: vi.fn(),
+    close: vi.fn(),
+    discard: vi.fn()
+  };
+
+  const ctrlA = createTransferController({
+    channel: a as unknown as RTCDataChannel,
+    epoch,
+    storage: dummyStorage,
+    authorization: { sessionId: randomUUID(), localActorId: actorA, remoteActorId: actorB },
+    authorizeOffer: vi.fn(),
+    onOffer: vi.fn(),
+    onProgress: vi.fn(),
+    onKeepaliveTimeout: onTimeout
+  });
+  const ctrlB = createTransferController({
+    channel: b as unknown as RTCDataChannel,
+    epoch,
+    storage: dummyStorage,
+    authorization: { sessionId: randomUUID(), localActorId: actorB, remoteActorId: actorA },
+    authorizeOffer: vi.fn(),
+    onOffer: vi.fn(),
+    onProgress: vi.fn()
+  });
+
+  try {
+    await vi.advanceTimersByTimeAsync(10);
+    b.dropMessages = true;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(onTimeout).toHaveBeenCalledOnce();
+    expect(a.readyState).toBe('open');
+  } finally {
+    ctrlA.dispose();
+    ctrlB.dispose();
+  }
+});
