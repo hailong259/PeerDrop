@@ -71,10 +71,19 @@ public sealed class TurnOptionsValidator(IHostEnvironment environment) : IValida
     public const string InsecureDevelopmentSecret = "insecure_development_turn_secret_only";
     public const int MinimumProductionSecretLength = 32;
 
-    public static bool IsReachableServer(string? server) =>
-        !string.IsNullOrWhiteSpace(server)
-        && !string.Equals(server, "localhost", StringComparison.OrdinalIgnoreCase)
-        && !PublicOrigin.IsLoopbackHost(server);
+    public static bool IsReachableServer(string? server)
+    {
+        if (string.IsNullOrWhiteSpace(server))
+        {
+            return false;
+        }
+
+        var trimmed = server.Trim();
+        return !trimmed.Any(char.IsWhiteSpace)
+            && !trimmed.Contains('@')
+            && !string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase)
+            && !PublicOrigin.IsLoopbackHost(trimmed);
+    }
 
     public ValidateOptionsResult Validate(string? name, TurnOptions options)
     {

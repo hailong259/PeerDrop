@@ -364,4 +364,28 @@ describe('SignalingClient mobile visibility resilience', () => {
     expect(Reflect.get(client, 'invalidated')).toBe(true);
     await client.dispose();
   });
+
+  it('schedules reconnect if start() rejects transiently during onRenewed recovery', async () => {
+    vi.useFakeTimers();
+    let renewCb: (() => Promise<void>) | undefined;
+    const api = {
+      csrfToken: 'csrf-123',
+      isRenewing: false,
+      onRenewed: (cb: () => Promise<void>) => {
+        renewCb = cb;
+        return () => {};
+      },
+      onRenewalFailed: () => () => {}
+    } as unknown as SessionClient;
+    const client = new SignalingClient(api);
+    await client.start();
+    mockState.startImpl.mockRejectedValueOnce(new Error('transient')).mockResolvedValueOnce();
+
+    await expect(renewCb?.()).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.resolve();
+    expect(mockState.startImpl).toHaveBeenCalledTimes(3);
+    await client.dispose();
+    vi.useRealTimers();
+  });
 });

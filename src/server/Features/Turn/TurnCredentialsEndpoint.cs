@@ -19,7 +19,7 @@ public static class TurnCredentialsEndpoint
                     extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
-            var server = options.Server;
+            var server = options.Server.Trim();
 
             var actorId = ActorAuthentication.ActorId(context.User);
             var urls = new List<string>(3);

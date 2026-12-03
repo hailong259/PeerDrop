@@ -159,24 +159,27 @@ function findSelectedPair(stats: RTCStatsReport): CandidatePairStats | null {
   return selectedByField ?? nominatedSucceeded ?? firstSucceeded ?? fallback;
 }
 
-export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<ConnectionRouteType> {
-  if (!pc || typeof pc.getStats !== 'function') return 'P2P';
+export async function inspectConnectionRouteDetails(pc: RTCPeerConnection): Promise<{
+  route: ConnectionRouteType;
+  hasSelectedPair: boolean;
+}> {
+  if (!pc || typeof pc.getStats !== 'function') return { route: 'P2P', hasSelectedPair: false };
   try {
     const stats = await pc.getStats();
     const selectedPair = findSelectedPair(stats);
-    if (!selectedPair) return 'P2P';
+    if (!selectedPair) return { route: 'P2P', hasSelectedPair: false };
 
     const localCand = asCandidate(stats.get(selectedPair.localCandidateId));
     const remoteCand = asCandidate(stats.get(selectedPair.remoteCandidateId));
 
     if (localCand?.candidateType === 'relay' || remoteCand?.candidateType === 'relay') {
-      return 'TURN';
+      return { route: 'TURN', hasSelectedPair: true };
     }
     if (
       isLanCandidatePair(localCand, remoteCand) ||
       sharesRouterAddress(stats, localCand, remoteCand)
     ) {
-      return 'LAN';
+      return { route: 'LAN', hasSelectedPair: true };
     }
     const rtt = selectedPair.currentRoundTripTime;
     if (
@@ -186,11 +189,15 @@ export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<Con
       rtt <= LAN_RTT_THRESHOLD_SECONDS
     ) {
       if (isDirectLocalCandidate(localCand) || isDirectLocalCandidate(remoteCand) || rtt <= 0.015) {
-        return 'LAN';
+        return { route: 'LAN', hasSelectedPair: true };
       }
     }
-    return 'P2P';
+    return { route: 'P2P', hasSelectedPair: true };
   } catch {
-    return 'P2P';
+    return { route: 'P2P', hasSelectedPair: false };
   }
+}
+
+export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<ConnectionRouteType> {
+  return (await inspectConnectionRouteDetails(pc)).route;
 }

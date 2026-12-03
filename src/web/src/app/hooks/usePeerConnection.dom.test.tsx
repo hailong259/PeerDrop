@@ -328,4 +328,67 @@ describe('usePeerConnection resilience & route selection (DOM)', () => {
     await waitFor(() => expect(ctrl.probeDirectRouteUpgrade).toHaveBeenCalledOnce());
     unmount();
   });
+
+  it('does not teardown negotiating PC on duplicate SessionChanged or guest channel on owner reconnect', async () => {
+    const api = makeApi();
+    const signaling = makeSignaling();
+    const probeChannel = vi.fn(async () => false);
+
+    // Owner during initial 'negotiating': duplicate SessionChanged echo must NOT recreate PC
+    const ownerHook = renderHook(() =>
+      usePeerConnection({
+        api,
+        signaling,
+        pair: { session, actorId: 'owner-1' },
+        canOffer: true,
+        onPairChange: () => {},
+        probeChannel
+      })
+    );
+    act(() => {
+      ownerHook.result.current.sessionChanged(session, 'owner-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+    act(() => {
+      ctrlMocks.instances[0]!.connectionState = 'negotiating';
+      ctrlMocks.instances[0]!.options.onState('negotiating');
+    });
+    act(() => {
+      ownerHook.result.current.sessionChanged(session, 'owner-1', true);
+    });
+    await act(async () => {});
+    expect(ctrlMocks.instances).toHaveLength(1);
+    ownerHook.unmount();
+
+    // Guest already connected: Owner reload SessionChanged must NOT teardown Guest channel
+    ctrlMocks.instances.length = 0;
+    const guestHook = renderHook(() =>
+      usePeerConnection({
+        api,
+        signaling,
+        pair: { session, actorId: 'guest-1' },
+        canOffer: true,
+        onPairChange: () => {},
+        probeChannel
+      })
+    );
+    act(() => {
+      guestHook.result.current.sessionChanged(session, 'guest-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+    const guestCtrl = ctrlMocks.instances[0]!;
+    const guestChannel = { readyState: 'open', close: vi.fn() } as unknown as RTCDataChannel;
+    act(() => {
+      guestCtrl.connectionState = 'connected';
+      guestCtrl.options.onState('connected');
+      guestCtrl.options.onChannel(guestChannel, 'epoch-1');
+    });
+    act(() => {
+      guestHook.result.current.sessionChanged(session, 'guest-1', true);
+    });
+    await act(async () => {});
+    expect(probeChannel).not.toHaveBeenCalled();
+    expect(ctrlMocks.instances).toHaveLength(1);
+    guestHook.unmount();
+  });
 });

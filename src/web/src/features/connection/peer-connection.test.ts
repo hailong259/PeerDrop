@@ -756,4 +756,151 @@ describe('direct-first ICE, local head start, and deferred TURN fallback', () =>
     expect(failures).toEqual([]);
     expect(controller.connectionState).toBe('connected');
   });
+
+  it('probeDirectRouteUpgrade_reverts_when_ice_is_still_checking_or_no_selected_pair_after_7s', async () => {
+    const fullServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    const signaling = new SignalBoundary();
+    const emptyStats = new Map<string, Record<string, unknown>>();
+    const rtc = Object.assign(new RtcBoundary(), {
+      getStats: vi.fn(async () => emptyStats)
+    });
+    const controller = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: fullServers,
+      allowTurn: true,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
+    });
+
+    await controller.connect();
+    rtc.channel.open();
+    rtc.iceConnectionState = 'connected';
+    rtc.state('connected');
+
+    await controller.probeDirectRouteUpgrade();
+    rtc.iceConnectionState = 'checking';
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT);
+    await Promise.resolve();
+
+    expect(rtc.setConfiguration).toHaveBeenLastCalledWith(
+      expect.objectContaining({ iceServers: fullServers })
+    );
+    expect(rtc.channel.close).not.toHaveBeenCalled();
+  });
+
+  it('probeDirectRouteUpgrade_enters_recovering_when_unhealthy_on_revert', async () => {
+    const fullServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    const signaling = new SignalBoundary();
+    const rtc = Object.assign(new RtcBoundary(), {
+      getStats: vi.fn(async () => new Map<string, Record<string, unknown>>())
+    });
+    const states: ConnectionState[] = [];
+    const controller = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: fullServers,
+      allowTurn: true,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: state => states.push(state),
+      onChannel: () => {}
+    });
+
+    await controller.connect();
+    rtc.channel.open();
+    rtc.iceConnectionState = 'connected';
+    rtc.state('connected');
+
+    await controller.probeDirectRouteUpgrade();
+    rtc.iceConnectionState = 'failed';
+    rtc.state('failed');
+
+    expect(rtc.setConfiguration).toHaveBeenLastCalledWith(
+      expect.objectContaining({ iceServers: fullServers })
+    );
+    expect(states.at(-1)).toBe('recovering');
+  });
+
+  it('escalateToTurnFallback_preserves_20s_timeout_when_refreshIceServers_throws', async () => {
+    const refreshIceServers = vi.fn(async () => {
+      throw new ApiError('NETWORK_ERROR', 0);
+    });
+    const f = directFirstFixture(false, refreshIceServers);
+    await f.controller.connect();
+
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT);
+    expect(refreshIceServers).toHaveBeenCalledOnce();
+    expect(f.states.at(-1)).toBe('negotiating');
+    expect(f.failures).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(INITIAL_ICE_TIMEOUT - DIRECT_ICE_TIMEOUT - 1);
+    expect(f.states.at(-1)).toBe('negotiating');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.states.at(-1)).toBe('failed');
+    expect(f.failures).toEqual(['ICE_TIMEOUT']);
+  });
+
+  it('guest_recreates_pc_if_setConfiguration_throws_during_turn_load', async () => {
+    const turnServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    const rtcs: RtcBoundary[] = [];
+    const signaling = new SignalBoundary();
+    const controller = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'guest' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      allowTurn: true,
+      refreshIceServers: async () => turnServers,
+      createPeerConnection: config => {
+        const rtc = new RtcBoundary();
+        if (rtcs.length === 0) {
+          rtc.setConfiguration = vi.fn(() => {
+            throw new DOMException('InvalidModificationError', 'InvalidModificationError');
+          });
+        }
+        Object.assign(rtc, { initialConfig: config });
+        rtcs.push(rtc);
+        return rtc as unknown as RTCPeerConnection;
+      },
+      onState: () => {},
+      onChannel: () => {}
+    });
+
+    await controller.connect();
+    expect(rtcs).toHaveLength(1);
+    const attempt2: Attempt = { ...attempt, generation: 2 };
+    signaling.emit('AttemptStarted', attempt2);
+    await controller.acceptSdp({
+      ...attempt2,
+      type: 'offer',
+      sdp: 'v=0\r\na=candidate:1 1 udp 1 9.9.9.9 3478 typ relay\r\n'
+    });
+
+    expect(rtcs).toHaveLength(2);
+    expect(
+      (rtcs[1] as unknown as { initialConfig: RTCConfiguration }).initialConfig.iceServers
+    ).toEqual(turnServers);
+    expect(rtcs[1]!.createAnswer).toHaveBeenCalledOnce();
+  });
+
+  it('begin_retries_when_relaySdp_throws_peer_offline', async () => {
+    const f = fixture();
+    f.signaling.relaySdp.mockRejectedValueOnce(new ApiError('PEER_OFFLINE', 409));
+
+    await f.controller.connect();
+    expect(f.states.at(-1)).toBe('negotiating');
+    expect(f.failures).toEqual([]);
+
+    f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
+    await vi.waitFor(() => expect(f.signaling.relaySdp).toHaveBeenCalledTimes(2));
+  });
 });

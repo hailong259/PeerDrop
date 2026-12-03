@@ -17,7 +17,7 @@ import {
   RESTART_COOLDOWN_MS,
   MAX_ICE_RESTARTS_PER_PC
 } from './connection-policy';
-import { inspectConnectionRoute } from './route-inspection';
+import { inspectConnectionRouteDetails } from './route-inspection';
 
 const defaultClock: ConnectionClock = {
   now: () => Date.now(),
@@ -110,25 +110,7 @@ export class PeerConnectionController {
         } catch (error) {
           const code = this.code(error);
           if (code === 'PEER_OFFLINE' || code === 'PEER_UNAVAILABLE') {
-            this.waitPeerConnect?.();
-            this.waitPeerConnect = this.options.signaling.on('SessionChanged', session => {
-              if (
-                session.sessionId !== this.options.session.sessionId ||
-                session.state !== 'paired'
-              )
-                return;
-              this.waitPeerConnect?.();
-              this.waitPeerConnect = undefined;
-              if (
-                this.state === 'negotiating' &&
-                !this.current &&
-                this.options.signaling.canSignal
-              ) {
-                void this.offer(false)
-                  .then(() => this.scheduleDirectDeadline())
-                  .catch(err => this.fail(this.code(err)));
-              }
-            });
+            this.waitAndSendInitialOffer();
             return;
           }
           throw error;
@@ -213,11 +195,38 @@ export class PeerConnectionController {
     if (!this.isCurrent(pc)) return;
     await pc.setLocalDescription(offer);
     if (!this.isCurrent(pc)) return;
-    await this.options.signaling.relaySdp({
-      sessionId: attempt.sessionId,
-      attemptId: attempt.attemptId,
-      type: 'offer',
-      sdp: pc.localDescription?.sdp ?? offer.sdp ?? ''
+    try {
+      await this.options.signaling.relaySdp({
+        sessionId: attempt.sessionId,
+        attemptId: attempt.attemptId,
+        type: 'offer',
+        sdp: pc.localDescription?.sdp ?? offer.sdp ?? ''
+      });
+    } catch (error) {
+      if (this.current === attempt) this.current = undefined;
+      throw error;
+    }
+  }
+  private waitAndSendInitialOffer() {
+    this.waitPeerConnect?.();
+    this.waitPeerConnect = this.options.signaling.on('SessionChanged', session => {
+      if (session.sessionId !== this.options.session.sessionId || session.state !== 'paired')
+        return;
+      this.waitPeerConnect?.();
+      this.waitPeerConnect = undefined;
+      if (this.state === 'negotiating' && !this.current && this.options.signaling.canSignal) {
+        this.setDeadline(INITIAL_ICE_TIMEOUT);
+        void this.offer(false)
+          .then(() => this.scheduleDirectDeadline())
+          .catch(err => {
+            const retryCode = this.code(err);
+            if (retryCode === 'PEER_OFFLINE' || retryCode === 'PEER_UNAVAILABLE') {
+              this.waitAndSendInitialOffer();
+              return;
+            }
+            this.fail(retryCode);
+          });
+      }
     });
   }
   private remoteAttempt(attempt: Attempt) {
@@ -420,12 +429,11 @@ export class PeerConnectionController {
         this.fail('ICE_FAILED');
         return;
       }
-      if (
-        this.inFlightRestart &&
-        this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
-        this.clock.now() - this.lastRestartAt >= RESTART_COOLDOWN_MS
-      ) {
+      if (this.inFlightRestart && this.restartCount < MAX_ICE_RESTARTS_PER_PC) {
+        const elapsed = this.clock.now() - this.lastRestartAt;
         this.inFlightRestart = false;
+        this.disconnected(elapsed >= RESTART_COOLDOWN_MS ? 0 : RESTART_COOLDOWN_MS - elapsed);
+        return;
       }
       this.disconnected();
     } else if (value === 'disconnected' || ice === 'disconnected') {
@@ -532,18 +540,17 @@ export class PeerConnectionController {
     this.upgrading = false;
     if (!saved || this.isTerminal() || !this.pc) return;
     this.configuration = saved;
-    this.pc.setConfiguration?.(saved);
+    try {
+      this.pc.setConfiguration?.(saved);
+    } catch {
+      // Preserve channel while letting recovery restart with saved TURN configuration
+    }
     const unhealthy =
       this.pc.iceConnectionState === 'failed' ||
       this.pc.connectionState === 'failed' ||
       this.pc.iceConnectionState === 'disconnected';
-    if (
-      reofferIfUnhealthy &&
-      unhealthy &&
-      this.channel?.readyState === 'open' &&
-      this.options.signaling.canSignal
-    ) {
-      void this.offer(true).catch(() => {});
+    if (reofferIfUnhealthy && unhealthy && this.channel?.readyState === 'open') {
+      this.disconnected(0);
     }
   }
   private async finishDirectRouteUpgrade() {
@@ -555,13 +562,12 @@ export class PeerConnectionController {
       this.upgrading = false;
       return;
     }
-    const iceFailed =
-      pc.iceConnectionState === 'failed' ||
-      pc.connectionState === 'failed' ||
-      pc.iceConnectionState === 'disconnected';
-    const route = await inspectConnectionRoute(pc);
+    const iceConnected =
+      pc.connectionState === 'connected' &&
+      (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed');
+    const { route, hasSelectedPair } = await inspectConnectionRouteDetails(pc);
     if (!this.upgrading || this.pc !== pc || this.isTerminal()) return;
-    if (route === 'TURN' || iceFailed) {
+    if (!iceConnected || !hasSelectedPair || route === 'TURN') {
       this.revertDirectProbe(true);
       return;
     }
@@ -741,6 +747,30 @@ export class PeerConnectionController {
       this.directDeadline = undefined;
     }
   }
+  private applyTurnServersToPc(servers: RTCIceServer[]): boolean {
+    this.turnAvailable = true;
+    this.icePhase = 'turn-fallback';
+    this.configuration = {
+      ...this.configuration,
+      iceServers: directIceServers(servers, true)
+    };
+    let recreated = false;
+    if (this.pc) {
+      try {
+        this.pc.setConfiguration?.(this.configuration);
+      } catch {
+        if (!this.opened) {
+          const oldPc = this.pc;
+          this.pc = undefined;
+          this.channel = undefined;
+          oldPc.close();
+          this.ensurePc();
+          recreated = true;
+        }
+      }
+    }
+    return recreated;
+  }
   private ensureTurnServersLoaded(): Promise<void> {
     if (
       !this.options.allowTurn ||
@@ -758,13 +788,7 @@ export class PeerConnectionController {
           this.turnAvailable = false;
           return;
         }
-        this.turnAvailable = true;
-        this.icePhase = 'turn-fallback';
-        this.configuration = {
-          ...this.configuration,
-          iceServers: directIceServers(raw, true)
-        };
-        this.pc?.setConfiguration?.(this.configuration);
+        this.applyTurnServersToPc(raw);
       } catch {
         // Keep current STUN-only configuration if refresh fails transiently.
       } finally {
@@ -779,7 +803,13 @@ export class PeerConnectionController {
     this.escalating = true;
     this.clearDirectDeadline();
     try {
-      const raw = await this.options.refreshIceServers();
+      let raw: RTCIceServer[];
+      try {
+        raw = await this.options.refreshIceServers();
+      } catch {
+        if (!this.opened && !this.isTerminal() && iceAlreadyFailed) this.fail('ICE_FAILED');
+        return;
+      }
       if (this.opened || this.isTerminal() || !this.options.signaling.canSignal) {
         return;
       }
@@ -788,37 +818,13 @@ export class PeerConnectionController {
         if (iceAlreadyFailed) this.fail('ICE_FAILED');
         return;
       }
-      this.turnAvailable = true;
-      this.icePhase = 'turn-fallback';
-      const pc = this.pc;
-      if (!pc) return;
-      this.configuration = {
-        ...this.configuration,
-        iceServers: directIceServers(raw, true)
-      };
-      let recreatePc = false;
-      try {
-        pc.setConfiguration?.(this.configuration);
-      } catch {
-        recreatePc = true;
-      }
-      if (recreatePc) {
-        const oldPc = this.pc;
-        this.pc = undefined;
-        this.channel = undefined;
-        oldPc?.close();
-        this.ensurePc();
-      }
+      if (!this.pc) return;
+      const recreated = this.applyTurnServersToPc(raw);
       this.setDeadline(TURN_ICE_TIMEOUT);
-      await this.offer(!recreatePc);
+      await this.offer(!recreated);
     } catch (error) {
       if (!this.opened && !this.isTerminal()) {
-        if (iceAlreadyFailed) {
-          this.fail('ICE_FAILED');
-        } else {
-          const code = this.code(error);
-          if (code !== 'CONNECTION_ERROR') this.fail(code);
-        }
+        this.fail(iceAlreadyFailed ? 'ICE_FAILED' : this.code(error));
       }
     } finally {
       this.escalating = false;

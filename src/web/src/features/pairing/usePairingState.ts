@@ -113,12 +113,9 @@ export function usePairingState({
 
   const scheduleRenew = useCallback(
     (expiresAt: string) => {
-      const arm = (targetExpiresAt: string) => {
+      const scheduleAfter = (delay: number) => {
         clearRenewTimer();
         if (!mountedRef.current || typeof api.renew !== 'function') return;
-        const remainingMs = Date.parse(targetExpiresAt) - Date.now();
-        if (!Number.isFinite(remainingMs) || remainingMs <= 60_000) return;
-        const delay = Math.min(21_600_000, Math.max(60_000, Math.floor(remainingMs * 0.75)));
         renewTimerRef.current = setTimeout(() => {
           renewTimerRef.current = undefined;
           if (!mountedRef.current) return;
@@ -127,8 +124,23 @@ export function usePairingState({
             .then(next => {
               if (mountedRef.current) arm(next.expiresAt);
             })
-            .catch(() => {});
+            .catch(failure => {
+              const code = errorCodeOf(failure);
+              if (code === 'UNAUTHENTICATED') {
+                dispatch({ type: 'BOOTSTRAP_FAILED', error: code });
+                return;
+              }
+              if (mountedRef.current) scheduleAfter(60_000);
+            });
         }, delay);
+      };
+      const arm = (targetExpiresAt: string) => {
+        clearRenewTimer();
+        if (!mountedRef.current || typeof api.renew !== 'function') return;
+        const remainingMs = Date.parse(targetExpiresAt) - Date.now();
+        if (!Number.isFinite(remainingMs) || remainingMs <= 60_000) return;
+        const delay = Math.min(21_600_000, Math.max(60_000, Math.floor(remainingMs * 0.75)));
+        scheduleAfter(delay);
       };
       arm(expiresAt);
     },

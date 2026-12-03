@@ -68,6 +68,20 @@ public sealed class TurnOptionsValidationTests
         Assert.True(result.Failed);
     }
 
+    [Theory]
+    [InlineData("bad server.example.com")]
+    [InlineData("user@turn.example.com")]
+    public void Production_rejects_turn_server_with_whitespace_or_at_sign(string server)
+    {
+        var validator = new TurnOptionsValidator(new FakeHostEnvironment("Production"));
+        var result = validator.Validate(Options.DefaultName, new TurnOptions
+        {
+            Server = server,
+            Secret = new string('a', 32)
+        });
+        Assert.True(result.Failed);
+    }
+
     [Fact]
     public void Production_rejects_enable_tls_without_tls_port()
     {
@@ -169,5 +183,21 @@ public sealed class TurnProductionSecurityTests
         Assert.Contains("turn:turn.example.com:13478?transport=udp", urls);
         Assert.Contains("turn:turn.example.com:13478?transport=tcp", urls);
         Assert.Contains("turns:turn.example.com:5349?transport=tcp", urls);
+    }
+
+    [Fact]
+    public async Task Turn_credentials_trims_server_whitespace()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        app.ConfigurationOverrides["PeerDrop:Turn:Server"] = " turn.example.com ";
+        app.ConfigurationOverrides["PeerDrop:Turn:Secret"] = "0123456789abcdef0123456789abcdef";
+
+        var actor = await app.CreateActorAsync();
+        using var response = await actor.Client.GetAsync("/api/turn-credentials", Token);
+        response.EnsureSuccessStatusCode();
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+        var urls = body.GetProperty("urls").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains("turn:turn.example.com:3478?transport=udp", urls);
     }
 }

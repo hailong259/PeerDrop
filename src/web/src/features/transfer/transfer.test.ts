@@ -592,6 +592,10 @@ it('invokes_onKeepaliveTimeout_instead_of_closing_channel_when_provided', async 
     await vi.advanceTimersByTimeAsync(45_000);
     expect(onTimeout).toHaveBeenCalledOnce();
     expect(a.readyState).toBe('open');
+
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(onTimeout).toHaveBeenCalledTimes(2);
+    expect(a.readyState).toBe('open');
   } finally {
     ctrlA.dispose();
     ctrlB.dispose();

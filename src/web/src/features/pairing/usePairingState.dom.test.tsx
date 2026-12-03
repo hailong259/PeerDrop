@@ -195,4 +195,41 @@ describe('pairingReducer and usePairingState resilience', () => {
     expect(future.api.renew).toHaveBeenCalledOnce();
     futureHook.unmount();
   });
+
+  it('retries proactive renew after 60s on transient error instead of stopping future renewals', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-03T12:00:00Z'));
+
+    const h = makeHarness({ expiresAt: new Date(Date.now() + 1_000_000).toISOString() });
+    const { ApiError } = await import('./session-client');
+    h.api.renew.mockRejectedValueOnce(new ApiError('NETWORK_ERROR', 0)).mockResolvedValueOnce({
+      actorId: 'actor-1',
+      csrfToken: 'csrf-3',
+      expiresAt: new Date(Date.now() + 2_000_000).toISOString()
+    });
+
+    const { unmount } = renderHook(() =>
+      usePairingState({
+        api: h.api as unknown as SessionClient,
+        signaling: h.signaling as unknown as SignalingClient,
+        defaultDeviceLabel: 'My Device',
+        label: 'My Device'
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(750_000);
+    });
+    expect(h.api.renew).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(h.api.renew).toHaveBeenCalledTimes(2);
+    unmount();
+  });
 });

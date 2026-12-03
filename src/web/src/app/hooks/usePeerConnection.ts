@@ -50,7 +50,6 @@ export function usePeerConnection({
   const generation = useRef(0);
   const activeChannel = useRef<{ channel: RTCDataChannel; epoch: string } | null>(null);
   const isConnecting = useRef(false);
-  const pendingReconnect = useRef(false);
   const peerRetryCountRef = useRef(0);
   const upgradeProbeCount = useRef(0);
   const lastUpgradeProbeAt = useRef(0);
@@ -150,7 +149,6 @@ export function usePeerConnection({
 
   const closeConnection = useCallback((cancelActive = false) => {
     isConnecting.current = false;
-    pendingReconnect.current = false;
     upgradeProbeCount.current = 0;
     lastUpgradeProbeAt.current = 0;
     onBeforeCloseRef.current?.(cancelActive);
@@ -200,7 +198,6 @@ export function usePeerConnection({
           return;
         }
         isConnecting.current = true;
-        pendingReconnect.current = false;
         void (async () => {
           try {
             const [{ PeerConnectionController }, configuration] = await Promise.all([
@@ -272,14 +269,6 @@ export function usePeerConnection({
           } finally {
             if (ticket === generation.current) {
               isConnecting.current = false;
-              if (pendingReconnect.current) {
-                pendingReconnect.current = false;
-                const latest = currentPair.current;
-                const channelOpen = activeChannel.current?.channel.readyState === 'open';
-                if (latest && latest.session.state === 'paired' && !channelOpen) {
-                  launch(latest.session, latest.actorId);
-                }
-              }
             }
           }
         })();
@@ -320,23 +309,26 @@ export function usePeerConnection({
       onPairChange({ session, actorId });
       if (session.state !== 'paired') return;
       const key = `${session.sessionId}:${actorId}`;
+      const isOwner = actorId === session.ownerId;
       if (cohort.current === key) {
-        if (!isReconnect) return;
-        if (isConnecting.current) {
-          pendingReconnect.current = true;
-          return;
-        }
+        if (!isReconnect || isConnecting.current) return;
         const currentState = controller.current?.connectionState;
-        if (currentState === 'recovering') return;
+        if (currentState === 'negotiating' || currentState === 'recovering') return;
         const channelOpen = activeChannel.current?.channel.readyState === 'open';
         if (channelOpen && currentState !== 'failed' && currentState !== 'closed') {
+          if (!isOwner) return;
           const probe = probeChannelRef.current;
           if (!probe) return;
           const ticket = generation.current;
+          const probeCtrl = controller.current;
+          const probeEpoch = activeChannel.current?.epoch;
           void probe().then(alive => {
             if (
               !alive &&
               ticket === generation.current &&
+              controller.current === probeCtrl &&
+              activeChannel.current?.epoch === probeEpoch &&
+              controller.current?.connectionState === 'connected' &&
               currentPair.current?.session.sessionId === session.sessionId
             ) {
               startPeerConnection(session, actorId);

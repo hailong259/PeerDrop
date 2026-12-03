@@ -56,7 +56,11 @@ export class SignalingClient {
     this.unsubscribeRenew = api.onRenewed(async () => {
       this.rotatedDuringRenew = false;
       await this.stop();
-      await this.start();
+      try {
+        await this.start();
+      } catch {
+        if (this.canAutoReconnect()) this.scheduleReconnect();
+      }
     });
     this.unsubscribeRenewFailed =
       api.onRenewalFailed?.(() => {
