@@ -95,6 +95,24 @@ it('relay_candidate_is_flagged_as_scope_violation', async () => {
   );
   expect(result.scopeViolation).toBe(true);
 });
+it('relay_candidate_is_not_scope_violation_when_allowTurn_is_true', async () => {
+  const result = await readConnectionDiagnostics(
+    pc([
+      {
+        id: 'pair',
+        type: 'candidate-pair',
+        state: 'succeeded',
+        nominated: true,
+        localCandidateId: 'local',
+        remoteCandidateId: 'remote'
+      },
+      { id: 'local', candidateType: 'relay' },
+      { id: 'remote', candidateType: 'host' }
+    ]),
+    true
+  );
+  expect(result.scopeViolation).toBe(false);
+});
 it('diagnostic_export_excludes_credentials_codes_sdp_ice_and_filenames', () => {
   expect(
     redactDiagnostics({

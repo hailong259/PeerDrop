@@ -131,20 +131,6 @@ function sharesRouterAddress(
   return false;
 }
 
-function hasSucceededLanPair(stats: RTCStatsReport): boolean {
-  for (const report of stats.values()) {
-    if (report.type === 'candidate-pair') {
-      const pair = report as CandidatePairStats;
-      if (pair.state === 'succeeded') {
-        const localCand = asCandidate(stats.get(pair.localCandidateId));
-        const remoteCand = asCandidate(stats.get(pair.remoteCandidateId));
-        if (isLanCandidatePair(localCand, remoteCand)) return true;
-      }
-    }
-  }
-  return false;
-}
-
 function findSelectedPair(stats: RTCStatsReport): CandidatePairStats | null {
   let selectedByField: CandidatePairStats | null = null;
   let nominatedSucceeded: CandidatePairStats | null = null;
@@ -188,8 +174,7 @@ export async function inspectConnectionRoute(pc: RTCPeerConnection): Promise<Con
     }
     if (
       isLanCandidatePair(localCand, remoteCand) ||
-      sharesRouterAddress(stats, localCand, remoteCand) ||
-      hasSucceededLanPair(stats)
+      sharesRouterAddress(stats, localCand, remoteCand)
     ) {
       return 'LAN';
     }

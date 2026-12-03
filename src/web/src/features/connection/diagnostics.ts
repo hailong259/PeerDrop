@@ -34,7 +34,8 @@ const choice = (value: unknown, values: readonly string[]) =>
 const nonnegative = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 export async function readConnectionDiagnostics(
-  pc: RTCPeerConnection
+  pc: RTCPeerConnection,
+  allowTurn = false
 ): Promise<ConnectionDiagnostics> {
   const result: ConnectionDiagnostics = {
     connectionState: choice(pc.connectionState, connectionStates) ?? 'unknown',
@@ -65,7 +66,8 @@ export async function readConnectionDiagnostics(
     result.protocol = choice(local?.protocol, protocols) ?? choice(remote?.protocol, protocols);
     result.rttSeconds = nonnegative(pair.currentRoundTripTime) ? pair.currentRoundTripTime : null;
     result.scopeViolation =
-      result.localCandidateType === 'relay' || result.remoteCandidateType === 'relay';
+      !allowTurn &&
+      (result.localCandidateType === 'relay' || result.remoteCandidateType === 'relay');
   } catch {
     /* Missing/closed stats remain unknown; never export a raw RTC report. */
   }

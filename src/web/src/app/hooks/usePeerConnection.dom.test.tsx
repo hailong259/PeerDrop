@@ -17,6 +17,7 @@ const ctrlMocks = vi.hoisted(() => ({
     peerConnection: RTCPeerConnection | null;
     connect: ReturnType<typeof vi.fn>;
     restartIce: ReturnType<typeof vi.fn>;
+    probeDirectRouteUpgrade: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
   }>
 }));
@@ -27,6 +28,7 @@ vi.mock('../../features/connection/peer-connection', () => ({
     peerConnection: RTCPeerConnection | null = null;
     connect = vi.fn(async () => {});
     restartIce = vi.fn(async () => {});
+    probeDirectRouteUpgrade = vi.fn(async () => {});
     close = vi.fn();
     constructor(
       public options: {
@@ -263,6 +265,67 @@ describe('usePeerConnection resilience & route selection (DOM)', () => {
       { urls: ['turn:t.invalid:3478'], username: 'u', credential: 'c' }
     ]);
     await waitFor(() => expect(result.current.turnConfigured).toBe(true));
+    unmount();
+  });
+
+  it('skips probeDirectRouteUpgrade while transferring and probes when idle after network recovery', async () => {
+    const api = makeApi(true);
+    const signaling = makeSignaling();
+    const transferring = { current: true };
+    const turnStats = new Map<string, Record<string, unknown>>([
+      ['t', { type: 'transport', selectedCandidatePairId: 'p1' }],
+      [
+        'p1',
+        {
+          type: 'candidate-pair',
+          state: 'succeeded',
+          localCandidateId: 'l1',
+          remoteCandidateId: 'r1'
+        }
+      ],
+      ['l1', { type: 'local-candidate', candidateType: 'relay' }],
+      ['r1', { type: 'remote-candidate', candidateType: 'srflx' }]
+    ]);
+
+    const { result, unmount } = renderHook(() =>
+      usePeerConnection({
+        api,
+        signaling,
+        pair: { session, actorId: 'owner-1' },
+        canOffer: true,
+        onPairChange: () => {},
+        isTransferring: () => transferring.current
+      })
+    );
+
+    act(() => {
+      result.current.sessionChanged(session, 'owner-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+
+    const ctrl = ctrlMocks.instances[0]!;
+    ctrl.peerConnection = {
+      getStats: vi.fn(async () => turnStats)
+    } as unknown as RTCPeerConnection;
+    const channel = { readyState: 'open', close: vi.fn() } as unknown as RTCDataChannel;
+    act(() => {
+      ctrl.connectionState = 'connected';
+      ctrl.options.onState('connected');
+      ctrl.options.onChannel(channel, 'epoch-1');
+    });
+
+    await waitFor(() => expect(result.current.routeType).toBe('TURN'));
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await act(async () => {});
+    expect(ctrl.probeDirectRouteUpgrade).not.toHaveBeenCalled();
+
+    transferring.current = false;
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await waitFor(() => expect(ctrl.probeDirectRouteUpgrade).toHaveBeenCalledOnce());
     unmount();
   });
 });

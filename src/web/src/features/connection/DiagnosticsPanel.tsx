@@ -13,11 +13,19 @@ interface Props {
   pc: RTCPeerConnection | null;
   transfer: TransferController | null;
   progress: TransferProgress | null;
+  allowTurn?: boolean;
   summaryLabel?: string;
   className?: string;
 }
 
-export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, className }: Props) {
+export function DiagnosticsPanel({
+  pc,
+  transfer,
+  progress,
+  allowTurn = false,
+  summaryLabel,
+  className
+}: Props) {
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const [statsState, setStatsState] = useState<{
@@ -45,7 +53,7 @@ export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, classNa
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
-      const value = pc ? await readConnectionDiagnostics(pc) : null;
+      const value = pc ? await readConnectionDiagnostics(pc, allowTurn) : null;
       if (stopped) return;
       setStatsState({ pc, value });
       setStageDuration({
@@ -59,14 +67,14 @@ export function DiagnosticsPanel({ pc, transfer, progress, summaryLabel, classNa
       stopped = true;
       clearTimeout(timer);
     };
-  }, [pc, open, stageKey]);
+  }, [pc, open, stageKey, allowTurn]);
 
   const stats = open && statsState?.pc === pc ? statsState.value : null;
   const stageDurationSec = open && stageDuration.key === stageKey ? stageDuration.seconds : 0;
 
   async function download(): Promise<void> {
     const value = redactDiagnostics({
-      ...(pc ? await readConnectionDiagnostics(pc) : {}),
+      ...(pc ? await readConnectionDiagnostics(pc, allowTurn) : {}),
       stage: progress?.stage ?? 'idle',
       bytesQueued: progress?.bytesQueued ?? 0,
       bytesReceived: progress?.bytesReceived ?? 0,

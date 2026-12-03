@@ -32,6 +32,7 @@ interface UsePeerConnectionOptions {
   onPairChange: (pair: PairState | null) => void;
   onBeforeClose?: (cancelActive: boolean) => void;
   probeChannel?: () => Promise<boolean>;
+  isTransferring?: () => boolean;
 }
 
 export function usePeerConnection({
@@ -41,7 +42,8 @@ export function usePeerConnection({
   canOffer,
   onPairChange,
   onBeforeClose,
-  probeChannel
+  probeChannel,
+  isTransferring
 }: UsePeerConnectionOptions) {
   const controller = useRef<PeerConnectionController | null>(null);
   const cohort = useRef('');
@@ -50,10 +52,13 @@ export function usePeerConnection({
   const isConnecting = useRef(false);
   const pendingReconnect = useRef(false);
   const peerRetryCountRef = useRef(0);
+  const upgradeProbeCount = useRef(0);
+  const lastUpgradeProbeAt = useRef(0);
 
   const currentPair = useRef(pair);
   const onBeforeCloseRef = useRef(onBeforeClose);
   const probeChannelRef = useRef(probeChannel);
+  const isTransferringRef = useRef(isTransferring);
 
   const [transport, setTransport] = useState<ActiveTransport | null>(null);
   const [peerConnection, setPeerConnection] = useState<RTCPeerConnection | null>(null);
@@ -79,6 +84,10 @@ export function usePeerConnection({
   }, [probeChannel]);
 
   useEffect(() => {
+    isTransferringRef.current = isTransferring;
+  }, [isTransferring]);
+
+  useEffect(() => {
     currentRoute.current = routeType;
   }, [routeType]);
 
@@ -94,24 +103,56 @@ export function usePeerConnection({
       return;
     }
     let active = true;
-    const check = async () => {
+    const check = async (fromNetworkEvent = false) => {
       if (!controller.current?.peerConnection) return;
       const type = await inspectConnectionRoute(controller.current.peerConnection);
-      if (active) setRouteType(type);
+      if (!active) return;
+      setRouteType(type);
+      if (type === 'TURN') {
+        if (fromNetworkEvent) {
+          lastUpgradeProbeAt.current = 0;
+        } else if (lastUpgradeProbeAt.current === 0) {
+          lastUpgradeProbeAt.current = Date.now();
+          return;
+        }
+        if (
+          !isTransferringRef.current?.() &&
+          currentPair.current?.actorId === currentPair.current?.session.ownerId &&
+          upgradeProbeCount.current < 2 &&
+          Date.now() - lastUpgradeProbeAt.current >= 60_000
+        ) {
+          upgradeProbeCount.current++;
+          lastUpgradeProbeAt.current = Date.now();
+          void controller.current?.probeDirectRouteUpgrade?.();
+        }
+      }
     };
-    void check();
+    void check(false);
     const interval = setInterval(() => {
-      void check();
+      void check(false);
     }, 3000);
+    const onNetwork = () => {
+      void check(true);
+    };
+    window.addEventListener('online', onNetwork);
+    const netInfo =
+      typeof navigator !== 'undefined'
+        ? (Reflect.get(navigator, 'connection') as EventTarget | undefined)
+        : undefined;
+    netInfo?.addEventListener?.('change', onNetwork);
     return () => {
       active = false;
       clearInterval(interval);
+      window.removeEventListener('online', onNetwork);
+      netInfo?.removeEventListener?.('change', onNetwork);
     };
   }, [connection.state]);
 
   const closeConnection = useCallback((cancelActive = false) => {
     isConnecting.current = false;
     pendingReconnect.current = false;
+    upgradeProbeCount.current = 0;
+    lastUpgradeProbeAt.current = 0;
     onBeforeCloseRef.current?.(cancelActive);
     setTransport(null);
     setPeerConnection(null);

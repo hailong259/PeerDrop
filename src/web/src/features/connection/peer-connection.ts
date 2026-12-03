@@ -6,6 +6,7 @@ import {
   containsRelay,
   containsSrflx,
   hasTurnServer,
+  stripTurnServers,
   INITIAL_ICE_TIMEOUT,
   DIRECT_ICE_TIMEOUT,
   TURN_ICE_TIMEOUT,
@@ -16,6 +17,7 @@ import {
   RESTART_COOLDOWN_MS,
   MAX_ICE_RESTARTS_PER_PC
 } from './connection-policy';
+import { inspectConnectionRoute } from './route-inspection';
 
 const defaultClock: ConnectionClock = {
   now: () => Date.now(),
@@ -50,6 +52,9 @@ export class PeerConnectionController {
   private turnAvailable?: boolean;
   private escalating = false;
   private turnLoadPromise?: Promise<void>;
+  private upgradeTimer?: unknown;
+  private upgrading = false;
+  private savedTurnConfig?: RTCConfiguration;
   private restartCount = 0;
   private lastRestartAt = 0;
   private inFlightRestart = false;
@@ -396,6 +401,10 @@ export class PeerConnectionController {
       return;
     }
     if (value === 'failed' || ice === 'failed') {
+      if (this.upgrading) {
+        this.revertDirectProbe(true);
+        return;
+      }
       if (!this.opened) {
         if (
           this.owner &&
@@ -419,7 +428,13 @@ export class PeerConnectionController {
         this.inFlightRestart = false;
       }
       this.disconnected();
-    } else if (value === 'disconnected' || ice === 'disconnected') this.disconnected();
+    } else if (value === 'disconnected' || ice === 'disconnected') {
+      if (this.upgrading) {
+        this.revertDirectProbe(true);
+        return;
+      }
+      this.disconnected();
+    }
   }
   private disconnected(graceDelay = DISCONNECT_GRACE) {
     if (
@@ -471,6 +486,88 @@ export class PeerConnectionController {
         });
       }
     }, graceDelay);
+  }
+  async probeDirectRouteUpgrade(): Promise<void> {
+    if (
+      !this.owner ||
+      !this.opened ||
+      this.state !== 'connected' ||
+      this.isTerminal() ||
+      !this.options.signaling.canSignal ||
+      this.inFlightRestart ||
+      this.upgrading
+    ) {
+      return;
+    }
+    const pc = this.pc;
+    if (!pc) return;
+    const previousServers = this.configuration.iceServers ?? [];
+    if (!hasTurnServer(previousServers)) return;
+    const directServers = stripTurnServers(previousServers);
+    if (!directServers.length) return;
+    this.savedTurnConfig = this.configuration;
+    this.upgrading = true;
+    try {
+      this.configuration = { ...this.configuration, iceServers: directServers };
+      pc.setConfiguration?.(this.configuration);
+      this.upgradeTimer = this.clock.setTimeout(() => {
+        this.upgradeTimer = undefined;
+        void this.finishDirectRouteUpgrade();
+      }, DIRECT_ICE_TIMEOUT);
+      await this.offer(true);
+    } catch {
+      this.revertDirectProbe(false);
+    }
+  }
+  private clearUpgradeTimer() {
+    if (this.upgradeTimer !== undefined) {
+      this.clock.clearTimeout(this.upgradeTimer);
+      this.upgradeTimer = undefined;
+    }
+  }
+  private revertDirectProbe(reofferIfUnhealthy = true) {
+    this.clearUpgradeTimer();
+    const saved = this.savedTurnConfig;
+    this.savedTurnConfig = undefined;
+    this.upgrading = false;
+    if (!saved || this.isTerminal() || !this.pc) return;
+    this.configuration = saved;
+    this.pc.setConfiguration?.(saved);
+    const unhealthy =
+      this.pc.iceConnectionState === 'failed' ||
+      this.pc.connectionState === 'failed' ||
+      this.pc.iceConnectionState === 'disconnected';
+    if (
+      reofferIfUnhealthy &&
+      unhealthy &&
+      this.channel?.readyState === 'open' &&
+      this.options.signaling.canSignal
+    ) {
+      void this.offer(true).catch(() => {});
+    }
+  }
+  private async finishDirectRouteUpgrade() {
+    if (!this.upgrading) return;
+    const pc = this.pc;
+    if (!pc || this.isTerminal()) {
+      this.clearUpgradeTimer();
+      this.savedTurnConfig = undefined;
+      this.upgrading = false;
+      return;
+    }
+    const iceFailed =
+      pc.iceConnectionState === 'failed' ||
+      pc.connectionState === 'failed' ||
+      pc.iceConnectionState === 'disconnected';
+    const route = await inspectConnectionRoute(pc);
+    if (!this.upgrading || this.pc !== pc || this.isTerminal()) return;
+    if (route === 'TURN' || iceFailed) {
+      this.revertDirectProbe(true);
+      return;
+    }
+    this.clearUpgradeTimer();
+    this.savedTurnConfig = undefined;
+    this.upgrading = false;
   }
   async restartIce() {
     if (!this.owner) throw new ApiError('OWNER_REQUIRED', 403);
@@ -752,6 +849,9 @@ export class PeerConnectionController {
   private fail(reason: string) {
     if (this.state === 'closed' || this.state === 'failed') return;
     this.clearTimers();
+    this.clearUpgradeTimer();
+    this.upgrading = false;
+    this.savedTurnConfig = undefined;
     this.setState('failed', reason);
     if (this.channel?.readyState !== 'open') {
       this.channel?.close();
@@ -769,10 +869,13 @@ export class PeerConnectionController {
     this.epoch = undefined;
     this.candidates = [];
     this.clearSrflxTimer();
+    this.clearUpgradeTimer();
     this.endSent = false;
     this.remoteReady = false;
     this.opened = false;
     this.escalating = false;
+    this.upgrading = false;
+    this.savedTurnConfig = undefined;
     this.turnLoadPromise = undefined;
     this.icePhase = hasTurnServer(this.configuration.iceServers ?? []) ? 'turn-fallback' : 'direct';
     this.restartCount = 0;
@@ -783,6 +886,7 @@ export class PeerConnectionController {
     if (this.state === 'closed') return;
     this.setState('closed', reason);
     this.clearTimers();
+    this.clearUpgradeTimer();
     this.unsubscribers.forEach(unsubscribe => unsubscribe());
     this.unsubscribers = [];
     this.networkUnsubscribers.forEach(unsubscribe => unsubscribe());

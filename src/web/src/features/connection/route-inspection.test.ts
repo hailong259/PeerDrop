@@ -279,7 +279,7 @@ describe('route-inspection & ICE policy', () => {
     ).toBe('LAN');
   });
 
-  it('inspectConnectionRoute_detects_LAN_when_another_succeeded_lan_pair_exists_in_stats', async () => {
+  it('inspectConnectionRoute_reports_P2P_when_selected_pair_is_srflx_even_if_another_lan_pair_succeeded', async () => {
     const stats = new Map<string, Record<string, unknown>>([
       ['transport', { type: 'transport', selectedCandidatePairId: 'srflxPair' }],
       [
@@ -312,7 +312,7 @@ describe('route-inspection & ICE policy', () => {
     ]);
     expect(
       await inspectConnectionRoute({ getStats: async () => stats } as unknown as RTCPeerConnection)
-    ).toBe('LAN');
+    ).toBe('P2P');
   });
 
   it('inspectConnectionRoute_uses_low_lan_rtt_as_signal_without_false_positive_on_wan_rtt', async () => {

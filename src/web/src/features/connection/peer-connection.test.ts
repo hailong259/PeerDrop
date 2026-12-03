@@ -699,4 +699,61 @@ describe('direct-first ICE, local head start, and deferred TURN fallback', () =>
       })
     ).rejects.toMatchObject({ code: 'RELAY_NOT_ALLOWED' });
   });
+
+  it('probeDirectRouteUpgrade_reconfigures_direct_servers_and_keeps_channel_open_if_upgrade_fails', async () => {
+    const fullServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    const signaling = new SignalBoundary();
+    const turnStats = new Map<string, Record<string, unknown>>([
+      ['t', { type: 'transport', selectedCandidatePairId: 'p1' }],
+      [
+        'p1',
+        {
+          type: 'candidate-pair',
+          state: 'succeeded',
+          localCandidateId: 'l1',
+          remoteCandidateId: 'r1'
+        }
+      ],
+      ['l1', { type: 'local-candidate', candidateType: 'relay' }],
+      ['r1', { type: 'remote-candidate', candidateType: 'srflx' }]
+    ]);
+    const rtc = Object.assign(new RtcBoundary(), {
+      getStats: vi.fn(async () => turnStats)
+    });
+    const failures: string[] = [];
+    const controller = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: fullServers,
+      allowTurn: true,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: (state, reason) => {
+        if (state === 'failed' && reason) failures.push(reason);
+      },
+      onChannel: () => {}
+    });
+
+    await controller.connect();
+    rtc.channel.open();
+    rtc.iceConnectionState = 'connected';
+    rtc.state('connected');
+
+    await controller.probeDirectRouteUpgrade();
+    expect(rtc.setConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ iceServers: [{ urls: ['stun:example.invalid:3478'] }] })
+    );
+    expect(rtc.restartIce).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT);
+    await Promise.resolve();
+    expect(rtc.setConfiguration).toHaveBeenLastCalledWith(
+      expect.objectContaining({ iceServers: fullServers })
+    );
+    expect(rtc.channel.close).not.toHaveBeenCalled();
+    expect(failures).toEqual([]);
+    expect(controller.connectionState).toBe('connected');
+  });
 });
