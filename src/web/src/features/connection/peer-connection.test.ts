@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../pairing/session-client';
 import { PeerConnectionController } from './peer-connection';
+import {
+  DIRECT_ICE_TIMEOUT,
+  INITIAL_ICE_TIMEOUT,
+  LOCAL_HEAD_START_MS,
+  TURN_ICE_TIMEOUT
+} from './connection-policy';
 import type { PeerConnectionOptions, ConnectionState } from './connection-types';
 import type { SignalingEvents } from '../pairing/signalr-client';
 import type { Attempt, IceEnvelope } from '../pairing/session-types';
@@ -29,7 +35,7 @@ class SignalBoundary {
         : 'e5d573d2-5210-4d01-82d9-80858ca6a3de'
   }));
   relaySdp = vi.fn(async () => {});
-  relayIce = vi.fn(async () => {});
+  relayIce = vi.fn(async (_envelope: IceEnvelope) => {});
   on<K extends keyof SignalingEvents>(key: K, callback: (value: SignalingEvents[K]) => void) {
     const fn = (event: Event) => callback((event as CustomEvent).detail);
     this.target.addEventListener(key, fn);
@@ -512,5 +518,185 @@ describe('direct connection policy', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('direct-first ICE, local head start, and deferred TURN fallback', () => {
+  function directFirstFixture(
+    guest = false,
+    refreshIceServers: () => Promise<RTCIceServer[]> = vi.fn(async () => [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ])
+  ) {
+    const signaling = new SignalBoundary();
+    const rtc = new RtcBoundary();
+    const states: ConnectionState[] = [];
+    const failures: string[] = [];
+    const options: PeerConnectionOptions = {
+      signaling,
+      session: { ...session, actorId: guest ? 'guest' : 'owner' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      allowTurn: true,
+      refreshIceServers,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: (state, reason) => {
+        states.push(state);
+        if (state === 'failed' && reason) failures.push(reason);
+      },
+      onChannel: () => {}
+    };
+    const controller = new PeerConnectionController(options);
+    return { signaling, rtc, states, failures, refreshIceServers, options, controller };
+  }
+
+  it('defers_turn_fetch_until_DIRECT_ICE_TIMEOUT_and_skips_when_direct_connects_early', async () => {
+    const f = directFirstFixture();
+    await f.controller.connect();
+    expect(f.refreshIceServers).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    f.rtc.channel.open();
+    f.rtc.iceConnectionState = 'connected';
+    f.rtc.state('connected');
+
+    await vi.advanceTimersByTimeAsync(INITIAL_ICE_TIMEOUT);
+    expect(f.refreshIceServers).not.toHaveBeenCalled();
+    expect(f.states.at(-1)).toBe('connected');
+  });
+
+  it('escalates_to_turn_fallback_after_7s_when_direct_stalls_and_turn_servers_exist', async () => {
+    const turnServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478?transport=udp'], username: 'u1', credential: 'c1' }
+    ];
+    const refreshIceServers = vi.fn(async () => turnServers);
+    const f = directFirstFixture(false, refreshIceServers);
+    await f.controller.connect();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(1);
+    expect(refreshIceServers).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT - 1);
+    expect(refreshIceServers).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refreshIceServers).toHaveBeenCalledOnce();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(2);
+
+    expect(f.rtc.setConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ iceServers: turnServers })
+    );
+    expect(f.rtc.restartIce).toHaveBeenCalledOnce();
+
+    // Still negotiating within TURN_ICE_TIMEOUT (12s)
+    await vi.advanceTimersByTimeAsync(TURN_ICE_TIMEOUT - 1);
+    expect(f.states.at(-1)).toBe('negotiating');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.states.at(-1)).toBe('failed');
+    expect(f.failures).toEqual(['ICE_TIMEOUT']);
+  });
+
+  it('preserves_full_20s_INITIAL_ICE_TIMEOUT_when_refreshIceServers_returns_no_turn_servers', async () => {
+    const refreshIceServers = vi.fn(async () => [{ urls: ['stun:example.invalid:3478'] }]);
+    const f = directFirstFixture(false, refreshIceServers);
+    await f.controller.connect();
+
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT);
+    expect(refreshIceServers).toHaveBeenCalledOnce();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(1);
+    expect(f.rtc.restartIce).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(INITIAL_ICE_TIMEOUT - DIRECT_ICE_TIMEOUT - 1);
+    expect(f.states.at(-1)).toBe('negotiating');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.states.at(-1)).toBe('failed');
+    expect(f.failures).toEqual(['ICE_TIMEOUT']);
+  });
+
+  it('delays_srflx_candidates_250ms_behind_host_and_flushes_srflx_before_null_end_of_candidates', async () => {
+    const f = directFirstFixture();
+    await f.controller.connect();
+
+    const emitCand = (candStr: string | null) => {
+      f.rtc.dispatchEvent(
+        Object.assign(new Event('icecandidate'), {
+          candidate: candStr === null ? null : { candidate: candStr, sdpMid: '0', sdpMLineIndex: 0 }
+        })
+      );
+    };
+
+    emitCand('candidate:1 1 udp 2122260223 192.168.1.10 50000 typ host');
+    await Promise.resolve();
+    expect(f.signaling.relayIce).toHaveBeenCalledTimes(1);
+
+    emitCand('candidate:2 1 udp 1686052607 1.2.3.4 50001 typ srflx raddr 192.168.1.10 rport 50000');
+    await vi.advanceTimersByTimeAsync(LOCAL_HEAD_START_MS - 1);
+    expect(f.signaling.relayIce).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.signaling.relayIce).toHaveBeenCalledTimes(2);
+    expect(f.signaling.relayIce).toHaveBeenLastCalledWith(
+      expect.objectContaining({ candidate: expect.stringContaining('typ srflx') })
+    );
+
+    // Second batch: srflx arrives then null arrives early -> srflx flushes BEFORE null
+    f.signaling.relayIce.mockClear();
+    emitCand('candidate:3 1 udp 1686052607 1.2.3.4 50002 typ srflx raddr 192.168.1.10 rport 50002');
+    emitCand(null);
+    await Promise.resolve();
+    expect(f.signaling.relayIce.mock.calls.map(c => (c[0] as IceEnvelope).candidate)).toEqual([
+      'candidate:3 1 udp 1686052607 1.2.3.4 50002 typ srflx raddr 192.168.1.10 rport 50002',
+      null
+    ]);
+  });
+
+  it('guest_loads_turn_servers_before_createAnswer_when_allowTurn_true_and_attempt_escalates_or_relay_arrives', async () => {
+    const turnServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    let setConfigOrder = 0;
+    let createAnswerOrder = 0;
+    let seq = 0;
+    const f = directFirstFixture(true, async () => turnServers);
+    f.rtc.setConfiguration = vi.fn(() => {
+      setConfigOrder = ++seq;
+    });
+    f.rtc.createAnswer = vi.fn(async () => {
+      createAnswerOrder = ++seq;
+      return { type: 'answer', sdp: 'answer' } as RTCSessionDescriptionInit;
+    });
+
+    await f.controller.connect();
+    const attempt2: Attempt = {
+      sessionId: session.sessionId,
+      attemptId: 'e5d573d2-5210-4d01-82d9-80858ca6a3de',
+      generation: 2
+    };
+    f.signaling.emit('AttemptStarted', attempt2);
+    await f.controller.acceptSdp({
+      ...attempt2,
+      type: 'offer',
+      sdp: 'v=0\r\na=candidate:1 1 udp 1 9.9.9.9 3478 typ relay\r\n'
+    });
+
+    expect(setConfigOrder).toBeGreaterThan(0);
+    expect(createAnswerOrder).toBeGreaterThan(setConfigOrder);
+    expect(f.rtc.setConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ iceServers: turnServers })
+    );
+  });
+
+  it('guest_still_rejects_RELAY_NOT_ALLOWED_when_allowTurn_false', async () => {
+    const f = fixture(true);
+    await f.controller.connect();
+    f.signaling.emit('AttemptStarted', attempt);
+    await expect(
+      f.controller.acceptSdp({
+        ...attempt,
+        type: 'offer',
+        sdp: 'a=candidate:1 1 UDP 1 1.2.3.4 1234 typ relay'
+      })
+    ).rejects.toMatchObject({ code: 'RELAY_NOT_ALLOWED' });
   });
 });

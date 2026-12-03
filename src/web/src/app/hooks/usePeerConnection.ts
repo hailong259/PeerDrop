@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { candidateFaultBoundary } from '../../features/connection/connection-signaling';
+import { hasTurnServer } from '../../features/connection/connection-policy';
 import type { ConnectionState } from '../../features/connection/connection-types';
 import type { PeerConnectionController } from '../../features/connection/peer-connection';
 import {
@@ -62,6 +63,7 @@ export function usePeerConnection({
     reason?: string;
   }>({ state: 'idle' });
   const [routeType, setRouteType] = useState<ConnectionRouteType>('P2P');
+  const [turnConfigured, setTurnConfigured] = useState(false);
   const currentRoute = useRef<ConnectionRouteType>('P2P');
 
   useEffect(() => {
@@ -162,9 +164,10 @@ export function usePeerConnection({
           try {
             const [{ PeerConnectionController }, configuration] = await Promise.all([
               import('../../features/connection/peer-connection'),
-              api.connectionConfig(true)
+              api.connectionConfig(false)
             ]);
             if (ticket !== generation.current) return;
+            setTurnConfigured(hasTurnServer(configuration.iceServers));
             const faults = getTestFaults();
             const activeSignaling = faults?.dropCandidates
               ? candidateFaultBoundary(signaling)
@@ -174,7 +177,13 @@ export function usePeerConnection({
               session: { ...targetSession, actorId: targetActorId },
               iceServers: configuration.iceServers,
               allowTurn: true,
-              refreshIceServers: async () => (await api.connectionConfig(true)).iceServers,
+              refreshIceServers: async () => {
+                const refreshed = await api.connectionConfig(true);
+                if (ticket === generation.current && hasTurnServer(refreshed.iceServers)) {
+                  setTurnConfigured(true);
+                }
+                return refreshed.iceServers;
+              },
               onNetworkChange: () => {
                 const probe = probeChannelRef.current;
                 if (!probe || ticket !== generation.current) return;
@@ -370,6 +379,7 @@ export function usePeerConnection({
     hadTransport,
     connection,
     routeType,
+    turnConfigured,
     currentRoute,
     closeConnection,
     retryPeerConnection,

@@ -7,6 +7,9 @@ import type { SignalingClient, SignalingEvents } from '../../features/pairing/si
 const ctrlMocks = vi.hoisted(() => ({
   instances: [] as Array<{
     options: {
+      iceServers: RTCIceServer[];
+      allowTurn?: boolean;
+      refreshIceServers?: () => Promise<RTCIceServer[]>;
       onState: (state: string, reason?: string) => void;
       onChannel: (channel: RTCDataChannel, epoch: string) => void;
     };
@@ -27,6 +30,9 @@ vi.mock('../../features/connection/peer-connection', () => ({
     close = vi.fn();
     constructor(
       public options: {
+        iceServers: RTCIceServer[];
+        allowTurn?: boolean;
+        refreshIceServers?: () => Promise<RTCIceServer[]>;
         onState: (s: string, r?: string) => void;
         onChannel: (c: RTCDataChannel, e: string) => void;
       }
@@ -224,5 +230,39 @@ describe('usePeerConnection resilience & route selection (DOM)', () => {
     expect(guestChannel.close).toHaveBeenCalledOnce();
     expect(signaling.observe).toHaveBeenCalledWith('sess-1');
     guestHook.unmount();
+  });
+
+  it('calls connectionConfig(false) initially and never fetches TURN credentials when direct succeeds', async () => {
+    const api = makeApi(true);
+    const signaling = makeSignaling();
+
+    const { result, unmount } = renderHook(() =>
+      usePeerConnection({
+        api,
+        signaling,
+        pair: { session, actorId: 'owner-1' },
+        canOffer: true,
+        onPairChange: () => {}
+      })
+    );
+
+    act(() => {
+      result.current.sessionChanged(session, 'owner-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+
+    expect(api.connectionConfig).toHaveBeenCalledTimes(1);
+    expect(api.connectionConfig).toHaveBeenCalledWith(false);
+    expect(ctrlMocks.instances[0]!.options.iceServers).toEqual([{ urls: ['stun:s.invalid'] }]);
+    expect(result.current.turnConfigured).toBe(false);
+
+    const refreshed = await act(async () => ctrlMocks.instances[0]!.options.refreshIceServers?.());
+    expect(api.connectionConfig).toHaveBeenCalledWith(true);
+    expect(refreshed).toEqual([
+      { urls: ['stun:s.invalid'] },
+      { urls: ['turn:t.invalid:3478'], username: 'u', credential: 'c' }
+    ]);
+    await waitFor(() => expect(result.current.turnConfigured).toBe(true));
+    unmount();
   });
 });
