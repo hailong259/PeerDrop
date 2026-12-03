@@ -17,8 +17,13 @@ export class SessionClient {
   private token = '';
   private bootstrapInFlight?: Promise<ActorReply>;
   private renewalListeners = new Set<() => Promise<void>>();
+  private renewalFailureListeners = new Set<() => void>();
+  private renewing = false;
   get csrfToken() {
     return this.token;
+  }
+  get isRenewing() {
+    return this.renewing;
   }
   bootstrap(): Promise<ActorReply> {
     return (this.bootstrapInFlight ??= this.post<ActorReply>('/api/actor', {}, true)
@@ -121,15 +126,29 @@ export class SessionClient {
     return configuration;
   }
   async renew(): Promise<ActorReply> {
-    const reply = await this.post<ActorReply>('/api/actor/renew');
-    this.token = reply.csrfToken;
-    for (const listener of this.renewalListeners) await listener();
-    return reply;
+    this.renewing = true;
+    try {
+      const reply = await this.post<ActorReply>('/api/actor/renew');
+      this.token = reply.csrfToken;
+      for (const listener of this.renewalListeners) await listener();
+      return reply;
+    } catch (error) {
+      for (const listener of this.renewalFailureListeners) listener();
+      throw error;
+    } finally {
+      this.renewing = false;
+    }
   }
   onRenewed(listener: () => Promise<void>) {
     this.renewalListeners.add(listener);
     return () => {
       this.renewalListeners.delete(listener);
+    };
+  }
+  onRenewalFailed(listener: () => void) {
+    this.renewalFailureListeners.add(listener);
+    return () => {
+      this.renewalFailureListeners.delete(listener);
     };
   }
   private async post<T>(url: string, body: unknown = {}, bootstrap = false): Promise<T> {

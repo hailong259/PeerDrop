@@ -13,7 +13,8 @@ const mockState = {
   oncloseCb: undefined as (() => void) | undefined,
   onreconnectingCb: undefined as (() => void) | undefined,
   onreconnectedCb: undefined as (() => void) | undefined,
-  reconnectDelays: undefined as number[] | undefined
+  reconnectDelays: undefined as number[] | undefined,
+  withUrlOptions: undefined as Record<string, unknown> | undefined
 };
 
 vi.mock('@microsoft/signalr', () => {
@@ -25,7 +26,8 @@ vi.mock('@microsoft/signalr', () => {
     Reconnecting: 4
   };
   class FakeBuilder {
-    withUrl() {
+    withUrl(_url: string, options?: Record<string, unknown>) {
+      mockState.withUrlOptions = options;
       return this;
     }
     withAutomaticReconnect(delays?: number[]) {
@@ -302,5 +304,64 @@ describe('SignalingClient mobile visibility resilience', () => {
     expect(parseHubErrorCode(new Error('Network ERROR'))).toBe('SIGNALING_ERROR');
     expect(parseHubErrorCode(new Error('Connection closed with CODE'))).toBe('SIGNALING_ERROR');
     expect(parseHubErrorCode('NOT_AN_ERROR')).toBe('SIGNALING_ERROR');
+  });
+
+  it('allows SignalR transport fallback instead of hardcoding WebSockets only', async () => {
+    const client = makeClient();
+    await client.start();
+    expect(mockState.withUrlOptions?.transport).toBeUndefined();
+    expect(mockState.withUrlOptions?.headers).toEqual({ 'X-CSRF-TOKEN': 'csrf-123' });
+    await client.dispose();
+  });
+
+  it('ignores CREDENTIAL_ROTATED invalidation while SessionClient is actively renewing', async () => {
+    let renewCb: (() => Promise<void>) | undefined;
+    const api = {
+      csrfToken: 'csrf-123',
+      isRenewing: true,
+      onRenewed: (cb: () => Promise<void>) => {
+        renewCb = cb;
+        return () => {};
+      },
+      onRenewalFailed: () => () => {}
+    } as unknown as SessionClient;
+    const client = new SignalingClient(api);
+    const onInvalidated = vi.fn();
+    client.on('CredentialInvalidated', onInvalidated);
+
+    await client.start();
+    await client.observe('11111111-1111-4111-8111-111111111111');
+    mockState.handlers.get('CredentialInvalidated')?.('CREDENTIAL_ROTATED');
+
+    expect(onInvalidated).not.toHaveBeenCalled();
+    expect(Reflect.get(client, 'invalidated')).toBe(false);
+    await renewCb?.();
+    expect(client.canSignal).toBe(true);
+    await client.dispose();
+  });
+
+  it('restores CREDENTIAL_ROTATED invalidation if renew fails after server invalidated connection', async () => {
+    let failCb: (() => void) | undefined;
+    const api = {
+      csrfToken: 'csrf-123',
+      isRenewing: true,
+      onRenewed: () => () => {},
+      onRenewalFailed: (cb: () => void) => {
+        failCb = cb;
+        return () => {};
+      }
+    } as unknown as SessionClient;
+    const client = new SignalingClient(api);
+    const onInvalidated = vi.fn();
+    client.on('CredentialInvalidated', onInvalidated);
+
+    await client.start();
+    mockState.handlers.get('CredentialInvalidated')?.('CREDENTIAL_ROTATED');
+    expect(onInvalidated).not.toHaveBeenCalled();
+
+    failCb?.();
+    expect(onInvalidated).toHaveBeenCalledWith({ reason: 'CREDENTIAL_ROTATED' });
+    expect(Reflect.get(client, 'invalidated')).toBe(true);
+    await client.dispose();
   });
 });

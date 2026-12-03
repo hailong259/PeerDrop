@@ -76,4 +76,33 @@ describe('session API authorization boundary', () => {
     expect(await client.getCurrentSession()).toEqual(mockSession);
     expect(await client.getCurrentSession()).toBeNull();
   });
+  it('exposes isRenewing during renew and notifies onRenewalFailed on rejection', async () => {
+    let resolveRenew!: (res: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(actor))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>(resolve => {
+            resolveRenew = resolve;
+          })
+      )
+      .mockRejectedValueOnce(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new SessionClient();
+    const onFailed = vi.fn();
+    client.onRenewalFailed(onFailed);
+    await client.bootstrap();
+
+    const p = client.renew();
+    expect(client.isRenewing).toBe(true);
+    resolveRenew(json({ ...actor, csrfToken: 'c2' }));
+    await p;
+    expect(client.isRenewing).toBe(false);
+    expect(onFailed).not.toHaveBeenCalled();
+
+    await expect(client.renew()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(client.isRenewing).toBe(false);
+    expect(onFailed).toHaveBeenCalledOnce();
+  });
 });

@@ -43,8 +43,10 @@ export class SignalingClient {
   private earlyIce: IceEnvelope[] = [];
   private listenerCounts = new Map<keyof SignalingEvents, number>();
   private unsubscribeRenew: () => void;
+  private unsubscribeRenewFailed: () => void;
   private intentionallyStopped = false;
   private invalidated = false;
+  private rotatedDuringRenew = false;
   private sessionExpired = false;
   private visibilityBound = false;
   private windowBound = false;
@@ -52,9 +54,20 @@ export class SignalingClient {
   private reconnectAttempt = 0;
   constructor(private api: SessionClient) {
     this.unsubscribeRenew = api.onRenewed(async () => {
+      this.rotatedDuringRenew = false;
       await this.stop();
       await this.start();
     });
+    this.unsubscribeRenewFailed =
+      api.onRenewalFailed?.(() => {
+        if (!this.rotatedDuringRenew) return;
+        this.rotatedDuringRenew = false;
+        this.invalidated = true;
+        this.clearReconnectTimer();
+        this.authorityValid = false;
+        this.emit('CredentialInvalidated', { reason: 'CREDENTIAL_ROTATED' });
+        void this.stop();
+      }) ?? (() => {});
   }
   get canSignal() {
     return (
@@ -249,6 +262,7 @@ export class SignalingClient {
   start(): Promise<void> {
     this.intentionallyStopped = false;
     this.invalidated = false;
+    this.rotatedDuringRenew = false;
     this.sessionExpired = false;
     this.clearReconnectTimer();
     this.bindVisibility();
@@ -267,7 +281,6 @@ export class SignalingClient {
     const signalR = (this.signalR ??= await import('@microsoft/signalr'));
     const connection = new signalR.HubConnectionBuilder()
       .withUrl('/hubs/peer', {
-        transport: signalR.HttpTransportType.WebSockets,
         headers: { 'X-CSRF-TOKEN': this.api.csrfToken },
         withCredentials: true
       })
@@ -321,6 +334,13 @@ export class SignalingClient {
     });
     connection.on(HubEvents.CredentialInvalidated, (reason: string) => {
       if (this.connection !== connection) return;
+      if (reason === 'CREDENTIAL_ROTATED' && this.api.isRenewing) {
+        this.rotatedDuringRenew = true;
+        this.clearReconnectTimer();
+        this.authorityValid = false;
+        this.state('reconnecting');
+        return;
+      }
       this.invalidated = true;
       this.clearReconnectTimer();
       this.authorityValid = false;
@@ -441,6 +461,7 @@ export class SignalingClient {
   }
   async dispose() {
     this.unsubscribeRenew();
+    this.unsubscribeRenewFailed();
     await this.stop();
   }
 }
