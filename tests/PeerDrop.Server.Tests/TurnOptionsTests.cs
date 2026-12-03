@@ -53,6 +53,35 @@ public sealed class TurnOptionsValidationTests
         Assert.True(result.Succeeded);
     }
 
+    [Fact]
+    public void Production_rejects_turn_with_no_enabled_transports()
+    {
+        var validator = new TurnOptionsValidator(new FakeHostEnvironment("Production"));
+        var result = validator.Validate(Options.DefaultName, new TurnOptions
+        {
+            Server = "turn.example.com",
+            Secret = new string('a', 32),
+            EnableUdp = false,
+            EnableTcp = false,
+            EnableTls = false
+        });
+        Assert.True(result.Failed);
+    }
+
+    [Fact]
+    public void Production_rejects_enable_tls_without_tls_port()
+    {
+        var validator = new TurnOptionsValidator(new FakeHostEnvironment("Production"));
+        var result = validator.Validate(Options.DefaultName, new TurnOptions
+        {
+            Server = "turn.example.com",
+            Secret = new string('a', 32),
+            EnableTls = true,
+            TlsPort = null
+        });
+        Assert.True(result.Failed);
+    }
+
     private sealed class FakeHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;
@@ -119,5 +148,26 @@ public sealed class TurnProductionSecurityTests
 
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
         Assert.Equal("TURN_NOT_CONFIGURED", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Turn_credentials_supports_custom_port_and_turns_tls_url()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        app.ConfigurationOverrides["PeerDrop:Turn:Server"] = "turn.example.com";
+        app.ConfigurationOverrides["PeerDrop:Turn:Secret"] = "0123456789abcdef0123456789abcdef";
+        app.ConfigurationOverrides["PeerDrop:Turn:Port"] = "13478";
+        app.ConfigurationOverrides["PeerDrop:Turn:EnableTls"] = "true";
+        app.ConfigurationOverrides["PeerDrop:Turn:TlsPort"] = "5349";
+
+        var actor = await app.CreateActorAsync();
+        using var response = await actor.Client.GetAsync("/api/turn-credentials", Token);
+        response.EnsureSuccessStatusCode();
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+        var urls = body.GetProperty("urls").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Contains("turn:turn.example.com:13478?transport=udp", urls);
+        Assert.Contains("turn:turn.example.com:13478?transport=tcp", urls);
+        Assert.Contains("turns:turn.example.com:5349?transport=tcp", urls);
     }
 }

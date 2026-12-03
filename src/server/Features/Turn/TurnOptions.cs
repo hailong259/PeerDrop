@@ -13,6 +13,16 @@ public sealed class TurnOptions
 
     [Range(60, 86_400)]
     public int TtlSeconds { get; set; } = 1800;
+
+    [Range(1, 65_535)]
+    public int Port { get; set; } = 3478;
+
+    [Range(1, 65_535)]
+    public int? TlsPort { get; set; }
+
+    public bool EnableUdp { get; set; } = true;
+    public bool EnableTcp { get; set; } = true;
+    public bool EnableTls { get; set; }
 }
 
 public sealed partial class PostConfigureTurnOptions(
@@ -61,6 +71,11 @@ public sealed class TurnOptionsValidator(IHostEnvironment environment) : IValida
     public const string InsecureDevelopmentSecret = "insecure_development_turn_secret_only";
     public const int MinimumProductionSecretLength = 32;
 
+    public static bool IsReachableServer(string? server) =>
+        !string.IsNullOrWhiteSpace(server)
+        && !string.Equals(server, "localhost", StringComparison.OrdinalIgnoreCase)
+        && !PublicOrigin.IsLoopbackHost(server);
+
     public ValidateOptionsResult Validate(string? name, TurnOptions options)
     {
         if (!environment.IsProduction() || string.IsNullOrEmpty(options.Secret))
@@ -80,11 +95,19 @@ public sealed class TurnOptionsValidator(IHostEnvironment environment) : IValida
             (failures ??= []).Add("PeerDrop:Turn:Secret cannot use the insecure development default in Production.");
         }
 
-        if (string.IsNullOrWhiteSpace(options.Server)
-            || string.Equals(options.Server, "localhost", StringComparison.OrdinalIgnoreCase)
-            || PublicOrigin.IsLoopbackHost(options.Server))
+        if (!IsReachableServer(options.Server))
         {
             (failures ??= []).Add("PeerDrop:Turn:Server must be a non-localhost reachable hostname or IP in Production.");
+        }
+
+        if (!options.EnableUdp && !options.EnableTcp && !options.EnableTls)
+        {
+            (failures ??= []).Add("PeerDrop:Turn must enable at least one transport (EnableUdp, EnableTcp, or EnableTls).");
+        }
+
+        if (options.EnableTls && options.TlsPort is null or < 1 or > 65_535)
+        {
+            (failures ??= []).Add("PeerDrop:Turn:TlsPort is required when PeerDrop:Turn:EnableTls is enabled.");
         }
 
         return failures is null
