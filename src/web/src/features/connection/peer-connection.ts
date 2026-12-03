@@ -4,10 +4,20 @@ import type { PeerConnectionOptions, ConnectionClock, ConnectionState } from './
 import {
   directIceServers,
   containsRelay,
+  containsSrflx,
+  hasTurnServer,
+  stripTurnServers,
   INITIAL_ICE_TIMEOUT,
+  DIRECT_ICE_TIMEOUT,
+  TURN_ICE_TIMEOUT,
+  LOCAL_HEAD_START_MS,
   DISCONNECT_GRACE,
-  RESTART_TIMEOUT
+  NETWORK_CHANGE_GRACE,
+  RESTART_TIMEOUT,
+  RESTART_COOLDOWN_MS,
+  MAX_ICE_RESTARTS_PER_PC
 } from './connection-policy';
+import { inspectConnectionRouteDetails } from './route-inspection';
 
 const defaultClock: ConnectionClock = {
   now: () => Date.now(),
@@ -24,15 +34,30 @@ export class PeerConnectionController {
   private unsubscribers: (() => void)[] = [];
   private state: ConnectionState = 'idle';
   private deadline?: unknown;
+  private directDeadline?: unknown;
   private grace?: unknown;
   private waitSignalRestart?: () => void;
   private waitPeerRestart?: () => void;
+  private waitPeerConnect?: () => void;
+  private networkUnsubscribers: (() => void)[] = [];
   private starting?: Promise<void>;
   private chain: Promise<void> = Promise.resolve();
   private remoteReady = false;
   private candidates: (RTCIceCandidateInit | null)[] = [];
+  private srflxBuffer: IceEnvelope[] = [];
+  private srflxTimer?: unknown;
+  private endSent = false;
   private opened = false;
-  private restartUsed = false;
+  private icePhase: 'direct' | 'turn-fallback';
+  private turnAvailable?: boolean;
+  private escalating = false;
+  private turnLoadPromise?: Promise<void>;
+  private upgradeTimer?: unknown;
+  private upgrading = false;
+  private savedTurnConfig?: RTCConfiguration;
+  private restartCount = 0;
+  private lastRestartAt = 0;
+  private inFlightRestart = false;
   private get owner() {
     return this.options.session.actorId === this.options.session.ownerId;
   }
@@ -50,6 +75,8 @@ export class PeerConnectionController {
       iceServers: directIceServers(options.iceServers, options.allowTurn ?? false),
       iceTransportPolicy: 'all'
     };
+    this.icePhase = hasTurnServer(this.configuration.iceServers ?? []) ? 'turn-fallback' : 'direct';
+    if (this.icePhase === 'turn-fallback') this.turnAvailable = true;
     this.clock = options.clock ?? defaultClock;
     this.unsubscribers = [
       options.signaling.on('AttemptStarted', attempt => this.remoteAttempt(attempt)),
@@ -60,6 +87,7 @@ export class PeerConnectionController {
         void this.acceptIce(envelope).catch(() => {});
       })
     ];
+    this.bindNetworkListeners();
   }
   connect(): Promise<void> {
     if (this.channel?.readyState === 'open' && this.state === 'connected') return Promise.resolve();
@@ -75,7 +103,19 @@ export class PeerConnectionController {
       this.ensurePc();
       this.setState('negotiating');
       this.setDeadline(INITIAL_ICE_TIMEOUT);
-      if (this.owner) await this.offer(false);
+      if (this.owner) {
+        try {
+          await this.offer(false);
+          this.scheduleDirectDeadline();
+        } catch (error) {
+          const code = this.code(error);
+          if (code === 'PEER_OFFLINE' || code === 'PEER_UNAVAILABLE') {
+            this.waitAndSendInitialOffer();
+            return;
+          }
+          throw error;
+        }
+      }
     } catch (error) {
       this.fail(this.code(error));
       throw error;
@@ -104,10 +144,23 @@ export class PeerConnectionController {
         sdpMid: candidate?.sdpMid ?? null,
         sdpMLineIndex: candidate?.sdpMLineIndex ?? null
       };
-      if (this.options.signaling.canSignal)
-        void this.options.signaling.relayIce(envelope).catch(error => {
-          if (!this.opened) this.fail(this.code(error));
-        });
+      if (envelope.candidate === null) {
+        this.flushSrflxBuffer();
+        this.endSent = true;
+        this.sendIceEnvelope(envelope);
+        return;
+      }
+      if (containsSrflx(envelope.candidate) && !this.opened && !this.endSent) {
+        this.srflxBuffer.push(envelope);
+        if (this.srflxTimer === undefined) {
+          this.srflxTimer = this.clock.setTimeout(() => {
+            this.srflxTimer = undefined;
+            this.flushSrflxBuffer();
+          }, LOCAL_HEAD_START_MS);
+        }
+        return;
+      }
+      this.sendIceEnvelope(envelope);
     });
     pc.addEventListener('datachannel', event => {
       if (this.pc !== pc) return;
@@ -134,17 +187,46 @@ export class PeerConnectionController {
     this.epoch ??= attempt.attemptId;
     this.remoteReady = false;
     this.candidates = [];
+    this.clearSrflxTimer();
+    this.endSent = false;
     if (!this.channel) this.bindChannel(pc.createDataChannel('peerdrop.v1', { ordered: true }));
     if (restart) pc.restartIce();
     const offer = await pc.createOffer(restart ? { iceRestart: true } : undefined);
     if (!this.isCurrent(pc)) return;
     await pc.setLocalDescription(offer);
     if (!this.isCurrent(pc)) return;
-    await this.options.signaling.relaySdp({
-      sessionId: attempt.sessionId,
-      attemptId: attempt.attemptId,
-      type: 'offer',
-      sdp: pc.localDescription?.sdp ?? offer.sdp ?? ''
+    try {
+      await this.options.signaling.relaySdp({
+        sessionId: attempt.sessionId,
+        attemptId: attempt.attemptId,
+        type: 'offer',
+        sdp: pc.localDescription?.sdp ?? offer.sdp ?? ''
+      });
+    } catch (error) {
+      if (this.current === attempt) this.current = undefined;
+      throw error;
+    }
+  }
+  private waitAndSendInitialOffer() {
+    this.waitPeerConnect?.();
+    this.waitPeerConnect = this.options.signaling.on('SessionChanged', session => {
+      if (session.sessionId !== this.options.session.sessionId || session.state !== 'paired')
+        return;
+      this.waitPeerConnect?.();
+      this.waitPeerConnect = undefined;
+      if (this.state === 'negotiating' && !this.current && this.options.signaling.canSignal) {
+        this.setDeadline(INITIAL_ICE_TIMEOUT);
+        void this.offer(false)
+          .then(() => this.scheduleDirectDeadline())
+          .catch(err => {
+            const retryCode = this.code(err);
+            if (retryCode === 'PEER_OFFLINE' || retryCode === 'PEER_UNAVAILABLE') {
+              this.waitAndSendInitialOffer();
+              return;
+            }
+            this.fail(retryCode);
+          });
+      }
     });
   }
   private remoteAttempt(attempt: Attempt) {
@@ -166,8 +248,18 @@ export class PeerConnectionController {
     this.epoch = attempt.attemptId;
     this.remoteReady = false;
     this.candidates = [];
+    this.clearSrflxTimer();
+    this.endSent = false;
     this.setState(this.opened ? 'recovering' : 'negotiating');
     this.setDeadline(this.opened ? RESTART_TIMEOUT : INITIAL_ICE_TIMEOUT);
+    if (
+      this.options.allowTurn &&
+      this.icePhase === 'direct' &&
+      this.options.refreshIceServers &&
+      attempt.generation >= 2
+    ) {
+      void this.ensureTurnServersLoaded();
+    }
   }
   acceptSdp(envelope: SdpEnvelope): Promise<void> {
     return this.serialize(async () => {
@@ -178,6 +270,16 @@ export class PeerConnectionController {
         throw new ApiError('RELAY_NOT_ALLOWED', 0);
       if ((this.owner && envelope.type !== 'answer') || (!this.owner && envelope.type !== 'offer'))
         throw new ApiError('SDP_ROLE_INVALID', 0);
+      if (
+        !this.owner &&
+        this.options.allowTurn &&
+        this.icePhase === 'direct' &&
+        this.options.refreshIceServers &&
+        ((this.current?.generation ?? 1) >= 2 || containsRelay(envelope.sdp))
+      ) {
+        await this.ensureTurnServersLoaded();
+        if (!this.matches(envelope)) return;
+      }
       const pc = this.ensurePc();
       await pc.setRemoteDescription({ type: envelope.type, sdp: envelope.sdp });
       if (!this.matches(envelope) || this.pc !== pc) return;
@@ -207,6 +309,17 @@ export class PeerConnectionController {
         throw new ApiError('CANDIDATE_TOO_LARGE', 0);
       if (!this.options.allowTurn && envelope.candidate && containsRelay(envelope.candidate))
         throw new ApiError('RELAY_NOT_ALLOWED', 0);
+      if (
+        !this.owner &&
+        this.options.allowTurn &&
+        this.icePhase === 'direct' &&
+        this.options.refreshIceServers &&
+        envelope.candidate &&
+        containsRelay(envelope.candidate)
+      ) {
+        await this.ensureTurnServersLoaded();
+        if (!this.matches(envelope)) return;
+      }
       const candidate: RTCIceCandidateInit | null = envelope.candidate
         ? {
             candidate: envelope.candidate,
@@ -264,7 +377,8 @@ export class PeerConnectionController {
     const opened = () => {
       if (this.channel !== channel || this.state === 'closed' || !this.epoch) return;
       this.opened = true;
-      this.restartUsed = false;
+      this.restartCount = 0;
+      this.inFlightRestart = false;
       this.clearTimers();
       this.setState('connected');
       this.options.onChannel(channel, this.epoch);
@@ -289,21 +403,55 @@ export class PeerConnectionController {
       }
       if (this.channel?.readyState === 'open') {
         this.clearTimers();
-        this.restartUsed = false;
+        this.restartCount = 0;
+        this.inFlightRestart = false;
         this.setState('connected');
       }
       return;
     }
     if (value === 'failed' || ice === 'failed') {
+      if (this.upgrading) {
+        this.revertDirectProbe(true);
+        return;
+      }
       if (!this.opened) {
+        if (
+          this.owner &&
+          this.options.allowTurn &&
+          this.icePhase === 'direct' &&
+          this.options.refreshIceServers &&
+          this.turnAvailable !== false &&
+          !this.escalating
+        ) {
+          void this.escalateToTurnFallback(true);
+          return;
+        }
         this.fail('ICE_FAILED');
         return;
       }
+      if (this.inFlightRestart && this.restartCount < MAX_ICE_RESTARTS_PER_PC) {
+        const elapsed = this.clock.now() - this.lastRestartAt;
+        this.inFlightRestart = false;
+        this.disconnected(elapsed >= RESTART_COOLDOWN_MS ? 0 : RESTART_COOLDOWN_MS - elapsed);
+        return;
+      }
       this.disconnected();
-    } else if (value === 'disconnected' || ice === 'disconnected') this.disconnected();
+    } else if (value === 'disconnected' || ice === 'disconnected') {
+      if (this.upgrading) {
+        this.revertDirectProbe(true);
+        return;
+      }
+      this.disconnected();
+    }
   }
-  private disconnected() {
-    if (this.state === 'failed' || this.grace !== undefined || this.restartUsed) return;
+  private disconnected(graceDelay = DISCONNECT_GRACE) {
+    if (
+      this.state === 'failed' ||
+      this.grace !== undefined ||
+      this.inFlightRestart ||
+      this.restartCount >= MAX_ICE_RESTARTS_PER_PC
+    )
+      return;
     this.setState('recovering');
     this.grace = this.clock.setTimeout(() => {
       this.grace = undefined;
@@ -327,7 +475,11 @@ export class PeerConnectionController {
         this.waitSignalRestart = this.options.signaling.on('ConnectionState', value => {
           if (value.state !== 'connected' || !this.options.signaling.canSignal) return;
           this.clearSignalWait();
-          if (this.state === 'recovering' && !this.restartUsed)
+          if (
+            this.state === 'recovering' &&
+            !this.inFlightRestart &&
+            this.restartCount < MAX_ICE_RESTARTS_PER_PC
+          )
             void this.restartIce().catch(() => {});
         });
       } else if (this.options.signaling.canSignal) {
@@ -341,11 +493,91 @@ export class PeerConnectionController {
             this.setDeadline(RESTART_TIMEOUT);
         });
       }
-    }, DISCONNECT_GRACE);
+    }, graceDelay);
+  }
+  async probeDirectRouteUpgrade(): Promise<void> {
+    if (
+      !this.owner ||
+      !this.opened ||
+      this.state !== 'connected' ||
+      this.isTerminal() ||
+      !this.options.signaling.canSignal ||
+      this.inFlightRestart ||
+      this.upgrading
+    ) {
+      return;
+    }
+    const pc = this.pc;
+    if (!pc) return;
+    const previousServers = this.configuration.iceServers ?? [];
+    if (!hasTurnServer(previousServers)) return;
+    const directServers = stripTurnServers(previousServers);
+    if (!directServers.length) return;
+    this.savedTurnConfig = this.configuration;
+    this.upgrading = true;
+    try {
+      this.configuration = { ...this.configuration, iceServers: directServers };
+      pc.setConfiguration?.(this.configuration);
+      this.upgradeTimer = this.clock.setTimeout(() => {
+        this.upgradeTimer = undefined;
+        void this.finishDirectRouteUpgrade();
+      }, DIRECT_ICE_TIMEOUT);
+      await this.offer(true);
+    } catch {
+      this.revertDirectProbe(false);
+    }
+  }
+  private clearUpgradeTimer() {
+    if (this.upgradeTimer !== undefined) {
+      this.clock.clearTimeout(this.upgradeTimer);
+      this.upgradeTimer = undefined;
+    }
+  }
+  private revertDirectProbe(reofferIfUnhealthy = true) {
+    this.clearUpgradeTimer();
+    const saved = this.savedTurnConfig;
+    this.savedTurnConfig = undefined;
+    this.upgrading = false;
+    if (!saved || this.isTerminal() || !this.pc) return;
+    this.configuration = saved;
+    try {
+      this.pc.setConfiguration?.(saved);
+    } catch {
+      // Preserve channel while letting recovery restart with saved TURN configuration
+    }
+    const unhealthy =
+      this.pc.iceConnectionState === 'failed' ||
+      this.pc.connectionState === 'failed' ||
+      this.pc.iceConnectionState === 'disconnected';
+    if (reofferIfUnhealthy && unhealthy && this.channel?.readyState === 'open') {
+      this.disconnected(0);
+    }
+  }
+  private async finishDirectRouteUpgrade() {
+    if (!this.upgrading) return;
+    const pc = this.pc;
+    if (!pc || this.isTerminal()) {
+      this.clearUpgradeTimer();
+      this.savedTurnConfig = undefined;
+      this.upgrading = false;
+      return;
+    }
+    const iceConnected =
+      pc.connectionState === 'connected' &&
+      (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed');
+    const { route, hasSelectedPair } = await inspectConnectionRouteDetails(pc);
+    if (!this.upgrading || this.pc !== pc || this.isTerminal()) return;
+    if (!iceConnected || !hasSelectedPair || route === 'TURN') {
+      this.revertDirectProbe(true);
+      return;
+    }
+    this.clearUpgradeTimer();
+    this.savedTurnConfig = undefined;
+    this.upgrading = false;
   }
   async restartIce() {
     if (!this.owner) throw new ApiError('OWNER_REQUIRED', 403);
-    if (this.restartUsed) throw new ApiError('RESTART_LIMIT', 0);
+    if (this.restartCount >= MAX_ICE_RESTARTS_PER_PC) throw new ApiError('RESTART_LIMIT', 0);
     if (!this.options.signaling.canSignal) {
       const healthy =
         this.pc?.connectionState === 'connected' &&
@@ -355,7 +587,9 @@ export class PeerConnectionController {
       throw new ApiError('CONTROL_UNAVAILABLE', 0);
     }
     const pc = this.pc;
-    this.restartUsed = true;
+    this.restartCount++;
+    this.lastRestartAt = this.clock.now();
+    this.inFlightRestart = true;
     this.setState('recovering');
     this.setDeadline(RESTART_TIMEOUT);
     try {
@@ -366,6 +600,10 @@ export class PeerConnectionController {
             this.options.allowTurn ?? false
           );
           if (!this.isCurrent(pc) || this.state === 'failed' || this.state === 'closed') return;
+          if (hasTurnServer(refreshed)) {
+            this.turnAvailable = true;
+            this.icePhase = 'turn-fallback';
+          }
           this.configuration = { ...this.configuration, iceServers: refreshed };
           pc.setConfiguration?.(this.configuration);
         } catch {}
@@ -375,17 +613,24 @@ export class PeerConnectionController {
     } catch (error) {
       const code = this.code(error);
       if ((code === 'PEER_OFFLINE' || code === 'PEER_UNAVAILABLE') && this.opened) {
-        this.restartUsed = false;
+        this.restartCount = Math.max(0, this.restartCount - 1);
+        this.inFlightRestart = false;
         this.clearSignalWait();
         this.waitPeerRestart = this.options.signaling.on('SessionChanged', session => {
           if (session.sessionId !== this.options.session.sessionId || session.state !== 'paired')
             return;
           this.clearSignalWait();
-          if (this.state === 'recovering' && !this.restartUsed && this.options.signaling.canSignal)
+          if (
+            this.state === 'recovering' &&
+            !this.inFlightRestart &&
+            this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
+            this.options.signaling.canSignal
+          )
             void this.restartIce().catch(() => {});
         });
         return;
       }
+      this.inFlightRestart = false;
       this.fail(code);
       throw error;
     }
@@ -397,14 +642,198 @@ export class PeerConnectionController {
       this.fail('ICE_TIMEOUT');
     }, milliseconds);
   }
+  private bindNetworkListeners() {
+    const onNetworkSignal = () => {
+      if (!this.opened || this.state === 'closed' || this.state === 'failed') return;
+      if (this.state === 'recovering') {
+        if (this.grace !== undefined) {
+          this.clock.clearTimeout(this.grace);
+          this.grace = undefined;
+          this.disconnected(NETWORK_CHANGE_GRACE);
+          return;
+        }
+        if (
+          this.owner &&
+          this.options.signaling.canSignal &&
+          this.restartCount < MAX_ICE_RESTARTS_PER_PC &&
+          this.clock.now() - this.lastRestartAt >= RESTART_COOLDOWN_MS
+        ) {
+          this.inFlightRestart = false;
+          void this.restartIce().catch(() => {});
+        }
+        return;
+      }
+      if (this.state === 'connected') {
+        this.options.onNetworkChange?.();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', onNetworkSignal);
+      this.networkUnsubscribers.push(() => {
+        if (typeof window.removeEventListener === 'function') {
+          window.removeEventListener('online', onNetworkSignal);
+        }
+      });
+    }
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const netInfo = nav ? (Reflect.get(nav, 'connection') as EventTarget | undefined) : undefined;
+    if (netInfo && typeof netInfo.addEventListener === 'function') {
+      netInfo.addEventListener('change', onNetworkSignal);
+      this.networkUnsubscribers.push(() => {
+        if (typeof netInfo.removeEventListener === 'function') {
+          netInfo.removeEventListener('change', onNetworkSignal);
+        }
+      });
+    }
+  }
   private clearSignalWait() {
     this.waitSignalRestart?.();
     this.waitSignalRestart = undefined;
     this.waitPeerRestart?.();
     this.waitPeerRestart = undefined;
+    this.waitPeerConnect?.();
+    this.waitPeerConnect = undefined;
+  }
+  private sendIceEnvelope(envelope: IceEnvelope) {
+    if (!this.options.signaling.canSignal) return;
+    void this.options.signaling.relayIce(envelope).catch(error => {
+      if (!this.opened) this.fail(this.code(error));
+    });
+  }
+  private flushSrflxBuffer() {
+    if (this.srflxTimer !== undefined) {
+      this.clock.clearTimeout(this.srflxTimer);
+      this.srflxTimer = undefined;
+    }
+    if (!this.srflxBuffer.length) return;
+    const queued = this.srflxBuffer.splice(0);
+    for (const envelope of queued) {
+      if (this.state === 'closed' || envelope.attemptId !== this.current?.attemptId) continue;
+      this.sendIceEnvelope(envelope);
+    }
+  }
+  private clearSrflxTimer() {
+    if (this.srflxTimer !== undefined) {
+      this.clock.clearTimeout(this.srflxTimer);
+      this.srflxTimer = undefined;
+    }
+    this.srflxBuffer = [];
+  }
+  private isTerminal() {
+    return this.state === 'closed' || this.state === 'failed';
+  }
+  private canEscalateTurn() {
+    return (
+      this.owner &&
+      !this.opened &&
+      !this.isTerminal() &&
+      Boolean(this.options.allowTurn) &&
+      this.icePhase === 'direct' &&
+      Boolean(this.options.refreshIceServers) &&
+      this.turnAvailable !== false
+    );
+  }
+  private scheduleDirectDeadline() {
+    this.clearDirectDeadline();
+    if (!this.canEscalateTurn()) return;
+    this.directDeadline = this.clock.setTimeout(() => {
+      this.directDeadline = undefined;
+      void this.escalateToTurnFallback(false);
+    }, DIRECT_ICE_TIMEOUT);
+  }
+  private clearDirectDeadline() {
+    if (this.directDeadline !== undefined) {
+      this.clock.clearTimeout(this.directDeadline);
+      this.directDeadline = undefined;
+    }
+  }
+  private applyTurnServersToPc(servers: RTCIceServer[]): boolean {
+    this.turnAvailable = true;
+    this.icePhase = 'turn-fallback';
+    this.configuration = {
+      ...this.configuration,
+      iceServers: directIceServers(servers, true)
+    };
+    let recreated = false;
+    if (this.pc) {
+      try {
+        this.pc.setConfiguration?.(this.configuration);
+      } catch {
+        if (!this.opened) {
+          const oldPc = this.pc;
+          this.pc = undefined;
+          this.channel = undefined;
+          oldPc.close();
+          this.ensurePc();
+          recreated = true;
+        }
+      }
+    }
+    return recreated;
+  }
+  private ensureTurnServersLoaded(): Promise<void> {
+    if (
+      !this.options.allowTurn ||
+      this.icePhase !== 'direct' ||
+      !this.options.refreshIceServers ||
+      this.turnAvailable === false
+    ) {
+      return Promise.resolve();
+    }
+    return (this.turnLoadPromise ??= (async () => {
+      try {
+        const raw = await this.options.refreshIceServers!();
+        if (this.isTerminal()) return;
+        if (!hasTurnServer(raw)) {
+          this.turnAvailable = false;
+          return;
+        }
+        this.applyTurnServersToPc(raw);
+      } catch {
+        // Keep current STUN-only configuration if refresh fails transiently.
+      } finally {
+        this.turnLoadPromise = undefined;
+      }
+    })());
+  }
+  private async escalateToTurnFallback(iceAlreadyFailed = false) {
+    if (this.escalating || !this.canEscalateTurn() || !this.options.refreshIceServers) {
+      return;
+    }
+    this.escalating = true;
+    this.clearDirectDeadline();
+    try {
+      let raw: RTCIceServer[];
+      try {
+        raw = await this.options.refreshIceServers();
+      } catch {
+        if (!this.opened && !this.isTerminal() && iceAlreadyFailed) this.fail('ICE_FAILED');
+        return;
+      }
+      if (this.opened || this.isTerminal() || !this.options.signaling.canSignal) {
+        return;
+      }
+      if (!hasTurnServer(raw)) {
+        this.turnAvailable = false;
+        if (iceAlreadyFailed) this.fail('ICE_FAILED');
+        return;
+      }
+      if (!this.pc) return;
+      const recreated = this.applyTurnServersToPc(raw);
+      this.setDeadline(TURN_ICE_TIMEOUT);
+      await this.offer(!recreated);
+    } catch (error) {
+      if (!this.opened && !this.isTerminal()) {
+        this.fail(iceAlreadyFailed ? 'ICE_FAILED' : this.code(error));
+      }
+    } finally {
+      this.escalating = false;
+    }
   }
   private clearTimers() {
     this.clearSignalWait();
+    this.clearDirectDeadline();
+    this.clearSrflxTimer();
     if (this.deadline !== undefined) this.clock.clearTimeout(this.deadline);
     if (this.grace !== undefined) this.clock.clearTimeout(this.grace);
     this.deadline = undefined;
@@ -426,6 +855,9 @@ export class PeerConnectionController {
   private fail(reason: string) {
     if (this.state === 'closed' || this.state === 'failed') return;
     this.clearTimers();
+    this.clearUpgradeTimer();
+    this.upgrading = false;
+    this.savedTurnConfig = undefined;
     this.setState('failed', reason);
     if (this.channel?.readyState !== 'open') {
       this.channel?.close();
@@ -442,16 +874,29 @@ export class PeerConnectionController {
     this.current = undefined;
     this.epoch = undefined;
     this.candidates = [];
+    this.clearSrflxTimer();
+    this.clearUpgradeTimer();
+    this.endSent = false;
     this.remoteReady = false;
     this.opened = false;
-    this.restartUsed = false;
+    this.escalating = false;
+    this.upgrading = false;
+    this.savedTurnConfig = undefined;
+    this.turnLoadPromise = undefined;
+    this.icePhase = hasTurnServer(this.configuration.iceServers ?? []) ? 'turn-fallback' : 'direct';
+    this.restartCount = 0;
+    this.lastRestartAt = 0;
+    this.inFlightRestart = false;
   }
   close(reason: string) {
     if (this.state === 'closed') return;
     this.setState('closed', reason);
     this.clearTimers();
+    this.clearUpgradeTimer();
     this.unsubscribers.forEach(unsubscribe => unsubscribe());
     this.unsubscribers = [];
+    this.networkUnsubscribers.forEach(unsubscribe => unsubscribe());
+    this.networkUnsubscribers = [];
     this.resetAssociation();
   }
 }

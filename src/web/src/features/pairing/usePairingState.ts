@@ -51,6 +51,8 @@ export function usePairingState({
   const onSessionChangeRef = useRef(onSessionChange);
   const onUserCloseRef = useRef(onUserClose);
   const joinRef = useRef<(code: string) => Promise<void>>(async () => {});
+  const renewTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
   const [prevConnDeps, setPrevConnDeps] = useState({ api, signaling, retry: state.retry });
 
   if (
@@ -102,7 +104,51 @@ export function usePairingState({
     }
   }, []);
 
+  const clearRenewTimer = useCallback(() => {
+    if (renewTimerRef.current !== undefined) {
+      clearTimeout(renewTimerRef.current);
+      renewTimerRef.current = undefined;
+    }
+  }, []);
+
+  const scheduleRenew = useCallback(
+    (expiresAt: string) => {
+      const scheduleAfter = (delay: number) => {
+        clearRenewTimer();
+        if (!mountedRef.current || typeof api.renew !== 'function') return;
+        renewTimerRef.current = setTimeout(() => {
+          renewTimerRef.current = undefined;
+          if (!mountedRef.current) return;
+          void api
+            .renew()
+            .then(next => {
+              if (mountedRef.current) arm(next.expiresAt);
+            })
+            .catch(failure => {
+              const code = errorCodeOf(failure);
+              if (code === 'UNAUTHENTICATED') {
+                dispatch({ type: 'BOOTSTRAP_FAILED', error: code });
+                return;
+              }
+              if (mountedRef.current) scheduleAfter(60_000);
+            });
+        }, delay);
+      };
+      const arm = (targetExpiresAt: string) => {
+        clearRenewTimer();
+        if (!mountedRef.current || typeof api.renew !== 'function') return;
+        const remainingMs = Date.parse(targetExpiresAt) - Date.now();
+        if (!Number.isFinite(remainingMs) || remainingMs <= 60_000) return;
+        const delay = Math.min(21_600_000, Math.max(60_000, Math.floor(remainingMs * 0.75)));
+        scheduleAfter(delay);
+      };
+      arm(expiresAt);
+    },
+    [api, clearRenewTimer]
+  );
+
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
     const unsubscribers = [
       signaling.on('ConnectionState', value => {
@@ -167,11 +213,15 @@ export function usePairingState({
         const actor = await api.bootstrap();
         if (!active) return;
         actorRef.current = actor.actorId;
+        scheduleRenew(actor.expiresAt);
         await signaling.start();
         if (active) dispatch({ type: 'BOOTSTRAP_READY', actorId: actor.actorId });
         const savedSessionId = readSavedSessionId();
         if (savedSessionId && active) {
-          const activeSession = await api.getCurrentSession(savedSessionId).catch(() => null);
+          const activeSession =
+            typeof api.getCurrentSession === 'function'
+              ? await api.getCurrentSession(savedSessionId).catch(() => null)
+              : null;
           if (activeSession && activeSession.state === 'paired' && active) {
             syncSession(activeSession, true);
             syncPending(null);
@@ -188,10 +238,12 @@ export function usePairingState({
 
     return () => {
       active = false;
+      mountedRef.current = false;
+      clearRenewTimer();
       unsubscribers.forEach(unsubscribe => unsubscribe());
       void signaling.stop();
     };
-  }, [api, signaling, state.retry, syncPending, syncSession]);
+  }, [api, clearRenewTimer, scheduleRenew, signaling, state.retry, syncPending, syncSession]);
 
   useEffect(() => {
     const pending = state.pending;
@@ -213,7 +265,15 @@ export function usePairingState({
     const sessionId = state.session.sessionId;
     const timer = setInterval(() => {
       void signaling.heartbeat(sessionId).catch(failure => {
-        dispatch({ type: 'BOOTSTRAP_FAILED', error: errorCodeOf(failure) });
+        const code = errorCodeOf(failure);
+        if (code === 'SESSION_EXPIRED' || code === 'NOT_A_MEMBER') {
+          clearSavedSessionId();
+          dispatch({ type: 'SIGNALING_LOST', reason: code });
+        } else if (code === 'UNAUTHENTICATED') {
+          dispatch({ type: 'BOOTSTRAP_FAILED', error: code });
+        } else if (signaling.canSignal) {
+          void signaling.probeHeartbeat(sessionId).catch(() => {});
+        }
       });
     }, 20000);
     return () => clearInterval(timer);
@@ -339,6 +399,7 @@ export function usePairingState({
 
   async function resetControl() {
     await run(async () => {
+      clearRenewTimer();
       clearSavedSessionId();
       await signaling.resetControl();
       sessionRef.current = null;
@@ -347,6 +408,7 @@ export function usePairingState({
       onControlReset?.();
       const actor = await api.bootstrap();
       actorRef.current = actor.actorId;
+      scheduleRenew(actor.expiresAt);
       await signaling.start();
       dispatch({ type: 'CONTROL_RESET_COMPLETE', actorId: actor.actorId });
     });

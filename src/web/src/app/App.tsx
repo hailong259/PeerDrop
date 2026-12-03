@@ -39,6 +39,9 @@ export default function App() {
   const { canInstall, promptInstall } = useInstallPrompt();
   const closeSessionRef = useRef<(() => Promise<void>) | null>(null);
   const beforePeerCloseRef = useRef<(cancelActive: boolean) => void>(() => {});
+  const keepaliveTimeoutRef = useRef<() => void>(() => {});
+  const probeChannelRef = useRef<() => Promise<boolean>>(async () => false);
+  const isTransferringRef = useRef(false);
 
   useEffect(() => {
     const update = () => setCanSignal(services.signaling.canSignal);
@@ -57,7 +60,9 @@ export default function App() {
     pair,
     canOffer: canSignal,
     onPairChange: setPair,
-    onBeforeClose: cancelActive => beforePeerCloseRef.current(cancelActive)
+    onBeforeClose: cancelActive => beforePeerCloseRef.current(cancelActive),
+    probeChannel: () => probeChannelRef.current(),
+    isTransferring: () => isTransferringRef.current
   });
 
   const transferSession = useTransferSession({
@@ -68,12 +73,23 @@ export default function App() {
     connectionState: peer.connection.state,
     cohortRef: peer.cohort,
     currentRouteRef: peer.currentRoute,
-    maxMessageBytes: () => peer.controller.current?.peerConnection?.sctp?.maxMessageSize ?? 0
+    maxMessageBytes: () => peer.controller.current?.peerConnection?.sctp?.maxMessageSize ?? 0,
+    onKeepaliveTimeout: () => keepaliveTimeoutRef.current()
   });
 
   useEffect(() => {
     beforePeerCloseRef.current = transferSession.clearBeforePeerClose;
-  }, [transferSession.clearBeforePeerClose]);
+    keepaliveTimeoutRef.current = peer.handleKeepaliveTimeout;
+    probeChannelRef.current = () =>
+      transferSession.transfer?.probeLiveness?.() ?? Promise.resolve(false);
+    isTransferringRef.current = transferSession.batchRunning || transferSession.fileActive;
+  }, [
+    transferSession.clearBeforePeerClose,
+    transferSession.transfer,
+    transferSession.batchRunning,
+    transferSession.fileActive,
+    peer.handleKeepaliveTimeout
+  ]);
 
   const closePeerConnection = peer.closeConnection;
   const handleDisconnect = useCallback(() => {
@@ -161,6 +177,7 @@ export default function App() {
                   pc={peer.peerConnection}
                   transfer={transferSession.transfer}
                   progress={transferSession.displayProgress}
+                  allowTurn={peer.turnConfigured}
                 />
               </Suspense>
             </SectionErrorBoundary>
@@ -194,6 +211,7 @@ export default function App() {
                 pc={peer.peerConnection}
                 transfer={transferSession.transfer}
                 progress={transferSession.displayProgress}
+                allowTurn={peer.turnConfigured}
                 summaryLabel={t.app.footerDiagnosticsLabel}
                 className="footer-diagnostics"
               />

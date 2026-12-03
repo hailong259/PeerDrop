@@ -19,15 +19,31 @@ public static class TurnCredentialsEndpoint
                     extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
-            var server = options.Server;
+            var server = options.Server.Trim();
 
             var actorId = ActorAuthentication.ActorId(context.User);
-            var urls = new[]
+            var urls = new List<string>(3);
+            if (options.EnableUdp)
             {
-                $"turn:{server}:3478?transport=udp",
-                $"turn:{server}:3478?transport=tcp"
-            };
-            var credentials = TurnTokenGenerator.Generate(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), urls);
+                urls.Add($"turn:{server}:{options.Port}?transport=udp");
+            }
+            if (options.EnableTcp)
+            {
+                urls.Add($"turn:{server}:{options.Port}?transport=tcp");
+            }
+            if (options.EnableTls && options.TlsPort is int tlsPort)
+            {
+                urls.Add($"turns:{server}:{tlsPort}?transport=tcp");
+            }
+            if (urls.Count == 0)
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status404NotFound,
+                    title: "TURN_NOT_CONFIGURED",
+                    extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
+            }
+
+            var credentials = TurnTokenGenerator.Generate(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), [.. urls]);
             return Results.Ok(credentials);
         }).RequireRateLimiting("turn-credentials");
     }

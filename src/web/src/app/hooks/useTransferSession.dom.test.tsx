@@ -722,4 +722,48 @@ describe('useTransferSession behavior (DOM)', () => {
     expect(firstOnSetResumeError).not.toHaveBeenCalled();
     expect(secondOnSetResumeError).toHaveBeenCalledWith('RESUME_FAILED');
   });
+
+  it('acquires wake lock during paired negotiating/recovering without body.transferring class and forwards onKeepaliveTimeout', async () => {
+    const signaling = makeSignaling();
+    const cohortRef = { current: 'session-1:owner-1' };
+    const currentRouteRef = { current: 'P2P' as const };
+    const pair = makePair('session-1');
+    const transport = makeTransport(pair.session);
+    const onKeepaliveTimeout = vi.fn();
+
+    const { rerender, unmount } = renderHook(
+      ({ state }: { state: 'negotiating' | 'connected' | 'recovering' }) =>
+        useTransferSession({
+          signaling,
+          pair,
+          transport,
+          hadTransport: true,
+          connectionState: state,
+          cohortRef,
+          currentRouteRef,
+          maxMessageBytes: () => 65536,
+          onKeepaliveTimeout
+        }),
+      {
+        initialProps: { state: 'negotiating' as 'negotiating' | 'connected' | 'recovering' },
+        wrapper
+      }
+    );
+
+    await waitFor(() => expect(mockControl.wakeAcquire).toHaveBeenCalledTimes(1));
+    expect(document.body.classList.contains('transferring')).toBe(false);
+
+    rerender({ state: 'connected' });
+    await waitFor(() => expect(mockControl.wakeRelease).toHaveBeenCalled());
+
+    rerender({ state: 'recovering' });
+    await waitFor(() => expect(mockControl.wakeAcquire).toHaveBeenCalledTimes(2));
+    expect(document.body.classList.contains('transferring')).toBe(false);
+
+    (
+      mockControl.latestBatchCallbacks as { onKeepaliveTimeout?: () => void } | null
+    )?.onKeepaliveTimeout?.();
+    expect(onKeepaliveTimeout).toHaveBeenCalledOnce();
+    unmount();
+  });
 });

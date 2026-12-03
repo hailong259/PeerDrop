@@ -42,4 +42,43 @@ public sealed class ConnectionConfigurationTests
         var error=Assert.Throws<OptionsValidationException>(()=>app.NewClient());
         Assert.Contains("STUN_ONLY",error.Message,StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Connection_config_derives_stun_from_turn_server_only_when_stun_urls_empty_and_turn_configured()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        app.ConfigurationOverrides["PeerDrop:Turn:Server"] = "turn.example.com";
+        app.ConfigurationOverrides["PeerDrop:Turn:Secret"] = "0123456789abcdef0123456789abcdef";
+        app.ConfigurationOverrides["PeerDrop:Turn:Port"] = "3478";
+
+        var actor = await app.CreateActorAsync();
+        var body = await actor.Client.GetFromJsonAsync<JsonElement>("/api/connection-config", TestContext.Current.CancellationToken);
+        var iceServers = body.GetProperty("iceServers").EnumerateArray().ToArray();
+        Assert.Single(iceServers);
+        Assert.Equal("stun:turn.example.com:3478", iceServers[0].GetProperty("urls")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Connection_config_does_not_override_explicit_stun_urls_when_turn_configured()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        app.ConfigurationOverrides["PeerDrop:StunUrls:0"] = "stun:explicit.example.com:3478";
+        app.ConfigurationOverrides["PeerDrop:Turn:Server"] = "turn.example.com";
+        app.ConfigurationOverrides["PeerDrop:Turn:Secret"] = "0123456789abcdef0123456789abcdef";
+
+        var actor = await app.CreateActorAsync();
+        var body = await actor.Client.GetFromJsonAsync<JsonElement>("/api/connection-config", TestContext.Current.CancellationToken);
+        var iceServers = body.GetProperty("iceServers").EnumerateArray().ToArray();
+        Assert.Single(iceServers);
+        Assert.Equal("stun:explicit.example.com:3478", iceServers[0].GetProperty("urls")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Connection_config_does_not_derive_stun_from_default_localhost_turn_without_secret()
+    {
+        await using var app = new ServerFixture { EnvironmentName = "Production" };
+        var actor = await app.CreateActorAsync();
+        var body = await actor.Client.GetFromJsonAsync<JsonElement>("/api/connection-config", TestContext.Current.CancellationToken);
+        Assert.Empty(body.GetProperty("iceServers").EnumerateArray());
+    }
 }

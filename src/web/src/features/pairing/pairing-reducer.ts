@@ -69,12 +69,20 @@ export function createInitialPairingState(
   };
 }
 
+const TRANSIENT_SIGNALING_ERRORS = new Set([
+  'NETWORK_ERROR',
+  'SIGNALING_UNAVAILABLE',
+  'SIGNALING_ERROR',
+  'REQUEST_FAILED',
+  'HEARTBEAT_TIMEOUT',
+  'CREDENTIAL_ROTATED'
+]);
+
 export function pairingReducer(state: PairingState, action: PairingAction): PairingState {
   switch (action.type) {
     case 'CONNECTION_STATE': {
       const ready = action.state === 'connected';
-      const clearNetworkErr =
-        ready && (state.error === 'NETWORK_ERROR' || state.error === 'SIGNALING_UNAVAILABLE');
+      const clearNetworkErr = ready && TRANSIENT_SIGNALING_ERRORS.has(state.error);
       return {
         ...state,
         control: action.state,

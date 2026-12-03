@@ -60,8 +60,16 @@ public static class WebApplicationExtensions
     public static WebApplication MapPeerDropEndpoints(this WebApplication app)
     {
         var peerDrop = app.Services.GetRequiredService<IOptions<PeerDropOptions>>().Value;
+        var turn = app.Services.GetRequiredService<IOptions<TurnOptions>>().Value;
         var limits = app.Services.GetRequiredService<IOptions<LimitsOptions>>().Value;
-        var stunUrls = peerDrop.StunUrls.Distinct(StringComparer.Ordinal).ToArray();
+        var stunUrls = peerDrop.StunUrls.Distinct(StringComparer.Ordinal).ToList();
+        if (stunUrls.Count == 0
+            && !string.IsNullOrEmpty(turn.Secret)
+            && TurnOptionsValidator.IsReachableServer(turn.Server)
+            && (turn.EnableUdp || turn.EnableTcp))
+        {
+            stunUrls.Add($"stun:{turn.Server.Trim()}:{turn.Port}");
+        }
         var instanceId = peerDrop.InstanceId ?? Guid.NewGuid();
 
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });

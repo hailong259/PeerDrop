@@ -24,6 +24,7 @@ interface SessionDependencies {
   onResumeOffer?: (record: TransferRecord) => void;
   onTextMessage?: (message: TextMessage) => void;
   getRoute?: () => 'LAN' | 'P2P' | 'TURN';
+  onKeepaliveTimeout?: () => void;
   onProtocolUnavailable?: (code: string) => void;
   onResumeSaveError?: (code: string) => void;
   onResumeSaved?: (transferId: string) => void;
@@ -85,6 +86,7 @@ export function createBatchTransferSession(deps: SessionDependencies) {
     onBatchMessage: message => batch.onControl(message),
     onTextMessage: deps.onTextMessage,
     getRoute: deps.getRoute,
+    onKeepaliveTimeout: deps.onKeepaliveTimeout,
     onProtocolUnavailable: deps.onProtocolUnavailable,
     allowIncomingOffer: manifest => batch.allowsFile(manifest),
     onOffer: manifest => {

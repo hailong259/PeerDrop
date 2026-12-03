@@ -8,6 +8,7 @@ interface KeepaliveOptions {
   channel: RTCDataChannel;
   isDisposed: () => boolean;
   sendPing: () => void;
+  onTimeout?: () => void;
 }
 
 /**
@@ -18,11 +19,36 @@ export class KeepaliveMonitor {
   private lastInboundAt = 0;
   private lastTickAt = 0;
   private stopLifecycleListeners?: () => void;
+  private probeWaiters = new Set<(alive: boolean) => void>();
 
   constructor(private readonly options: KeepaliveOptions) {}
 
   recordInbound(now = Date.now()) {
     this.lastInboundAt = now;
+    if (this.probeWaiters.size > 0) {
+      for (const settle of this.probeWaiters) settle(true);
+      this.probeWaiters.clear();
+    }
+  }
+
+  probe(timeoutMs = 1500): Promise<boolean> {
+    if (this.options.isDisposed() || this.options.channel.readyState !== 'open') {
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settle = (alive: boolean) => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        this.probeWaiters.delete(settle);
+        resolve(alive);
+      };
+      this.probeWaiters.add(settle);
+      timer = setTimeout(() => settle(false), timeoutMs);
+      this.dispatchPing();
+    });
   }
 
   start() {
@@ -84,8 +110,13 @@ export class KeepaliveMonitor {
       }
       const silenceTimeout = isHidden ? HIDDEN_KEEPALIVE_TIMEOUT_MS : KEEPALIVE_TIMEOUT_MS;
       if (now - this.lastInboundAt >= silenceTimeout) {
-        this.stop();
-        this.options.channel.close();
+        if (this.options.onTimeout) {
+          this.lastInboundAt = now;
+          this.options.onTimeout();
+        } else {
+          this.stop();
+          this.options.channel.close();
+        }
         return;
       }
       this.dispatchPing();
@@ -99,6 +130,10 @@ export class KeepaliveMonitor {
     }
     this.stopLifecycleListeners?.();
     this.stopLifecycleListeners = undefined;
+    if (this.probeWaiters.size > 0) {
+      for (const settle of this.probeWaiters) settle(false);
+      this.probeWaiters.clear();
+    }
   }
 
   private dispatchPing() {

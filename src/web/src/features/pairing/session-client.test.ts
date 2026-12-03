@@ -76,4 +76,71 @@ describe('session API authorization boundary', () => {
     expect(await client.getCurrentSession()).toEqual(mockSession);
     expect(await client.getCurrentSession()).toBeNull();
   });
+  it('exposes isRenewing during renew and notifies onRenewalFailed on rejection', async () => {
+    let resolveRenew!: (res: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(actor))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>(resolve => {
+            resolveRenew = resolve;
+          })
+      )
+      .mockRejectedValueOnce(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new SessionClient();
+    const onFailed = vi.fn();
+    client.onRenewalFailed(onFailed);
+    await client.bootstrap();
+
+    const p = client.renew();
+    expect(client.isRenewing).toBe(true);
+    resolveRenew(json({ ...actor, csrfToken: 'c2' }));
+    await p;
+    expect(client.isRenewing).toBe(false);
+    expect(onFailed).not.toHaveBeenCalled();
+
+    await expect(client.renew()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(client.isRenewing).toBe(false);
+    expect(onFailed).toHaveBeenCalledOnce();
+  });
+  it('caches turn credentials and proactively refreshes when remaining ttl is below 20 percent', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-03T12:00:00Z'));
+      const turn1 = {
+        username: 'u1',
+        credential: 'c1',
+        ttlSeconds: 1000,
+        urls: ['turn:relay.invalid:3478']
+      };
+      const turn2 = {
+        username: 'u2',
+        credential: 'c2',
+        ttlSeconds: 1000,
+        urls: ['turn:relay.invalid:3478']
+      };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(json(actor))
+        .mockResolvedValueOnce(json(turn1))
+        .mockResolvedValueOnce(json(turn2));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const client = new SessionClient();
+      await client.bootstrap();
+
+      expect(await client.getTurnCredentials()).toEqual(turn1);
+      await vi.advanceTimersByTimeAsync(799_000);
+      expect(await client.getTurnCredentials()).toEqual(turn1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await client.getTurnCredentials()).toEqual(turn2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

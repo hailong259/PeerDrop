@@ -80,7 +80,8 @@ class Controller implements TransferController, TransferContext {
     this.keepalive = new KeepaliveMonitor({
       channel: deps.channel,
       isDisposed: () => this.disposed,
-      sendPing: () => this.control({ type: 'PING', epoch: this.deps.epoch })
+      sendPing: () => this.control({ type: 'PING', epoch: this.deps.epoch }),
+      onTimeout: deps.onKeepaliveTimeout
     });
     this.handshake = new ProtocolHandshake({
       epoch: deps.epoch,
@@ -352,6 +353,10 @@ class Controller implements TransferController, TransferContext {
 
   async cancel(keepPartial: boolean) {
     await cancelTransfer(this, keepPartial, true);
+  }
+
+  probeLiveness(timeoutMs = 1500) {
+    return this.keepalive.probe(timeoutMs);
   }
 
   code(error: unknown) {

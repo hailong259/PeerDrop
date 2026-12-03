@@ -43,7 +43,8 @@ export function useTransferEngine({
   onSetAutoResumedPercent,
   onSetResumeError,
   onSetWrongFileName,
-  onRemoveRemoteResume
+  onRemoveRemoteResume,
+  onKeepaliveTimeout
 }: UseTransferEngineOptions) {
   const transferRef = useRef<TransferController | null>(null);
   const batchRef = useRef<BatchController | null>(null);
@@ -60,7 +61,8 @@ export function useTransferEngine({
     onSetAutoResumedPercent,
     onSetResumeError,
     onSetWrongFileName,
-    onRemoveRemoteResume
+    onRemoveRemoteResume,
+    onKeepaliveTimeout
   });
 
   const getSessionCache = (): SessionFileCache => {
@@ -84,10 +86,12 @@ export function useTransferEngine({
       onSetAutoResumedPercent,
       onSetResumeError,
       onSetWrongFileName,
-      onRemoveRemoteResume
+      onRemoveRemoteResume,
+      onKeepaliveTimeout
     };
   }, [
     onClearPendingFiles,
+    onKeepaliveTimeout,
     onRemoveRemoteResume,
     onSetAutoResumedPercent,
     onSetRemoteResumeFiles,

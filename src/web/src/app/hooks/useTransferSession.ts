@@ -23,6 +23,7 @@ interface UseTransferSessionOptions {
   cohortRef: { current: string };
   currentRouteRef: { current: ConnectionRouteType };
   maxMessageBytes: () => number;
+  onKeepaliveTimeout?: () => void;
 }
 
 export function useTransferSession({
@@ -33,7 +34,8 @@ export function useTransferSession({
   connectionState,
   cohortRef,
   currentRouteRef,
-  maxMessageBytes
+  maxMessageBytes,
+  onKeepaliveTimeout
 }: UseTransferSessionOptions) {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const clearPendingFiles = useCallback(() => setPendingFiles([]), []);
@@ -54,7 +56,8 @@ export function useTransferSession({
     onSetAutoResumedPercent: resume.setAutoResumedPercent,
     onSetResumeError: resume.setResumeError,
     onSetWrongFileName: resume.setWrongFileName,
-    onRemoveRemoteResume: resume.removeRemoteResumeFile
+    onRemoveRemoteResume: resume.removeRemoteResumeFile,
+    onKeepaliveTimeout
   });
 
   const history = useStorageHistory({
@@ -123,8 +126,11 @@ export function useTransferSession({
   const showTransfer = pair?.session.state === 'paired' && !!(hasTransport || engine.progress);
   const fileActive = isTransferActive(engine.progress);
   const isTransferring = batchRunning || fileActive;
+  const keepScreenAwake =
+    isTransferring ||
+    (pairIsPaired && (connectionState === 'negotiating' || connectionState === 'recovering'));
 
-  useWakeLock(isTransferring);
+  useWakeLock(keepScreenAwake, isTransferring);
 
   const batchWorking =
     showTransfer &&
