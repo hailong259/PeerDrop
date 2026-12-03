@@ -903,4 +903,129 @@ describe('direct-first ICE, local head start, and deferred TURN fallback', () =>
     f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
     await vi.waitFor(() => expect(f.signaling.relaySdp).toHaveBeenCalledTimes(2));
   });
+
+  it('syncs_channel_epoch_to_turn_fallback_attempt_on_both_owner_and_guest', async () => {
+    const turnServers: RTCIceServer[] = [
+      { urls: ['stun:example.invalid:3478'] },
+      { urls: ['turn:turn.invalid:3478'], username: 'u', credential: 'p' }
+    ];
+    const signaling = new SignalBoundary();
+    const attempt2Id = 'e5d573d2-5210-4d01-82d9-80858ca6a3de';
+    signaling.beginAttempt.mockImplementation(async () => {
+      const generation = signaling.beginAttempt.mock.calls.length;
+      const next: Attempt = {
+        sessionId: session.sessionId,
+        generation,
+        attemptId: generation === 1 ? attempt.attemptId : attempt2Id
+      };
+      signaling.emit('AttemptStarted', next);
+      return next;
+    });
+
+    const ownerRtc = new RtcBoundary();
+    const guestRtc = new RtcBoundary();
+    const ownerChannels: Array<{ channel: RTCDataChannel; epoch: string }> = [];
+    const guestChannels: Array<{ channel: RTCDataChannel; epoch: string }> = [];
+
+    const owner = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      allowTurn: true,
+      refreshIceServers: async () => turnServers,
+      createPeerConnection: () => ownerRtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: (channel, epoch) => ownerChannels.push({ channel, epoch })
+    });
+    const guest = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'guest' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      allowTurn: true,
+      refreshIceServers: async () => turnServers,
+      createPeerConnection: () => guestRtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: (channel, epoch) => guestChannels.push({ channel, epoch })
+    });
+
+    await guest.connect();
+    await owner.connect();
+    await vi.advanceTimersByTimeAsync(DIRECT_ICE_TIMEOUT);
+    expect(signaling.beginAttempt).toHaveBeenCalledTimes(2);
+
+    ownerRtc.channel.open();
+    guestRtc.dispatchEvent(Object.assign(new Event('datachannel'), { channel: guestRtc.channel }));
+    guestRtc.channel.open();
+
+    expect(ownerChannels).toEqual([{ channel: ownerRtc.channel, epoch: attempt2Id }]);
+    expect(guestChannels).toEqual([{ channel: guestRtc.channel, epoch: attempt2Id }]);
+  });
+
+  it('updates_owner_channel_epoch_when_initial_offer_retries_after_peer_offline', async () => {
+    const f = fixture();
+    f.signaling.relaySdp.mockRejectedValueOnce(new ApiError('PEER_OFFLINE', 409));
+
+    await f.controller.connect();
+    expect(f.signaling.beginAttempt).toHaveBeenCalledTimes(1);
+
+    f.signaling.emit('SessionChanged', { ...session, guestId: 'guest' });
+    await vi.waitFor(() => expect(f.signaling.relaySdp).toHaveBeenCalledTimes(2));
+
+    f.rtc.channel.open();
+    expect(f.onChannel).toHaveBeenCalledWith(f.rtc.channel, 'e5d573d2-5210-4d01-82d9-80858ca6a3de');
+  });
+
+  it('preserves_opened_association_epoch_on_owner_and_guest_across_ice_restart', async () => {
+    const signaling = new SignalBoundary();
+    signaling.beginAttempt.mockImplementation(async () => {
+      const generation = signaling.beginAttempt.mock.calls.length;
+      const next: Attempt = {
+        sessionId: session.sessionId,
+        generation,
+        attemptId: generation === 1 ? attempt.attemptId : 'e5d573d2-5210-4d01-82d9-80858ca6a3de'
+      };
+      signaling.emit('AttemptStarted', next);
+      return next;
+    });
+
+    const ownerRtc = new RtcBoundary();
+    const guestRtc = new RtcBoundary();
+    const owner = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      createPeerConnection: () => ownerRtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
+    });
+    const guest = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'guest' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      createPeerConnection: () => guestRtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
+    });
+
+    await guest.connect();
+    await owner.connect();
+    ownerRtc.channel.open();
+    ownerRtc.iceConnectionState = 'connected';
+    ownerRtc.state('connected');
+    guestRtc.dispatchEvent(Object.assign(new Event('datachannel'), { channel: guestRtc.channel }));
+    guestRtc.channel.open();
+    guestRtc.iceConnectionState = 'connected';
+    guestRtc.state('connected');
+
+    expect(owner.associationEpoch).toBe(attempt.attemptId);
+    expect(guest.associationEpoch).toBe(attempt.attemptId);
+
+    ownerRtc.iceConnectionState = 'disconnected';
+    ownerRtc.state('disconnected');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(signaling.beginAttempt).toHaveBeenCalledTimes(2);
+
+    expect(owner.associationEpoch).toBe(attempt.attemptId);
+    expect(guest.associationEpoch).toBe(attempt.attemptId);
+  });
 });
