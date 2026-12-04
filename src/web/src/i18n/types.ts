@@ -92,6 +92,8 @@ export interface TranslationDictionary {
     qrInvalidContinue: string;
     switchToManual: string;
     escToCloseHint: string;
+    expandScannerAria: string;
+    collapseScannerAria: string;
     cameraHints: {
       permission: string;
       notFound: string;

@@ -102,6 +102,8 @@ export const en: TranslationDictionary = {
       'This QR code is not a PeerDrop invitation for this address — keep scanning to try another.',
     switchToManual: 'Enter 5-character code instead',
     escToCloseHint: 'Press Esc to close',
+    expandScannerAria: 'Expand scanner to fullscreen',
+    collapseScannerAria: 'Collapse scanner sheet',
     cameraHints: {
       permission: 'Camera access was denied in browser settings.',
       notFound: 'No usable camera was detected on this device.',
