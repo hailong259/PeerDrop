@@ -1,3 +1,5 @@
+import type { FrameCodec } from './framing';
+import type { LiveExportHandle } from '../storage/live-export';
 import type {
   ControlMessage,
   FileManifest,
@@ -7,7 +9,7 @@ import type {
 } from './protocol-types';
 import type { ReceiveBlock } from './receive';
 import type { ControlEvent } from './resume';
-import type { AsyncStreamingHasher, StreamingHasher } from './streaming-hasher';
+import type { AsyncStreamingHasher } from './streaming-hasher';
 import type { StoragePort, TransferRecord } from '../storage/storage-types';
 import type { TransferPermit } from '../pairing/session-types';
 import type { BatchMessage } from './batch-types';
@@ -45,6 +47,11 @@ export interface TransferDependencies {
   allowIncomingOffer?: (manifest: FileManifest) => boolean;
   canAuthorize?: () => boolean;
   maxMessageBytes?: number;
+  openLiveExport?: (
+    manifest: FileManifest,
+    durableOffset: number,
+    signal?: AbortSignal
+  ) => Promise<LiveExportHandle | null>;
   prepare?: (
     file: File,
     signal: AbortSignal,
@@ -102,8 +109,12 @@ export interface Active {
   cleanup?: Promise<void>;
   interrupting?: Promise<void>;
   senderHasher?: AsyncStreamingHasher;
-  receiverHasher?: StreamingHasher;
+  receiverHasher?: AsyncStreamingHasher;
   resumeHashPromise?: Promise<string>;
+  frameCodec?: FrameCodec;
+  frameCodecMaxMessage?: number;
+  liveExport?: LiveExportHandle;
+  liveExportBytes: number;
 }
 
 export type PermitMessage = Extract<

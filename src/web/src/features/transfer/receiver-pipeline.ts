@@ -1,14 +1,18 @@
-import { decodeFrame } from './framing';
+import { createFrameCodec } from './framing';
 import type { ControlMessage } from './protocol-types';
-import { CREDIT_BYTES } from './protocol-validation';
+import { BLOCK_BYTES, CREDIT_BYTES } from './protocol-validation';
 import { ReceiveBlock } from './receive';
 import { waitForChange } from './send';
+import { createBackgroundStreamingHasher } from './streaming-hasher';
 import {
   isTerminalStage,
   MAX_PENDING_COMMITS,
   type Active,
   type TransferContext
 } from './transfer-types';
+
+const isStale = (ctx: TransferContext, a: Active) =>
+  a.abort.signal.aborted || ctx.active !== a || ctx.disposed;
 
 export async function acceptReceiveTransfer(
   ctx: TransferContext,
@@ -40,6 +44,23 @@ export async function acceptReceiveTransfer(
     if (ctx.deps.allowIncomingOffer && !ctx.deps.allowIncomingOffer(a.manifest!)) {
       reject(id, 'BATCH_CONSENT_REQUIRED');
       return;
+    }
+    if (ctx.deps.openLiveExport) {
+      const live = await ctx.deps.openLiveExport(a.manifest!, 0, a.abort.signal).catch(() => null);
+      if (live) {
+        if (a.abort.signal.aborted || ctx.active !== a || ctx.disposed) {
+          await live.abort().catch(() => {});
+          ctx.current(a);
+          return;
+        }
+        a.liveExport = live;
+      }
+      ctx.current(a);
+    }
+    if (!ctx.deps.storage.handlesStreamingHash && a.manifest!.size > 0) {
+      a.receiverHasher = createBackgroundStreamingHasher(bytes => {
+        if (ctx.active === a) ctx.setMemory('receive-hash', bytes);
+      });
     }
     a.accepted = true;
     a.stage = 'transferring';
@@ -87,12 +108,36 @@ export async function handleBlockEnd(
   const bytes = block.finish(message.index);
   const commitLength = bytes.length;
 
-  await waitForChange(() => a.pendingCommits < MAX_PENDING_COMMITS, ctx.changes, a.abort.signal);
-  ctx.current(a);
+  try {
+    await waitForChange(
+      () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 2 * BLOCK_BYTES,
+      ctx.changes,
+      a.abort.signal
+    );
+    await a.receiverHasher?.waitForCapacity?.(a.abort.signal);
+  } catch (error) {
+    if (isStale(ctx, a)) return;
+    throw error;
+  }
+  if (isStale(ctx, a)) return;
   a.block = undefined;
   ctx.setMemory('receive-block', 0);
   a.nextReceiveOffset += commitLength;
   a.receiverHasher?.update(bytes);
+  if (a.liveExport) {
+    const live = a.liveExport;
+    const accepted = live.enqueueBlock(bytes, () => {
+      a.liveExportBytes = Math.max(0, a.liveExportBytes - commitLength);
+      if (ctx.active === a) ctx.setMemory('live-export', a.liveExportBytes);
+      ctx.changed();
+    });
+    if (accepted) {
+      a.liveExportBytes += commitLength;
+      ctx.setMemory('live-export', a.liveExportBytes);
+    } else {
+      a.liveExport = undefined;
+    }
+  }
   a.pendingCommits++;
   a.pendingCommitBytes += commitLength;
   a.storagePending = true;
@@ -134,14 +179,18 @@ export function handleBinaryFrame(ctx: TransferContext, buffer: ArrayBuffer) {
   const a = ctx.active;
   if (!a || a.mode !== 'receive' || !a.accepted || !a.block || isTerminalStage(a.stage))
     throw new Error('DATA_BEFORE_CONSENT');
-  let frame;
-  try {
-    frame = decodeFrame(buffer, {
+  if (!a.frameCodec || a.frameCodecMaxMessage !== ctx.maxMessage) {
+    a.frameCodec = createFrameCodec({
       transferId: a.id,
       epoch: ctx.deps.epoch,
       fileSize: a.manifest!.size,
       maxMessageBytes: ctx.maxMessage
     });
+    a.frameCodecMaxMessage = ctx.maxMessage;
+  }
+  let frame;
+  try {
+    frame = a.frameCodec.decode(buffer);
   } catch (error) {
     if ((error as Error).message === 'STALE_OR_WRONG_TRANSFER') return;
     throw error;
@@ -159,18 +208,28 @@ export async function handleFileEnd(
   if (a.mode !== 'receive' || !a.accepted || a.block || a.received !== a.manifest!.size)
     throw new Error('FILE_INCOMPLETE');
   await a.commitChain;
-  ctx.current(a);
+  if (isStale(ctx, a)) return;
   if (a.durable !== a.manifest!.size) throw new Error('FILE_INCOMPLETE');
   a.stage = 'verifying';
   ctx.publish();
-  const computedSha = a.receiverHasher ? a.receiverHasher.digest() : undefined;
-  a.receiverHasher = undefined;
-  if (!(await ctx.deps.storage.verify(a.id, message.fullFileSha256, computedSha)))
-    throw new Error('FILE_HASH_MISMATCH');
-  ctx.current(a);
+  const hasher = a.receiverHasher;
+  let computedSha: string | undefined;
+  try {
+    computedSha = hasher ? await hasher.digest() : undefined;
+    if (isStale(ctx, a)) return;
+  } catch (error) {
+    if (isStale(ctx, a)) return;
+    throw error;
+  } finally {
+    if (a.receiverHasher === hasher) a.receiverHasher = undefined;
+    hasher?.destroy();
+  }
+  const verified = await ctx.deps.storage.verify(a.id, message.fullFileSha256, computedSha);
+  if (isStale(ctx, a)) return;
+  if (!verified) throw new Error('FILE_HASH_MISMATCH');
   a.manifest = { ...a.manifest!, fullFileSha256: message.fullFileSha256 };
-  await ctx.deps.storage.setStage(a.id, 'verified');
   await ctx.deps.storage.close(a.id);
+  if (isStale(ctx, a)) return;
   a.stage = 'verified';
   ctx.publish();
   ctx.control({ type: 'FILE_VERIFIED', ...ctx.identity(a) });

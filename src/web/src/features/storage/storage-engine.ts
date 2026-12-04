@@ -13,24 +13,11 @@ import type {
   TransferRecord
 } from './storage-types';
 import { StorageError } from './storage-types';
-import { blockSha256, readExactly, recoverPrefix } from './recovery';
+import { hashBlock, readExactly, recoverPrefix } from './recovery';
 const FLUSH_BLOCK_INTERVAL = 8;
-async function hashBlock(bytes: Uint8Array): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const view =
-      bytes.byteOffset === 0 &&
-      bytes.byteLength === bytes.buffer.byteLength &&
-      bytes.buffer instanceof ArrayBuffer
-        ? bytes
-        : new Uint8Array(bytes);
-    return bytesToHex(
-      new Uint8Array(await crypto.subtle.digest('SHA-256', view as Uint8Array<ArrayBuffer>))
-    );
-  }
-  return blockSha256(bytes);
-}
 export class DurableStorage implements StoragePort {
   private files = new Map<string, LockedFile>();
+  private records = new Map<string, TransferRecord>();
   constructor(
     private io: StorageIo,
     private journal: JournalPort,
@@ -39,6 +26,8 @@ export class DurableStorage implements StoragePort {
   ) {}
   private async record(id: string) {
     if (!isUuid(id)) throw new StorageError('TRANSFER_ID_INVALID');
+    const cached = this.records.get(id);
+    if (cached) return cached;
     const record = await this.journal.get(id);
     if (!record) throw new StorageError('PARTIAL_NOT_FOUND');
     validateManifest(record.manifest);
@@ -48,6 +37,7 @@ export class DurableStorage implements StoragePort {
       record.locator !== `${id}.partial`
     )
       throw new StorageError('JOURNAL_INVALID');
+    if (this.files.has(id)) this.records.set(id, record);
     return record;
   }
   private async file(record: TransferRecord, create = false) {
@@ -76,6 +66,7 @@ export class DurableStorage implements StoragePort {
       await file.truncate(0);
       await file.flush();
       await this.journal.put(record);
+      this.records.set(id, record);
       return record;
     } catch (error) {
       await this.close(id);
@@ -112,16 +103,32 @@ export class DurableStorage implements StoragePort {
       await this.boundary('flush');
     }
     const checkpoint = { durableOffset: offset + bytes.length, nextBlockIndex: index + 1 };
-    await this.journal.commit(
-      { ...record, checkpoint, stage: 'transferring', updatedAt: Date.now() },
-      { transferId: id, index, length: bytes.length, sha256: expectedSha256 }
-    );
+    const updated: TransferRecord = {
+      ...record,
+      checkpoint,
+      stage: 'transferring',
+      updatedAt: Date.now()
+    };
+    await this.journal.commit(updated, {
+      transferId: id,
+      index,
+      length: bytes.length,
+      sha256: expectedSha256
+    });
+    if (this.files.has(id)) this.records.set(id, updated);
     await this.boundary('journal-commit');
     return checkpoint;
   }
   async recover(id: string) {
     const record = await this.record(id);
-    return recoverPrefix(record, await this.file(record), this.journal, this.memory);
+    const recovered = await recoverPrefix(
+      record,
+      await this.file(record),
+      this.journal,
+      this.memory
+    );
+    if (this.files.has(id)) this.records.set(id, recovered);
+    return recovered;
   }
   async verify(id: string, expectedSha256?: string, computedSha256?: string) {
     const record = await this.record(id);
@@ -160,12 +167,14 @@ export class DurableStorage implements StoragePort {
         hash.destroy();
       }
     }
-    await this.journal.put({
+    const verifiedRecord: TransferRecord = {
       ...record,
       manifest: { ...record.manifest, fullFileSha256: targetSha },
       stage: valid ? 'verified' : 'failed',
       updatedAt: Date.now()
-    });
+    };
+    await this.journal.put(verifiedRecord);
+    if (this.files.has(id)) this.records.set(id, verifiedRecord);
     return valid;
   }
   async getFile(id: string) {
@@ -173,7 +182,8 @@ export class DurableStorage implements StoragePort {
     return (await this.file(record)).snapshot();
   }
   get(id: string) {
-    return this.journal.get(id);
+    const cached = this.records.get(id);
+    return cached ? Promise.resolve(cached) : this.journal.get(id);
   }
   list() {
     return this.journal.list();
@@ -182,6 +192,7 @@ export class DurableStorage implements StoragePort {
     if (!transferStages.includes(stage)) throw new StorageError('STORAGE_STAGE_INVALID');
     const record = { ...(await this.record(id)), stage, updatedAt: Date.now() };
     await this.journal.put(record);
+    if (this.files.has(id)) this.records.set(id, record);
     return record;
   }
   async markSaved(id: string, savedFileName: string) {
@@ -198,9 +209,11 @@ export class DurableStorage implements StoragePort {
       updatedAt: Date.now()
     };
     await this.journal.put(record);
+    if (this.files.has(id)) this.records.set(id, record);
     return record;
   }
   async close(id: string) {
+    this.records.delete(id);
     const file = this.files.get(id);
     if (file) {
       this.files.delete(id);
@@ -212,6 +225,7 @@ export class DurableStorage implements StoragePort {
       file = await this.file(record, true);
     // Keep the Web Lock until the journal and file are both removed.
     try {
+      this.records.delete(id);
       file.closeHandle();
       await this.io.remove(record.locator);
       await this.journal.remove(id);

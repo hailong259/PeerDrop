@@ -265,3 +265,46 @@ it('browser_download_evicts_oldest_lease_past_four_files_in_mobile_batch', async
   }
   expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:lease-1');
 });
+it('skips_redundant_reverify_when_skipReverify_is_enabled_on_verified_record_with_sha', async () => {
+  const f = fixture();
+  expect(
+    await exportVerifiedFile(
+      f.record,
+      f.storage,
+      new AbortController().signal,
+      f.native,
+      undefined,
+      {
+        skipReverify: true
+      }
+    )
+  ).toEqual({ kind: 'saved' });
+  expect(f.storage.verify).not.toHaveBeenCalled();
+  expect(f.writable.close).toHaveBeenCalledOnce();
+
+  // Safety net: still verifies if manifest has no fullFileSha256 or stage is not verified
+  const noSha = fixture();
+  noSha.record.manifest = {
+    protocolVersion: 2,
+    transferId: noSha.record.manifest.transferId,
+    size: noSha.record.manifest.size,
+    fastFingerprint: 'a'.repeat(64),
+    integrityBlockSize: 1048576,
+    name: noSha.record.manifest.name,
+    mimeType: noSha.record.manifest.mimeType,
+    lastModified: noSha.record.manifest.lastModified
+  };
+  expect(
+    await exportVerifiedFile(
+      noSha.record,
+      noSha.storage,
+      new AbortController().signal,
+      noSha.native,
+      undefined,
+      {
+        skipReverify: true
+      }
+    )
+  ).toEqual({ kind: 'saved' });
+  expect(noSha.storage.verify).toHaveBeenCalledOnce();
+});

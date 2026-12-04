@@ -1692,3 +1692,78 @@ it('awaiting_consent_rejects_after_authority_grace_expires_when_signaling_stays_
   expect(f.send).toHaveBeenCalledWith({ type: 'BATCH_CANCEL', epoch, batchId });
   f.controller.dispose();
 });
+
+it('coalesces_repeated_transferring_progress_snapshots_within_200ms_and_flushes_stage_changes_immediately', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  const f = fixture();
+  const states: number[] = [];
+  f.deps.onState = snapshot => {
+    const cur = snapshot.entries[0]?.progress?.bytesReceived;
+    if (cur !== undefined) states.push(cur);
+  };
+  const controller = createBatchController(f.deps);
+  const batchId = randomUUID(),
+    allowed = f.permit(batchId),
+    transferId = randomUUID();
+  controller.onPermit(allowed);
+  controller.onControl({
+    type: 'BATCH_OFFER',
+    epoch,
+    batchId,
+    permitId: allowed.permitId,
+    entries: [{ transferId, name: 'big.bin', size: 100 }]
+  });
+  await controller.accept();
+
+  const tick = (bytesReceived: number, stage: TransferProgress['stage'] = 'transferring') =>
+    controller.onFileProgress({
+      transferId,
+      stage,
+      bytesQueued: bytesReceived,
+      bytesReceived,
+      durableOffset: bytesReceived,
+      totalBytes: 100,
+      bytesPerSecond: null,
+      etaSeconds: null,
+      updatedAt: Date.now()
+    });
+
+  // First transition queued -> transferring publishes immediately
+  tick(1);
+  expect(states).toEqual([1]);
+
+  // Burst of 50 updates within 50ms must coalesce
+  for (let i = 2; i <= 50; i++) {
+    await vi.advanceTimersByTimeAsync(1);
+    tick(i);
+  }
+  expect(states).toEqual([1]);
+
+  // Pending flush fires once remaining cooldown elapses (49 + 150 = 199 -> still coalesced, +1 = 200 -> flushed)
+  await vi.advanceTimersByTimeAsync(150);
+  expect(states).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(states).toEqual([1, 50]);
+
+  // Another intermediate tick followed by immediate stage change (paused) flushes immediately and cancels pending timer
+  await vi.advanceTimersByTimeAsync(10);
+  tick(60);
+  expect(states).toEqual([1, 50]);
+  await vi.advanceTimersByTimeAsync(10);
+  tick(70, 'paused');
+  expect(states).toEqual([1, 50, 70]);
+
+  await vi.advanceTimersByTimeAsync(300);
+  expect(states).toEqual([1, 50, 70]);
+
+  // Pending timer is cancelled cleanly on dispose
+  tick(80, 'transferring');
+  expect(states).toEqual([1, 50, 70, 80]);
+  await vi.advanceTimersByTimeAsync(10);
+  tick(85, 'transferring');
+  expect(states).toEqual([1, 50, 70, 80]);
+  controller.dispose();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(states).toEqual([1, 50, 70, 80]);
+});

@@ -1,4 +1,4 @@
-import { encodeFrame, payloadCeiling } from './framing';
+import { createFrameCodec } from './framing';
 import { prepareManifest } from './manifest';
 import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, isUuid } from './protocol-validation';
@@ -59,6 +59,7 @@ export async function offerFile(
     if (!a.abort.signal.aborted) {
       a.stage = 'failed';
       a.senderHasher?.destroy();
+      a.senderHasher = undefined;
       a.abort.abort();
       ctx.publish();
     }
@@ -82,16 +83,46 @@ export function handleFileAccept(
   });
 }
 
+const MAX_PREFETCH_BLOCKS = 3;
+
+function readSliceWithAbort(blob: Blob, signal: AbortSignal): Promise<ArrayBuffer> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    blob.arrayBuffer().then(
+      buf => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(buf);
+      },
+      err => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export async function runSendLoop(ctx: TransferContext, a: Active) {
   const manifest = a.manifest!;
   const file = a.file!;
-  const ceiling = payloadCeiling(ctx.maxMessage);
-  if (a.durable === 0) {
-    a.senderHasher = createBackgroundStreamingHasher();
+  const codec = createFrameCodec({
+    transferId: a.id,
+    epoch: ctx.deps.epoch,
+    fileSize: manifest.size,
+    maxMessageBytes: ctx.maxMessage
+  });
+  const ceiling = codec.ceiling;
+  if (a.durable === 0 && manifest.size > 0 && !manifest.fullFileSha256) {
+    a.senderHasher = createBackgroundStreamingHasher(bytes => {
+      if (ctx.active === a) ctx.setMemory('send-hash', bytes);
+    });
   }
 
   const prepareBlock = async (offset: number, length: number) => {
-    const bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    const bytes = new Uint8Array(
+      await readSliceWithAbort(file.slice(offset, offset + length), a.abort.signal)
+    );
     ctx.current(a);
     if (bytes.length !== length) throw new Error('SOURCE_TRUNCATED');
     const sha256 = await digestBlock(bytes);
@@ -99,8 +130,41 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
     return { bytes, sha256 };
   };
 
-  let prefetched:
-    { offset: number; promise: Promise<{ bytes: Uint8Array; sha256: string }> } | undefined;
+  const prefetched = new Map<
+    number,
+    { length: number; promise: Promise<{ bytes: Uint8Array; sha256: string }>; accounted: boolean }
+  >();
+  let prefetchBytes = 0;
+  const updatePrefetchMemory = () => {
+    if (ctx.active === a) ctx.setMemory('send-read', prefetchBytes);
+  };
+  const releasePrefetch = (offset: number) => {
+    const entry = prefetched.get(offset);
+    if (!entry) return;
+    prefetched.delete(offset);
+    if (entry.accounted) {
+      entry.accounted = false;
+      prefetchBytes = Math.max(0, prefetchBytes - entry.length);
+      updatePrefetchMemory();
+    }
+  };
+  const fillPrefetch = (fromOffset: number) => {
+    if (a.paused || a.abort.signal.aborted || ctx.active !== a || ctx.disposed) return;
+    for (
+      let candidate = fromOffset;
+      candidate < manifest.size && prefetched.size < MAX_PREFETCH_BLOCKS;
+      candidate += BLOCK_BYTES
+    ) {
+      if (prefetched.has(candidate)) continue;
+      const candidateLength = Math.min(BLOCK_BYTES, manifest.size - candidate);
+      if (candidate + candidateLength - a.durable > a.credit) break;
+      const promise = prepareBlock(candidate, candidateLength);
+      promise.catch(() => {});
+      prefetchBytes += candidateLength;
+      prefetched.set(candidate, { length: candidateLength, promise, accounted: true });
+      updatePrefetchMemory();
+    }
+  };
 
   try {
     for (
@@ -115,24 +179,27 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
         a.abort.signal
       );
       ctx.current(a);
-      const prepared =
-        prefetched && prefetched.offset === offset
-          ? await prefetched.promise
-          : await prepareBlock(offset, length);
-      prefetched = undefined;
+      const cached = prefetched.get(offset);
+      let prepared: { bytes: Uint8Array; sha256: string };
+      if (cached) {
+        try {
+          prepared = await cached.promise;
+        } finally {
+          releasePrefetch(offset);
+        }
+      } else {
+        prepared = await prepareBlock(offset, length);
+      }
+      ctx.current(a);
       const { bytes, sha256 } = prepared;
+      if (a.senderHasher?.waitForCapacity) {
+        await a.senderHasher.waitForCapacity(a.abort.signal);
+        ctx.current(a);
+      }
       a.senderHasher?.update(bytes);
       ctx.setMemory('send-block', bytes.length);
 
-      const nextOffset = offset + BLOCK_BYTES;
-      if (nextOffset < manifest.size && !a.paused) {
-        const nextLength = Math.min(BLOCK_BYTES, manifest.size - nextOffset);
-        if (nextOffset + nextLength - a.durable <= a.credit) {
-          const nextPromise = prepareBlock(nextOffset, nextLength);
-          nextPromise.catch(() => {});
-          prefetched = { offset: nextOffset, promise: nextPromise };
-        }
-      }
+      fillPrefetch(offset + BLOCK_BYTES);
 
       try {
         ctx.control({ type: 'BLOCK_BEGIN', ...ctx.identity(a), index, offset, length, sha256 });
@@ -145,15 +212,10 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
             await waitForLowWater(ctx.deps.channel, a.abort.signal);
             ctx.current(a);
           }
-          const encoded = encodeFrame(
-            {
-              transferId: a.id,
-              epoch: ctx.deps.epoch,
-              blockIndex: index,
-              offset: offset + position,
-              payload: bytes.subarray(position, position + size)
-            },
-            ctx.maxMessage
+          const encoded = codec.encode(
+            index,
+            offset + position,
+            bytes.subarray(position, position + size)
           );
           ctx.setMemory('encoded-frame', encoded.byteLength);
           try {
@@ -167,13 +229,25 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
         }
         ctx.control({ type: 'BLOCK_END', ...ctx.identity(a), index });
       } finally {
-        ctx.setMemory('send-block', 0);
+        if (ctx.active === a) ctx.setMemory('send-block', 0);
       }
     }
 
-    const fullFileSha256 =
-      a.manifest?.fullFileSha256 ??
-      (a.resumeHashPromise ? await a.resumeHashPromise : await a.senderHasher?.digest());
+    let fullFileSha256: string | undefined;
+    try {
+      fullFileSha256 =
+        a.manifest?.fullFileSha256 ??
+        (a.resumeHashPromise
+          ? await a.resumeHashPromise
+          : a.senderHasher
+            ? await a.senderHasher.digest()
+            : manifest.size === 0
+              ? await digestBlock(new Uint8Array(0))
+              : undefined);
+    } finally {
+      a.senderHasher?.destroy();
+      a.senderHasher = undefined;
+    }
     ctx.current(a);
     if (!fullFileSha256) throw new Error('FULL_FILE_SHA_MISSING');
     a.manifest = { ...manifest, fullFileSha256 };
@@ -181,8 +255,11 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
     ctx.publish();
     ctx.control({ type: 'FILE_END', ...ctx.identity(a), fullFileSha256 });
   } finally {
-    prefetched = undefined;
+    prefetched.clear();
+    prefetchBytes = 0;
+    updatePrefetchMemory();
     a.senderHasher?.destroy();
+    a.senderHasher = undefined;
   }
 }
 

@@ -10,7 +10,7 @@ import type {
 } from './storage-types';
 import { StorageError } from './storage-types';
 export class OpfsClient implements StoragePort {
-  readonly handlesStreamingHash = true;
+  readonly handlesStreamingHash = false;
   async interrupt(id: string): Promise<void> {
     if (this.disposed) throw new StorageError('STORAGE_CLOSED');
     this.worker.terminate();

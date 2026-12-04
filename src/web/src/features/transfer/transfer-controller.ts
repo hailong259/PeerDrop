@@ -3,23 +3,30 @@ import { payloadCeiling } from './framing';
 import { KeepaliveMonitor } from './keepalive';
 import { ProgressPublisher } from './progress';
 import { ProtocolHandshake } from './protocol-handshake';
-import type {
-  ControlMessage,
-  FileManifest,
-  ResumeAvailableEntry,
-  TransferProgress
+import {
+  encodeControlMessage,
+  parseControl,
+  type ControlMessage,
+  type FileManifest,
+  type ResumeAvailableEntry,
+  type TransferProgress
 } from './protocol-types';
-import { parseControl, serializeControl } from './protocol-types';
-import { BLOCK_BYTES, CONTROL_BYTES, CREDIT_BYTES, isUuid } from './protocol-validation';
+import {
+  BLOCK_BYTES,
+  CONTROL_BYTES,
+  CREDIT_BYTES,
+  isUuid,
+  utf8ByteLength
+} from './protocol-validation';
 import { acceptReceiveTransfer, handleBinaryFrame } from './receiver-pipeline';
 import type { ControlEvent } from './resume';
 import { ResumeNegotiation } from './resume-negotiation';
 import { offerFile } from './sender-pipeline';
-import { createStreamingHasher } from './streaming-hasher';
 import type { TextMessage } from './text-protocol';
 import {
   applyPauseState,
   cancelTransfer,
+  disposeHashers,
   failTransfer,
   handleAbortedStorageCleanup,
   handleChannelClosed
@@ -65,6 +72,7 @@ class Controller implements TransferController, TransferContext {
 
   private memory = new Map<string, number>();
   private chain = Promise.resolve();
+  private chainDepth = 0;
   private queuedMessages = 0;
   private queuedBytes = 0;
   private unsubscribeBuffer?: () => void;
@@ -142,7 +150,23 @@ class Controller implements TransferController, TransferContext {
   }
 
   enqueue(work: () => Promise<void>) {
-    this.chain = this.chain.then(work).catch(error => this.fail(this.code(error)));
+    const activeAtStart = this.active;
+    this.chainDepth++;
+    this.chain = this.chain
+      .then(work)
+      .catch(error => this.failQueued(activeAtStart, error))
+      .finally(() => {
+        this.chainDepth--;
+      });
+  }
+
+  private failQueued(activeAtStart: Active | undefined, error: unknown) {
+    if (this.disposed || this.lifetime.signal.aborted) return;
+    if (activeAtStart && (activeAtStart.abort.signal.aborted || this.active !== activeAtStart)) {
+      return;
+    }
+    if (!activeAtStart && this.active?.abort.signal.aborted) return;
+    this.fail(this.code(error));
   }
 
   ensureAuthority() {
@@ -194,12 +218,11 @@ class Controller implements TransferController, TransferContext {
       return;
     const budget = Math.min(CONTROL_BYTES, this.maxMessage);
     const packed: ResumeAvailableEntry[] = [];
-    const encoder = new TextEncoder();
     for (const entry of files.slice(0, 16)) {
       const candidate = [...packed, entry];
-      const bytes = encoder.encode(
+      const bytes = utf8ByteLength(
         JSON.stringify({ type: 'RESUME_AVAILABLE', epoch: this.deps.epoch, files: candidate })
-      ).length;
+      );
       if (bytes > budget) break;
       packed.push(entry);
     }
@@ -227,8 +250,14 @@ class Controller implements TransferController, TransferContext {
     this.control({ type: 'FILE_REJECT', ...this.identity(a), code });
     a.stage = 'cancelled';
     a.abort.abort();
-    a.senderHasher?.destroy();
-    a.receiverHasher?.destroy();
+    disposeHashers(a);
+    if (a.liveExport) {
+      const live = a.liveExport;
+      a.liveExport = undefined;
+      a.liveExportBytes = 0;
+      this.setMemory('live-export', 0);
+      void live.abort().catch(() => {});
+    }
     this.publish();
     if (a.stored) void this.deps.storage.close(a.id).catch(() => {});
   }
@@ -274,10 +303,8 @@ class Controller implements TransferController, TransferContext {
 
   control(value: ControlMessage) {
     if (this.disposed || this.deps.channel.readyState !== 'open') throw new Error('CHANNEL_CLOSED');
-    const json = serializeControl(value);
-    const length = new TextEncoder().encode(json).length;
-    if (length > this.maxMessage) throw new Error('PROTOCOL_UNSUPPORTED');
-    this.setMemory('encoded-control', length);
+    const { json, byteLength } = encodeControlMessage(value, this.maxMessage);
+    this.setMemory('encoded-control', byteLength);
     try {
       this.deps.channel.send(json);
     } finally {
@@ -300,8 +327,24 @@ class Controller implements TransferController, TransferContext {
 
   newActive(id: string, mode: 'send' | 'receive', manifest?: FileManifest): Active {
     this.active?.abort.abort();
-    this.active?.senderHasher?.destroy();
-    this.active?.receiverHasher?.destroy();
+    if (this.active) disposeHashers(this.active);
+    if (this.active && !isTerminalStage(this.active.stage) && this.active.liveExport) {
+      const stale = this.active.liveExport;
+      this.active.liveExport = undefined;
+      void stale.abort().catch(() => {});
+    }
+    for (const key of [
+      'live-export',
+      'send-read',
+      'send-block',
+      'receive-block',
+      'receive-hash',
+      'pending-commit',
+      'hash-read',
+      'send-hash'
+    ]) {
+      this.setMemory(key, 0);
+    }
     const active: Active = {
       id,
       mode,
@@ -320,10 +363,8 @@ class Controller implements TransferController, TransferContext {
       accepting: false,
       stored: false,
       paused: false,
-      receiverHasher:
-        mode === 'receive' && !this.deps.storage.handlesStreamingHash
-          ? createStreamingHasher()
-          : undefined
+      liveExportBytes: 0,
+      receiverHasher: undefined
     };
     this.active = active;
     this.publish();
@@ -383,8 +424,12 @@ class Controller implements TransferController, TransferContext {
     this.handshake.clearTimers();
     this.keepalive.stop();
     this.negotiation.dispose();
-    this.active?.senderHasher?.destroy();
-    this.active?.receiverHasher?.destroy();
+    if (this.active) disposeHashers(this.active);
+    if (this.active && !isTerminalStage(this.active.stage) && this.active.liveExport) {
+      const stale = this.active.liveExport;
+      this.active.liveExport = undefined;
+      void stale.abort().catch(() => {});
+    }
     this.active?.abort.abort(new Error('TRANSFER_DISPOSED'));
     this.lifetime.abort();
     this.changed();
@@ -403,7 +448,7 @@ class Controller implements TransferController, TransferContext {
       typeof value === 'string'
         ? value.length > CONTROL_BYTES
           ? Infinity
-          : new TextEncoder().encode(value).length
+          : utf8ByteLength(value)
         : value instanceof ArrayBuffer
           ? value.byteLength
           : Infinity;
@@ -456,15 +501,31 @@ class Controller implements TransferController, TransferContext {
     } else {
       this.keepalive.recordInbound();
     }
+    if (!parsed && this.chainDepth === 0) {
+      try {
+        this.setMemory('inbound-message', length);
+        try {
+          handleBinaryFrame(this, value as ArrayBuffer);
+        } finally {
+          this.setMemory('inbound-message', 0);
+        }
+      } catch (error) {
+        this.fail(this.code(error));
+      }
+      return;
+    }
     this.queuedMessages++;
     this.queuedBytes += length;
     this.setMemory('queue', this.queuedBytes);
+    this.chainDepth++;
+    let activeAtDispatch = this.active;
     this.chain = this.chain
       .then(async () => {
         this.queuedMessages--;
         this.queuedBytes -= length;
         this.setMemory('queue', this.queuedBytes);
         if (this.disposed) return;
+        activeAtDispatch = this.active;
         this.setMemory('inbound-message', length);
         try {
           if (parsed) await dispatchControlMessage(this, this.handshake, this.negotiation, parsed);
@@ -473,7 +534,10 @@ class Controller implements TransferController, TransferContext {
           this.setMemory('inbound-message', 0);
         }
       })
-      .catch(error => this.fail(this.code(error)));
+      .catch(error => this.failQueued(activeAtDispatch, error))
+      .finally(() => {
+        this.chainDepth--;
+      });
   };
 
   private closed = () => {

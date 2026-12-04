@@ -74,7 +74,8 @@ export async function exportVerifiedFile(
   storage: StoragePort,
   signal: AbortSignal,
   native?: NativeExportPort | null,
-  onBuffer: (bytes: number) => void = () => {}
+  onBuffer: (bytes: number) => void = () => {},
+  options?: { skipReverify?: boolean }
 ): Promise<ExportOutcome> {
   const id = record.manifest.transferId;
   if (activeExports.has(id)) return { kind: 'failed', code: 'EXPORT_BUSY' };
@@ -125,7 +126,11 @@ export async function exportVerifiedFile(
     if (!current || !eligible(current) || !sameManifest(record.manifest, current.manifest))
       throw new Error('EXPORT_UNVERIFIED');
     operation = true;
-    if (!(await storage.verify(id))) {
+    const alreadyVerified =
+      options?.skipReverify === true &&
+      current.stage === 'verified' &&
+      typeof current.manifest.fullFileSha256 === 'string';
+    if (!alreadyVerified && !(await storage.verify(id))) {
       await storage.setStage(id, 'failed');
       throw new Error('FILE_HASH_MISMATCH');
     }

@@ -24,7 +24,7 @@ export class Channel extends EventTarget {
   peer!: Channel;
   readyState = 'open';
   bufferedAmount = 0;
-  bufferedAmountLowThreshold = 524288;
+  bufferedAmountLowThreshold = 0;
   autoDrain = true;
   corrupt = false;
   controls: string[] = [];

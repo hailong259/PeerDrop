@@ -9,6 +9,21 @@ export interface LifecycleTargets {
   progressPublisher: ProgressPublisher;
 }
 
+export function disposeHashers(a: Active) {
+  a.senderHasher?.destroy();
+  a.senderHasher = undefined;
+  a.receiverHasher?.destroy();
+  a.receiverHasher = undefined;
+}
+
+function abortLiveExport(ctx: TransferContext, a: Active) {
+  const live = a.liveExport;
+  a.liveExport = undefined;
+  a.liveExportBytes = 0;
+  ctx.setMemory('live-export', 0);
+  if (live) void live.abort().catch(() => {});
+}
+
 export function applyPauseState(ctx: TransferContext, a: Active, paused: boolean) {
   a.paused = paused;
   a.stage = paused
@@ -32,8 +47,8 @@ export async function cancelTransfer(ctx: TransferContext, keepPartial: boolean,
       ctx.control({ type: 'CANCEL', ...ctx.identity(a), keepPartial });
     } catch {}
   }
-  a.senderHasher?.destroy();
-  a.receiverHasher?.destroy();
+  disposeHashers(a);
+  abortLiveExport(ctx, a);
   a.cancelKeep = keepPartial;
   a.stage = 'cancelled';
   a.abort.abort();
@@ -78,8 +93,8 @@ export function failTransfer(
   const a = ctx.active;
   if (ctx.disposed || (a && isTerminalStage(a.stage))) return;
   if (a) {
-    a.senderHasher?.destroy();
-    a.receiverHasher?.destroy();
+    disposeHashers(a);
+    abortLiveExport(ctx, a);
     a.stage = 'failed';
     a.abort.abort();
     if (notify) {
@@ -116,8 +131,8 @@ export function handleChannelClosed(ctx: TransferContext, targets: LifecycleTarg
   ctx.changed();
   const a = ctx.active;
   if (!a || isTerminalStage(a.stage)) return;
-  a.senderHasher?.destroy();
-  a.receiverHasher?.destroy();
+  disposeHashers(a);
+  abortLiveExport(ctx, a);
   a.paused = true;
   a.stage = 'paused';
   a.abort.abort(new Error('CHANNEL_CLOSED'));
