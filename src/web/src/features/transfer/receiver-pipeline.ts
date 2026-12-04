@@ -1,6 +1,6 @@
 import { createFrameCodec } from './framing';
 import type { ControlMessage } from './protocol-types';
-import { CREDIT_BYTES } from './protocol-validation';
+import { BLOCK_BYTES, CREDIT_BYTES } from './protocol-validation';
 import { ReceiveBlock } from './receive';
 import { waitForChange } from './send';
 import {
@@ -40,6 +40,18 @@ export async function acceptReceiveTransfer(
     if (ctx.deps.allowIncomingOffer && !ctx.deps.allowIncomingOffer(a.manifest!)) {
       reject(id, 'BATCH_CONSENT_REQUIRED');
       return;
+    }
+    if (ctx.deps.openLiveExport) {
+      const live = await ctx.deps.openLiveExport(a.manifest!, 0, a.abort.signal).catch(() => null);
+      if (live) {
+        if (a.abort.signal.aborted || ctx.active !== a || ctx.disposed) {
+          await live.abort().catch(() => {});
+          ctx.current(a);
+          return;
+        }
+        a.liveExport = live;
+      }
+      ctx.current(a);
     }
     a.accepted = true;
     a.stage = 'transferring';
@@ -87,12 +99,30 @@ export async function handleBlockEnd(
   const bytes = block.finish(message.index);
   const commitLength = bytes.length;
 
-  await waitForChange(() => a.pendingCommits < MAX_PENDING_COMMITS, ctx.changes, a.abort.signal);
+  await waitForChange(
+    () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 2 * BLOCK_BYTES,
+    ctx.changes,
+    a.abort.signal
+  );
   ctx.current(a);
   a.block = undefined;
   ctx.setMemory('receive-block', 0);
   a.nextReceiveOffset += commitLength;
   a.receiverHasher?.update(bytes);
+  if (a.liveExport) {
+    const live = a.liveExport;
+    const accepted = live.enqueueBlock(bytes, () => {
+      a.liveExportBytes = Math.max(0, a.liveExportBytes - commitLength);
+      if (ctx.active === a) ctx.setMemory('live-export', a.liveExportBytes);
+      ctx.changed();
+    });
+    if (accepted) {
+      a.liveExportBytes += commitLength;
+      ctx.setMemory('live-export', a.liveExportBytes);
+    } else {
+      a.liveExport = undefined;
+    }
+  }
   a.pendingCommits++;
   a.pendingCommitBytes += commitLength;
   a.storagePending = true;
@@ -173,7 +203,6 @@ export async function handleFileEnd(
     throw new Error('FILE_HASH_MISMATCH');
   ctx.current(a);
   a.manifest = { ...a.manifest!, fullFileSha256: message.fullFileSha256 };
-  await ctx.deps.storage.setStage(a.id, 'verified');
   await ctx.deps.storage.close(a.id);
   a.stage = 'verified';
   ctx.publish();

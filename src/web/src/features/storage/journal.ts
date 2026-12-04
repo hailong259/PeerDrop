@@ -21,8 +21,10 @@ export class IndexedDbJournal implements JournalPort {
     return (await this.database).getAll('transfers');
   }
   async put(record: TransferRecord) {
+    const durability =
+      record.stage === 'verifying' || record.stage === 'exporting' ? 'relaxed' : 'strict';
     const tx = (await this.database).transaction('transfers', 'readwrite', {
-      durability: 'strict'
+      durability
     });
     await Promise.all([tx.store.put(record), tx.done]);
   }
@@ -75,15 +77,11 @@ export class IndexedDbJournal implements JournalPort {
     const done = tx.done;
     done.catch(() => {});
     try {
-      await tx.objectStore('transfers').delete(id);
-      let cursor = await tx
-        .objectStore('blocks')
-        .openCursor(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
-      while (cursor) {
-        await cursor.delete();
-        cursor = await cursor.continue();
-      }
-      await done;
+      await Promise.all([
+        tx.objectStore('transfers').delete(id),
+        tx.objectStore('blocks').delete(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER])),
+        done
+      ]);
     } catch (error) {
       try {
         tx.abort();

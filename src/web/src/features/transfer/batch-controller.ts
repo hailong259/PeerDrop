@@ -540,7 +540,15 @@ export class BatchController {
     return this.allowsFile(entry) ? this.batch?.directory : undefined;
   }
   get currentDirectory(): FileSystemDirectoryHandle | undefined {
-    return this.batch?.directory;
+    return this.resume && !this.busy()
+      ? this.resume.directory
+      : (this.batch?.directory ?? this.resume?.directory);
+  }
+  resumeDirectoryFor(transferId: string): FileSystemDirectoryHandle | undefined {
+    if (this.resume?.id === transferId) {
+      return this.resume.directory ?? (this.busy() ? this.batch?.directory : undefined);
+    }
+    return undefined;
   }
   getFile(transferId: string): File | undefined {
     if (!this.batch) return undefined;

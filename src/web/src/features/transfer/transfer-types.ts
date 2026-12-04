@@ -1,4 +1,5 @@
 import type { FrameCodec } from './framing';
+import type { LiveExportHandle } from '../storage/live-export';
 import type {
   ControlMessage,
   FileManifest,
@@ -46,6 +47,11 @@ export interface TransferDependencies {
   allowIncomingOffer?: (manifest: FileManifest) => boolean;
   canAuthorize?: () => boolean;
   maxMessageBytes?: number;
+  openLiveExport?: (
+    manifest: FileManifest,
+    durableOffset: number,
+    signal?: AbortSignal
+  ) => Promise<LiveExportHandle | null>;
   prepare?: (
     file: File,
     signal: AbortSignal,
@@ -107,6 +113,8 @@ export interface Active {
   resumeHashPromise?: Promise<string>;
   frameCodec?: FrameCodec;
   frameCodecMaxMessage?: number;
+  liveExport?: LiveExportHandle;
+  liveExportBytes: number;
 }
 
 export type PermitMessage = Extract<

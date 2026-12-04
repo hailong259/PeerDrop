@@ -30,6 +30,20 @@ export async function readExactly(
 export function blockSha256(bytes: Uint8Array) {
   return bytesToHex(sha256(bytes));
 }
+export async function hashBlock(bytes: Uint8Array): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const view =
+      bytes.byteOffset === 0 &&
+      bytes.byteLength === bytes.buffer.byteLength &&
+      bytes.buffer instanceof ArrayBuffer
+        ? bytes
+        : new Uint8Array(bytes);
+    return bytesToHex(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', view as Uint8Array<ArrayBuffer>))
+    );
+  }
+  return blockSha256(bytes);
+}
 export async function recoverPrefix(
   record: TransferRecord,
   file: LockedFile,
@@ -64,7 +78,7 @@ export async function recoverPrefix(
     let matches = false;
     try {
       const bytes = await readExactly(file, offset, length, onBuffer);
-      matches = blockSha256(bytes) === block.sha256;
+      matches = (await hashBlock(bytes)) === block.sha256;
     } finally {
       onBuffer(0);
     }

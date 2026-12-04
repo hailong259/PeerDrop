@@ -409,3 +409,19 @@ it('flushes_periodically_on_large_transfers_and_on_final_block', async () => {
   expect(flushCount).toBe(4); // indices 0, 1, 7, 9 (last block)
   expect(await store.verify(id)).toBe(true);
 });
+it('caches_active_record_across_commitBlock_calls_and_evicts_on_close', async () => {
+  const f = fixture(),
+    store = f.make();
+  const getSpy = vi.spyOn(f.journal, 'get');
+  await store.create(f.manifest);
+  getSpy.mockClear();
+
+  await store.commitBlock(id, 0, f.a, hash(f.a));
+  await store.commitBlock(id, 1, f.b, hash(f.b));
+  expect(getSpy).not.toHaveBeenCalled();
+
+  await store.close(id);
+  const recovered = await store.recover(id);
+  expect(getSpy).toHaveBeenCalledOnce();
+  expect(recovered.checkpoint.durableOffset).toBe(2 * blockBytes);
+});

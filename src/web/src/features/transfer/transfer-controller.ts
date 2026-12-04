@@ -242,6 +242,13 @@ class Controller implements TransferController, TransferContext {
     a.abort.abort();
     a.senderHasher?.destroy();
     a.receiverHasher?.destroy();
+    if (a.liveExport) {
+      const live = a.liveExport;
+      a.liveExport = undefined;
+      a.liveExportBytes = 0;
+      this.setMemory('live-export', 0);
+      void live.abort().catch(() => {});
+    }
     this.publish();
     if (a.stored) void this.deps.storage.close(a.id).catch(() => {});
   }
@@ -313,6 +320,12 @@ class Controller implements TransferController, TransferContext {
     this.active?.abort.abort();
     this.active?.senderHasher?.destroy();
     this.active?.receiverHasher?.destroy();
+    if (this.active && !isTerminalStage(this.active.stage) && this.active.liveExport) {
+      const stale = this.active.liveExport;
+      this.active.liveExport = undefined;
+      void stale.abort().catch(() => {});
+    }
+    this.setMemory('live-export', 0);
     const active: Active = {
       id,
       mode,
@@ -331,6 +344,7 @@ class Controller implements TransferController, TransferContext {
       accepting: false,
       stored: false,
       paused: false,
+      liveExportBytes: 0,
       receiverHasher:
         mode === 'receive' && !this.deps.storage.handlesStreamingHash
           ? createStreamingHasher()
@@ -396,6 +410,11 @@ class Controller implements TransferController, TransferContext {
     this.negotiation.dispose();
     this.active?.senderHasher?.destroy();
     this.active?.receiverHasher?.destroy();
+    if (this.active && !isTerminalStage(this.active.stage) && this.active.liveExport) {
+      const stale = this.active.liveExport;
+      this.active.liveExport = undefined;
+      void stale.abort().catch(() => {});
+    }
     this.active?.abort.abort(new Error('TRANSFER_DISPOSED'));
     this.lifetime.abort();
     this.changed();
