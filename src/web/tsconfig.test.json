@@ -25,6 +25,7 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "tests/**/*.ts",
+    "tests/**/*.d.mts",
     "tests/**/*.tsx",
     "*.config.ts"
   ]
