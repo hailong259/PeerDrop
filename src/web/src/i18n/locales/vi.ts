@@ -93,6 +93,20 @@ export const vi: TranslationDictionary = {
     cancelScan: 'Hủy quét',
     scanQrButton: 'Bật camera quét QR',
     cameraAria: 'Camera quét QR',
+    scannerTitle: 'Quét mã QR ghép đôi',
+    scannerSubtitle: 'Hướng camera vào mã QR trên thiết bị còn lại',
+    cameraPermissionPending: 'Đang chờ cấp quyền camera. Bạn vẫn có thể nhập mã 5 ký tự ở trên.',
+    cameraStarting: 'Đang mở ống kính camera…',
+    scannerGuide: 'Đưa mã QR vào giữa khung ngắm',
+    qrInvalidContinue:
+      'Mã QR này không phải lời mời PeerDrop tại địa chỉ hiện tại — giữ nguyên camera để thử mã khác.',
+    switchToManual: 'Nhập mã 5 ký tự thủ công',
+    escToCloseHint: 'Nhấn Esc để đóng',
+    cameraHints: {
+      permission: 'Quyền truy cập camera đã bị từ chối trong trình duyệt.',
+      notFound: 'Không tìm thấy camera khả dụng trên thiết bị này.',
+      inUse: 'Camera đang được sử dụng bởi ứng dụng hoặc tab khác.'
+    },
     qrDialogAria: 'QR ghép đôi',
     qrDialogImgAlt: 'QR ghép đôi phóng to',
     qrDialogCodeLabel: 'Mã ghép đôi:',

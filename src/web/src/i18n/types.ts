@@ -84,6 +84,19 @@ export interface TranslationDictionary {
     cancelScan: string;
     scanQrButton: string;
     cameraAria: string;
+    scannerTitle: string;
+    scannerSubtitle: string;
+    cameraPermissionPending: string;
+    cameraStarting: string;
+    scannerGuide: string;
+    qrInvalidContinue: string;
+    switchToManual: string;
+    escToCloseHint: string;
+    cameraHints: {
+      permission: string;
+      notFound: string;
+      inUse: string;
+    };
     qrDialogAria: string;
     qrDialogImgAlt: string;
     qrDialogCodeLabel: string;
