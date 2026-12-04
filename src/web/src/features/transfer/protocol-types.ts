@@ -14,7 +14,8 @@ import {
   isSha256,
   isUint,
   isUuid,
-  requireProtocol
+  requireProtocol,
+  utf8ByteLength
 } from './protocol-validation';
 export interface FileManifest {
   protocolVersion: 1 | 2;
@@ -266,6 +267,37 @@ export function parseControl(json: string, maxControlBytes = CONTROL_BYTES): Con
   exactKeys(value, keys);
   return value as unknown as ControlMessage;
 }
+const FAST_OUTBOUND_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
+  'PING',
+  'PONG',
+  'BLOCK_BEGIN',
+  'BLOCK_END',
+  'CHECKPOINT_ACK',
+  'TRANSFER_PROGRESS',
+  'FILE_ACCEPT',
+  'FILE_REJECT',
+  'FILE_END',
+  'FILE_VERIFIED',
+  'PAUSE',
+  'CANCEL',
+  'ERROR'
+]);
+
+export function encodeControlMessage(
+  value: ControlMessage,
+  maxBytes = CONTROL_BYTES
+): { json: string; byteLength: number } {
+  const json = JSON.stringify(value);
+  requireProtocol(json.length <= CONTROL_BYTES, 'CONTROL_TOO_LARGE');
+  const byteLength = utf8ByteLength(json);
+  requireProtocol(byteLength <= CONTROL_BYTES, 'CONTROL_TOO_LARGE');
+  if (!FAST_OUTBOUND_TYPES.has(value.type)) {
+    parseControl(json);
+  }
+  if (!(byteLength <= maxBytes)) throw new Error('PROTOCOL_UNSUPPORTED');
+  return { json, byteLength };
+}
+
 export function serializeControl(value: ControlMessage): string {
   const json = JSON.stringify(value);
   parseControl(json);

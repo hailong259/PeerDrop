@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { encodeFrame, decodeFrame, payloadCeiling } from './framing';
-import { parseControl, serializeControl } from './protocol-types';
+import { encodeFrame, decodeFrame, payloadCeiling, createFrameCodec } from './framing';
+import { parseControl, serializeControl, encodeControlMessage } from './protocol-types';
 import { validateManifest, prepareManifest } from './manifest';
 
 const transferId = '550e8400-e29b-41d4-a716-446655440000',
@@ -80,6 +80,65 @@ describe('binary protocol', () => {
       else view.setBigUint64(44, BigInt(limits.fileSize + i));
       expect(() => decodeFrame(encoded, limits)).toThrow();
     }
+  });
+  it('createFrameCodec_validates_limits_upfront_and_distinguishes_invalid_vs_stale_uuid_bytes', () => {
+    expect(() => createFrameCodec({ ...limits, transferId: 'invalid' })).toThrow(
+      'PROTOCOL_INVALID'
+    );
+    expect(() => createFrameCodec({ ...limits, epoch: 'invalid' })).toThrow('PROTOCOL_INVALID');
+    const codec = createFrameCodec(limits);
+    expect(codec.ceiling).toBe(16320);
+
+    const encoded = codec.encode(1, 1048576 + 19, new Uint8Array([9, 8, 7]));
+    const decoded = codec.decode(encoded);
+    expect(decoded.transferId).toBe(transferId);
+    expect(decoded.epoch).toBe(epoch);
+    expect(decoded.blockIndex).toBe(1);
+    expect(decoded.offset).toBe(1048576 + 19);
+    expect(Array.from(decoded.payload)).toEqual([9, 8, 7]);
+
+    // Different valid v4 UUID -> STALE_OR_WRONG_TRANSFER
+    const wrongTransfer = encoded.slice(0);
+    const wrongBytes = new Uint8Array(wrongTransfer);
+    wrongBytes[8] = (wrongBytes[8] ?? 0) ^ 0xff;
+    expect(() => codec.decode(wrongTransfer)).toThrow('STALE_OR_WRONG_TRANSFER');
+
+    // Invalid v4 version nibble -> PROTOCOL_INVALID
+    const badVersion = encoded.slice(0);
+    new Uint8Array(badVersion)[14] = 0x10;
+    expect(() => codec.decode(badVersion)).toThrow('PROTOCOL_INVALID');
+
+    // Invalid v4 variant bits -> PROTOCOL_INVALID
+    const badVariant = encoded.slice(0);
+    new Uint8Array(badVariant)[16] = 0x00;
+    expect(() => codec.decode(badVariant)).toThrow('PROTOCOL_INVALID');
+
+    // Epoch wrong valid v4 UUID -> STALE_OR_WRONG_TRANSFER; invalid epoch v4 bits -> PROTOCOL_INVALID
+    const wrongEpoch = encoded.slice(0);
+    const wrongEpochBytes = new Uint8Array(wrongEpoch);
+    wrongEpochBytes[24] = (wrongEpochBytes[24] ?? 0) ^ 0xff;
+    expect(() => codec.decode(wrongEpoch)).toThrow('STALE_OR_WRONG_TRANSFER');
+
+    const badEpochVersion = encoded.slice(0);
+    new Uint8Array(badEpochVersion)[30] = 0x10;
+    expect(() => codec.decode(badEpochVersion)).toThrow('PROTOCOL_INVALID');
+
+    const badEpochVariant = encoded.slice(0);
+    new Uint8Array(badEpochVariant)[32] = 0x00;
+    expect(() => codec.decode(badEpochVariant)).toThrow('PROTOCOL_INVALID');
+
+    // > 4 GiB offset round-trip (exercises high 32-bit word > 0)
+    const largeCodec = createFrameCodec({
+      ...limits,
+      fileSize: 5 * 1024 ** 3
+    });
+    const largeOffset = 4096 * 1048576 + 19;
+    const largeDecoded = largeCodec.decode(
+      largeCodec.encode(4096, largeOffset, new Uint8Array([42]))
+    );
+    expect(largeDecoded.blockIndex).toBe(4096);
+    expect(largeDecoded.offset).toBe(largeOffset);
+    expect(Array.from(largeDecoded.payload)).toEqual([42]);
   });
 });
 describe('bounded control and manifest', () => {
@@ -346,5 +405,43 @@ describe('bounded control and manifest', () => {
     expect(() => parseControl(JSON.stringify({ ...ping, extra: 1 }))).toThrow();
     expect(() => parseControl(JSON.stringify({ ...pong, transferId }))).toThrow();
     expect(() => parseControl(JSON.stringify({ type: 'PING', epoch: 'invalid' }))).toThrow();
+  });
+  it('encodeControlMessage_enforces_byte_limits_and_returns_utf8_byteLength', () => {
+    const ping = { type: 'PING' as const, epoch };
+    const encoded = encodeControlMessage(ping, 8192);
+    expect(encoded.json).toBe(JSON.stringify(ping));
+    expect(encoded.byteLength).toBe(new TextEncoder().encode(encoded.json).length);
+
+    expect(() => encodeControlMessage(ping, 10)).toThrow('PROTOCOL_UNSUPPORTED');
+
+    const oversized = {
+      type: 'ERROR' as const,
+      epoch,
+      transferId,
+      code: 'A'.repeat(8200)
+    };
+    expect(() => encodeControlMessage(oversized, 65536)).toThrow('CONTROL_TOO_LARGE');
+
+    const invalidOffer = {
+      type: 'FILE_OFFER' as const,
+      epoch,
+      permitId: epoch,
+      manifest: { ...manifest, size: -1 }
+    };
+    expect(() => encodeControlMessage(invalidOffer, 8192)).toThrow('PROTOCOL_INVALID');
+
+    // Multi-byte UTF-8 message: byteLength > string.length and slow-path exceeding maxBytes
+    const utf8Offer = {
+      type: 'FILE_OFFER' as const,
+      epoch,
+      permitId: epoch,
+      manifest: { ...manifest, name: 'Ả'.repeat(200) }
+    };
+    const utf8Encoded = encodeControlMessage(utf8Offer, 8192);
+    expect(utf8Encoded.byteLength).toBeGreaterThan(utf8Encoded.json.length);
+    expect(() => encodeControlMessage(utf8Offer, utf8Encoded.byteLength - 1)).toThrow(
+      'PROTOCOL_UNSUPPORTED'
+    );
+    expect(() => encodeControlMessage(ping, Number.NaN)).toThrow('PROTOCOL_UNSUPPORTED');
   });
 });

@@ -1,4 +1,4 @@
-import { decodeFrame } from './framing';
+import { createFrameCodec } from './framing';
 import type { ControlMessage } from './protocol-types';
 import { CREDIT_BYTES } from './protocol-validation';
 import { ReceiveBlock } from './receive';
@@ -134,14 +134,18 @@ export function handleBinaryFrame(ctx: TransferContext, buffer: ArrayBuffer) {
   const a = ctx.active;
   if (!a || a.mode !== 'receive' || !a.accepted || !a.block || isTerminalStage(a.stage))
     throw new Error('DATA_BEFORE_CONSENT');
-  let frame;
-  try {
-    frame = decodeFrame(buffer, {
+  if (!a.frameCodec || a.frameCodecMaxMessage !== ctx.maxMessage) {
+    a.frameCodec = createFrameCodec({
       transferId: a.id,
       epoch: ctx.deps.epoch,
       fileSize: a.manifest!.size,
       maxMessageBytes: ctx.maxMessage
     });
+    a.frameCodecMaxMessage = ctx.maxMessage;
+  }
+  let frame;
+  try {
+    frame = a.frameCodec.decode(buffer);
   } catch (error) {
     if ((error as Error).message === 'STALE_OR_WRONG_TRANSFER') return;
     throw error;

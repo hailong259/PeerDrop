@@ -84,6 +84,8 @@ function failureCode(error: unknown, fallback: string) {
   return fallback;
 }
 
+const BATCH_PROGRESS_COALESCE_MS = 200;
+
 export class BatchController {
   private batch?: Batch;
   private closed = false;
@@ -93,6 +95,8 @@ export class BatchController {
   private pendingPermit?: { offer: Offer; timer: Timer };
   private authorityTimer?: Timer;
   private authorityWaiter?: (authorized: boolean) => void;
+  private progressPublishTimer?: Timer;
+  private lastProgressPublishAt?: number;
   private resume?: {
     id: string;
     directory?: FileSystemDirectoryHandle;
@@ -556,6 +560,8 @@ export class BatchController {
     if (!batch || !this.busy()) return;
     const entry = batch.view.entries[batch.view.currentIndex];
     if (!entry || entry.transferId !== progress.transferId) return;
+    const prevEntryStage = entry.stage;
+    const prevProgressStage = entry.progress?.stage;
     entry.progress = { ...progress };
     if (progress.stage === 'failed' || progress.stage === 'cancelled') {
       this.stop(batch, 'FILE_INTERRUPTED');
@@ -571,7 +577,11 @@ export class BatchController {
       return;
     }
     if (progress.stage !== 'idle') entry.stage = 'transferring';
-    this.publish(batch);
+    if (prevEntryStage !== entry.stage || prevProgressStage !== progress.stage) {
+      this.publish(batch);
+    } else {
+      this.scheduleProgressPublish(batch);
+    }
   }
 
   private startNext(batch: Batch) {
@@ -881,6 +891,8 @@ export class BatchController {
       this.clearTimer(this.batch);
       this.batch.saving?.abort();
     }
+    this.clearProgressPublishTimer();
+    this.lastProgressPublishAt = undefined;
     this.clearAuthorityGrace();
     this.resolveAuthorityWaiter(false);
     this.resume?.saving?.abort();
@@ -966,8 +978,36 @@ export class BatchController {
   }
   private publish(batch: Batch) {
     if (this.closed || this.batch !== batch) return;
+    this.clearProgressPublishTimer();
+    this.lastProgressPublishAt = this.now();
     this.snapshot = { ...batch.view, entries: batch.view.entries.map(entry => ({ ...entry })) };
     this.deps.onState?.(this.snapshot);
+  }
+  private clearProgressPublishTimer() {
+    if (this.progressPublishTimer !== undefined) {
+      clearTimeout(this.progressPublishTimer);
+      this.progressPublishTimer = undefined;
+    }
+  }
+  private scheduleProgressPublish(batch: Batch) {
+    const elapsed =
+      this.lastProgressPublishAt === undefined
+        ? BATCH_PROGRESS_COALESCE_MS
+        : this.now() - this.lastProgressPublishAt;
+    if (elapsed < 0 || elapsed >= BATCH_PROGRESS_COALESCE_MS) {
+      this.publish(batch);
+      return;
+    }
+    if (this.progressPublishTimer !== undefined) return;
+    this.progressPublishTimer = setTimeout(
+      () => {
+        this.progressPublishTimer = undefined;
+        if (!this.closed && this.batch === batch && this.busy()) {
+          this.publish(batch);
+        }
+      },
+      Math.max(0, BATCH_PROGRESS_COALESCE_MS - elapsed)
+    );
   }
   private clearTimer(batch: Batch) {
     if (batch.timer !== undefined) clearTimeout(batch.timer);
@@ -1000,6 +1040,8 @@ export class BatchController {
   }
   private finish(batch: Batch, stage: 'done' | 'rejected' | 'cancelled', reason?: string) {
     this.clearTimer(batch);
+    this.clearProgressPublishTimer();
+    this.lastProgressPublishAt = undefined;
     this.clearAuthorityGrace();
     this.resolveAuthorityWaiter(false);
     this.isPausedState = false;

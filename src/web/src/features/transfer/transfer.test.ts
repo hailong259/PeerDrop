@@ -1,5 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import { randomUUID, createHash } from 'node:crypto';
+import { encodeFrame } from './framing';
 import {
   fixture,
   file,
@@ -616,4 +617,87 @@ it('probeLiveness_returns_true_on_PONG_and_false_on_timeout', async () => {
   const deadPromise = f.sender.probeLiveness?.(1500);
   await vi.advanceTimersByTimeAsync(1500);
   expect(await deadPromise).toBe(false);
+});
+
+it('processes_binary_frames_synchronously_when_chain_idle_while_preserving_fifo_behind_pending_control', async () => {
+  const f = fixture();
+  await f.receiver.waitForProtocol();
+
+  const transferId = randomUUID();
+  const permitId = randomUUID();
+  const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  const sha256 = createHash('sha256').update(payload).digest('hex');
+
+  f.receiver.onPermit({
+    permitId,
+    sessionId: '750e8400-e29b-41d4-a716-446655440002',
+    senderId: actorA,
+    receiverId: actorB,
+    transferId,
+    expiresAt: new Date(Date.now() + 10_000).toISOString()
+  });
+
+  f.b.dispatchEvent(
+    new MessageEvent('message', {
+      data: JSON.stringify({
+        type: 'FILE_OFFER',
+        epoch,
+        permitId,
+        manifest: {
+          protocolVersion: 2,
+          transferId,
+          size: 8,
+          fastFingerprint: '0'.repeat(64),
+          integrityBlockSize: 1048576,
+          name: 'fast.bin',
+          mimeType: 'application/octet-stream',
+          lastModified: 1
+        }
+      })
+    })
+  );
+
+  await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('transferring'));
+  // Let FILE_OFFER / accept chain settle
+  await new Promise(resolve => setTimeout(resolve, 10));
+
+  // Dispatch BLOCK_BEGIN and immediately in the same tick dispatch frame1:
+  // frame1 MUST wait behind BLOCK_BEGIN in FIFO order (not throw DATA_BEFORE_CONSENT).
+  f.b.dispatchEvent(
+    new MessageEvent('message', {
+      data: JSON.stringify({
+        type: 'BLOCK_BEGIN',
+        epoch,
+        transferId,
+        index: 0,
+        offset: 0,
+        length: 8,
+        sha256
+      })
+    })
+  );
+  f.b.dispatchEvent(
+    new MessageEvent('message', {
+      data: encodeFrame(
+        { transferId, epoch, blockIndex: 0, offset: 0, payload: payload.subarray(0, 4) },
+        65536
+      )
+    })
+  );
+
+  await vi.waitFor(() => expect(f.receiver.progress?.bytesReceived).toBe(4));
+  expect(f.receiver.progress?.stage).toBe('transferring');
+  // Flush remaining microtask from the queued chain's .finally() so chainDepth settles to 0
+  await Promise.resolve();
+
+  // Chain is now idle: dispatching frame2 MUST update bytesReceived synchronously without awaiting microtasks.
+  f.b.dispatchEvent(
+    new MessageEvent('message', {
+      data: encodeFrame(
+        { transferId, epoch, blockIndex: 0, offset: 4, payload: payload.subarray(4, 8) },
+        65536
+      )
+    })
+  );
+  expect(f.receiver.progress?.bytesReceived).toBe(8);
 });

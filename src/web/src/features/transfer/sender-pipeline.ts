@@ -1,4 +1,4 @@
-import { encodeFrame, payloadCeiling } from './framing';
+import { createFrameCodec } from './framing';
 import { prepareManifest } from './manifest';
 import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, isUuid } from './protocol-validation';
@@ -85,7 +85,13 @@ export function handleFileAccept(
 export async function runSendLoop(ctx: TransferContext, a: Active) {
   const manifest = a.manifest!;
   const file = a.file!;
-  const ceiling = payloadCeiling(ctx.maxMessage);
+  const codec = createFrameCodec({
+    transferId: a.id,
+    epoch: ctx.deps.epoch,
+    fileSize: manifest.size,
+    maxMessageBytes: ctx.maxMessage
+  });
+  const ceiling = codec.ceiling;
   if (a.durable === 0) {
     a.senderHasher = createBackgroundStreamingHasher();
   }
@@ -145,15 +151,10 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
             await waitForLowWater(ctx.deps.channel, a.abort.signal);
             ctx.current(a);
           }
-          const encoded = encodeFrame(
-            {
-              transferId: a.id,
-              epoch: ctx.deps.epoch,
-              blockIndex: index,
-              offset: offset + position,
-              payload: bytes.subarray(position, position + size)
-            },
-            ctx.maxMessage
+          const encoded = codec.encode(
+            index,
+            offset + position,
+            bytes.subarray(position, position + size)
           );
           ctx.setMemory('encoded-frame', encoded.byteLength);
           try {

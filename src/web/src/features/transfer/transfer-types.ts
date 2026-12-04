@@ -1,3 +1,4 @@
+import type { FrameCodec } from './framing';
 import type {
   ControlMessage,
   FileManifest,
@@ -104,6 +105,8 @@ export interface Active {
   senderHasher?: AsyncStreamingHasher;
   receiverHasher?: StreamingHasher;
   resumeHashPromise?: Promise<string>;
+  frameCodec?: FrameCodec;
+  frameCodecMaxMessage?: number;
 }
 
 export type PermitMessage = Extract<
