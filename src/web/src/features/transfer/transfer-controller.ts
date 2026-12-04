@@ -325,7 +325,16 @@ class Controller implements TransferController, TransferContext {
       this.active.liveExport = undefined;
       void stale.abort().catch(() => {});
     }
-    this.setMemory('live-export', 0);
+    for (const key of [
+      'live-export',
+      'send-read',
+      'send-block',
+      'receive-block',
+      'pending-commit',
+      'hash-read'
+    ]) {
+      this.setMemory(key, 0);
+    }
     const active: Active = {
       id,
       mode,

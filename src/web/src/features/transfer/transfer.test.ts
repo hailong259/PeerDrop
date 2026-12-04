@@ -1,10 +1,13 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import { randomUUID, createHash } from 'node:crypto';
 import { encodeFrame } from './framing';
+import { HIGH_WATER, LOW_WATER, waitForLowWater } from './send';
+import { BLOCK_BYTES } from './protocol-validation';
 import {
   fixture,
   file,
   epoch,
+  sessionId,
   actorA,
   actorB,
   cleanupTransfers
@@ -700,4 +703,238 @@ it('processes_binary_frames_synchronously_when_chain_idle_while_preserving_fifo_
     })
   );
   expect(f.receiver.progress?.bytesReceived).toBe(8);
+});
+
+it('low_water_threshold_resumes_at_high_fill_ratio', async () => {
+  const f = fixture();
+  const ac = new AbortController();
+  expect(HIGH_WATER).toBe(2097152);
+  expect(LOW_WATER).toBe(1572864);
+
+  f.a.bufferedAmount = HIGH_WATER + 65536;
+  const waiting = waitForLowWater(f.a as unknown as RTCDataChannel, ac.signal);
+  expect(f.a.bufferedAmountLowThreshold).toBe(1572864);
+
+  // Simulate partial SCTP drain down to 1.5 MiB (still above old 512 KiB threshold)
+  f.a.bufferedAmount = 1572864;
+  f.a.dispatchEvent(new Event('bufferedamountlow'));
+  await expect(waiting).resolves.toBeUndefined();
+});
+
+it('sender_prefetches_up_to_3_blocks_while_channel_stalls_within_credit_and_bounds_memory', async () => {
+  const f = fixture();
+  const srcFile = file(6 * BLOCK_BYTES);
+  const readOffsets: number[] = [];
+  const origSlice = srcFile.slice.bind(srcFile);
+  srcFile.slice = ((start?: number, end?: number, contentType?: string) => {
+    if (typeof start === 'number' && typeof end === 'number') {
+      readOffsets.push(start);
+    }
+    return origSlice(start, end, contentType);
+  }) as typeof srcFile.slice;
+
+  // Reset offsets and park bufferedAmount at HIGH_WATER right when FILE_OFFER arrives on receiver
+  const origPeerDispatch = f.b.dispatchEvent.bind(f.b);
+  f.b.dispatchEvent = (event: Event) => {
+    if (event instanceof MessageEvent && typeof event.data === 'string') {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'FILE_OFFER') {
+        readOffsets.length = 0;
+        f.a.autoDrain = false;
+        f.a.bufferedAmount = HIGH_WATER;
+      }
+    }
+    return origPeerDispatch(event);
+  };
+
+  await f.sender.offer(srcFile);
+  await vi.waitFor(() => expect(f.sender.metrics.bufferWaits).toBe(1), { timeout: 5000 });
+  // Wait briefly for in-flight prefetch reads + digests to settle
+  await vi.waitFor(() => expect(readOffsets).toHaveLength(4), { timeout: 2000 });
+
+  expect(readOffsets).toEqual([0, BLOCK_BYTES, 2 * BLOCK_BYTES, 3 * BLOCK_BYTES]);
+  expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32 * BLOCK_BYTES);
+
+  f.a.autoDrain = true;
+  f.a.drain();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
+  expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32 * BLOCK_BYTES);
+});
+
+it('sender_prefetch_does_not_read_past_credit_window_when_receiver_holds_commits', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.target.hold(new Promise<void>(r => (release = r)));
+  const srcFile = file(12 * BLOCK_BYTES);
+  const readOffsets: number[] = [];
+  const origSlice = srcFile.slice.bind(srcFile);
+  srcFile.slice = ((start?: number, end?: number, contentType?: string) => {
+    if (typeof start === 'number' && typeof end === 'number') {
+      readOffsets.push(start);
+    }
+    return origSlice(start, end, contentType);
+  }) as typeof srcFile.slice;
+
+  const origPeerDispatch = f.b.dispatchEvent.bind(f.b);
+  f.b.dispatchEvent = (event: Event) => {
+    if (event instanceof MessageEvent && typeof event.data === 'string') {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'FILE_OFFER') {
+        readOffsets.length = 0;
+      }
+    }
+    return origPeerDispatch(event);
+  };
+
+  await f.sender.offer(srcFile);
+  await vi.waitFor(() => expect(f.sender.metrics.outstandingBytes).toBe(8 * BLOCK_BYTES), {
+    timeout: 5000
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(Math.max(...readOffsets)).toBeLessThan(8 * BLOCK_BYTES);
+
+  release();
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
+}, 15000);
+
+it('propagates_SOURCE_TRUNCATED_from_prefetched_block_and_resets_engine_buffer', async () => {
+  const f = fixture();
+  const baseFile = file(4 * BLOCK_BYTES);
+  const origSlice = baseFile.slice.bind(baseFile);
+  let offerSeen = false;
+  const origPeerDispatch = f.b.dispatchEvent.bind(f.b);
+  f.b.dispatchEvent = (event: Event) => {
+    if (event instanceof MessageEvent && typeof event.data === 'string') {
+      if (JSON.parse(event.data).type === 'FILE_OFFER') offerSeen = true;
+    }
+    return origPeerDispatch(event);
+  };
+  baseFile.slice = ((start?: number, end?: number, contentType?: string) => {
+    const sliced = origSlice(start, end, contentType);
+    if (offerSeen && start === BLOCK_BYTES) {
+      return new Blob([new Uint8Array(10)]);
+    }
+    return sliced;
+  }) as typeof baseFile.slice;
+
+  await f.sender.offer(baseFile);
+  await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('failed'), { timeout: 5000 });
+  expect(f.sender.metrics.engineBufferBytes).toBe(0);
+});
+
+function createStalledPrefetchFixture(stallOffset: number, stallChannel = false) {
+  const f = fixture();
+  const srcFile = file(5 * BLOCK_BYTES);
+  const origSlice = srcFile.slice.bind(srcFile);
+  let releasePendingRead!: () => void;
+  let held = false;
+  let offerSent = false;
+  const origPeerDispatch = f.b.dispatchEvent.bind(f.b);
+  f.b.dispatchEvent = (event: Event) => {
+    if (event instanceof MessageEvent && typeof event.data === 'string') {
+      if (JSON.parse(event.data).type === 'FILE_OFFER') {
+        offerSent = true;
+        if (stallChannel) {
+          f.a.autoDrain = false;
+          f.a.bufferedAmount = HIGH_WATER;
+        }
+      }
+    }
+    return origPeerDispatch(event);
+  };
+  srcFile.slice = ((start?: number, end?: number, contentType?: string) => {
+    const blob = origSlice(start, end, contentType);
+    if (offerSent && !held && start === stallOffset) {
+      held = true;
+      const gated = blob.arrayBuffer.bind(blob);
+      blob.arrayBuffer = () =>
+        new Promise<ArrayBuffer>(resolve => {
+          releasePendingRead = () => void gated().then(resolve);
+        });
+    }
+    return blob;
+  }) as typeof srcFile.slice;
+  return {
+    f,
+    srcFile,
+    getRelease: () => releasePendingRead
+  };
+}
+
+it('resets_send_read_buffer_when_replaced_with_pending_prefetch_and_handles_pause_continue', async () => {
+  const { f, srcFile, getRelease } = createStalledPrefetchFixture(2 * BLOCK_BYTES, true);
+
+  await f.sender.offer(srcFile);
+  await vi.waitFor(() => expect(f.sender.metrics.bufferWaits).toBe(1), { timeout: 5000 });
+  await vi.waitFor(() => expect(getRelease()).toBeTypeOf('function'), { timeout: 2000 });
+  expect(f.sender.metrics.engineBufferBytes).toBeGreaterThan(0);
+
+  // Pause and continue works cleanly before aborting/replacing
+  f.sender.pause();
+  expect(f.sender.progress?.stage).toBe('paused');
+  f.sender.continueCurrent();
+  expect(f.sender.progress?.stage).toBe('transferring');
+
+  // Inject FILE_REJECT and synchronously replace ctx.active with a new FILE_OFFER before runSendLoop's finally settles
+  const offer = JSON.parse(f.a.controls.find(c => JSON.parse(c).type === 'FILE_OFFER')!);
+  f.a.dispatchEvent(
+    new MessageEvent('message', {
+      data: JSON.stringify({
+        type: 'FILE_REJECT',
+        epoch,
+        transferId: offer.manifest.transferId,
+        code: 'USER_REJECTED'
+      })
+    })
+  );
+
+  const replacementId = randomUUID();
+  const replacementPermit = {
+    permitId: randomUUID(),
+    sessionId,
+    senderId: actorB,
+    receiverId: actorA,
+    transferId: replacementId,
+    expiresAt: new Date(Date.now() + 10000).toISOString()
+  };
+  f.sender.onPermit(replacementPermit);
+  f.a.dispatchEvent(
+    new MessageEvent('message', {
+      data: JSON.stringify({
+        type: 'FILE_OFFER',
+        epoch,
+        permitId: replacementPermit.permitId,
+        manifest: {
+          protocolVersion: 2,
+          transferId: replacementId,
+          size: 0,
+          fastFingerprint: '0'.repeat(64),
+          integrityBlockSize: BLOCK_BYTES,
+          name: 'replacement.bin',
+          mimeType: 'application/octet-stream',
+          lastModified: 1
+        }
+      })
+    })
+  );
+  await vi.waitFor(() => expect(f.sender.currentFile?.transferId).toBe(replacementId));
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(f.sender.metrics.engineBufferBytes).toBe(0);
+
+  getRelease()();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(f.sender.metrics.engineBufferBytes).toBe(0);
+});
+
+it('cancelling_sender_with_hanging_prefetch_read_resets_engine_buffer_immediately', async () => {
+  const { f, srcFile, getRelease } = createStalledPrefetchFixture(BLOCK_BYTES, false);
+
+  await f.sender.offer(srcFile);
+  await vi.waitFor(() => expect(getRelease()).toBeTypeOf('function'), { timeout: 2000 });
+  await vi.waitFor(() => expect(f.sender.metrics.engineBufferBytes).toBeGreaterThan(0));
+
+  await f.sender.cancel(false);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(f.sender.metrics.engineBufferBytes).toBe(0);
 });

@@ -1,5 +1,5 @@
 export const HIGH_WATER = 2097152,
-  LOW_WATER = 524288;
+  LOW_WATER = 1572864;
 export function waitForChange(
   condition: () => boolean,
   events: EventTarget,
