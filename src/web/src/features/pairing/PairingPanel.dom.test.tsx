@@ -460,4 +460,104 @@ describe('PairingPanel (DOM)', () => {
       expect(stopTrack2).toHaveBeenCalledTimes(2);
     });
   });
+
+  it('opens QrScannerModal on stream ready, closes on Escape or backdrop, and switches focus to manual input', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const sig = createMockSignaling();
+
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }]
+    } as unknown as MediaStream;
+    let resolvePending!: (stream: MediaStream) => void;
+    const getUserMediaMock = vi.fn(
+      () =>
+        new Promise<MediaStream>(resolve => {
+          resolvePending = resolve;
+        })
+    );
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock }
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(() => new ImageData(2, 2))
+    } as unknown as CanvasRenderingContext2D);
+
+    render(
+      <I18nProvider locale="en">
+        <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+      </I18nProvider>
+    );
+
+    const scanBtn = await screen.findByRole('button', { name: 'Scan QR with camera' });
+    await waitFor(() => expect(scanBtn).toBeEnabled());
+
+    // While permission is pending, Cancel scan is on the card and modal is not open yet.
+    await user.click(scanBtn);
+    await waitFor(() => expect(getUserMediaMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog', { name: 'Scan pairing QR' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Cancel scan' })).toHaveLength(1);
+
+    // Once stream resolves, dialog opens with unique Cancel scan inside it.
+    await act(async () => {
+      resolvePending(fakeStream);
+      await Promise.resolve();
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Scan pairing QR' });
+    expect(dialog).toHaveAttribute('open');
+    expect(screen.getAllByRole('button', { name: 'Cancel scan' })).toHaveLength(1);
+
+    // Clicking backdrop closes modal and stops stream.
+    await user.click(dialog);
+    await waitFor(() => {
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: 'Scan pairing QR' })).not.toBeInTheDocument();
+    });
+
+    // Re-open and test switching to manual code focuses manual input.
+    getUserMediaMock.mockResolvedValueOnce(fakeStream);
+    await user.click(screen.getByRole('button', { name: 'Scan QR with camera' }));
+    await screen.findByRole('dialog', { name: 'Scan pairing QR' });
+    await user.click(screen.getByRole('button', { name: 'Enter 5-character code instead' }));
+
+    await waitFor(() => {
+      expect(stopTrack).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('textbox', { name: 'Enter 5-character code' })).toHaveFocus();
+    });
+  });
+
+  it('keeps QrScannerModal closed and shows permission hint when camera permission is denied', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const sig = createMockSignaling();
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => {
+          throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+        })
+      }
+    });
+
+    render(
+      <I18nProvider locale="en">
+        <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+      </I18nProvider>
+    );
+
+    const scanBtn = await screen.findByRole('button', { name: 'Scan QR with camera' });
+    await waitFor(() => expect(scanBtn).toBeEnabled());
+    await user.click(scanBtn);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveAttribute('data-error-code', 'CAMERA_UNAVAILABLE');
+    expect(alert).toHaveTextContent('Camera access was denied in browser settings.');
+    expect(screen.queryByRole('dialog', { name: 'Scan pairing QR' })).not.toBeInTheDocument();
+  });
 });

@@ -92,6 +92,21 @@ export const en: TranslationDictionary = {
     cancelScan: 'Cancel scan',
     scanQrButton: 'Scan QR with camera',
     cameraAria: 'QR scanner camera',
+    scannerTitle: 'Scan pairing QR',
+    scannerSubtitle: 'Point your camera at the QR code on the other device',
+    cameraPermissionPending:
+      'Waiting for camera permission. You can also enter the 5-character code above.',
+    cameraStarting: 'Starting camera…',
+    scannerGuide: 'Align the QR code inside the frame',
+    qrInvalidContinue:
+      'This QR code is not a PeerDrop invitation for this address — keep scanning to try another.',
+    switchToManual: 'Enter 5-character code instead',
+    escToCloseHint: 'Press Esc to close',
+    cameraHints: {
+      permission: 'Camera access was denied in browser settings.',
+      notFound: 'No usable camera was detected on this device.',
+      inUse: 'Camera is currently in use by another app or tab.'
+    },
     qrDialogAria: 'Pairing QR code',
     qrDialogImgAlt: 'Enlarged pairing QR code',
     qrDialogCodeLabel: 'Pairing code:',

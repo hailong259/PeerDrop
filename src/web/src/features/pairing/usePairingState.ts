@@ -90,7 +90,15 @@ export function usePairingState({
 
   const setError = useCallback((error: string) => dispatch({ type: 'SET_ERROR', error }), []);
 
-  const { camera, scanning, openCamera, cancelCamera } = useQrScanner({
+  const {
+    camera,
+    scanning,
+    scanPhase,
+    invalidQrWarning,
+    cameraErrorReason,
+    openCamera,
+    cancelCamera
+  } = useQrScanner({
     canStart: () => !joining.current,
     onCode: code => joinRef.current(code),
     onError: setError
@@ -425,7 +433,7 @@ export function usePairingState({
   const retryConnection = useCallback(() => dispatch({ type: 'INCREMENT_RETRY' }), []);
 
   return {
-    state: { ...state, scanning },
+    state: { ...state, scanning, scanPhase, invalidQrWarning, cameraErrorReason },
     camera,
     joining,
     setDirectJoin,

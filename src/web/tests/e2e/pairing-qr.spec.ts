@@ -66,3 +66,32 @@ test('cancelling_pending_camera_permission_stops_a_late_stream', async ({ app })
     .toBe(true);
   await expect(guest.getByTestId('pair-status')).toHaveAttribute('data-state', 'idle');
 });
+
+test('qr_scanner_modal_opens_with_viewfinder_and_switches_to_manual_code', async ({ app }) => {
+  const { guest } = await app.createPeers();
+  await expect(guest.getByTestId('control-status')).toHaveAttribute('data-state', 'connected', {
+    timeout: 20000
+  });
+  await guest.evaluate(() => {
+    HTMLMediaElement.prototype.play = async () => {};
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = new MediaStream();
+      Object.defineProperty(stream, 'getTracks', {
+        value: () => [{ stop: () => Reflect.set(window, 'stoppedModalCamera', true) }]
+      });
+      return stream;
+    };
+  });
+
+  await guest.getByRole('button', { name: 'Scan QR with camera' }).click();
+  const dialog = guest.getByTestId('qr-scanner-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel scan' })).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Enter 5-character code instead' }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect
+    .poll(() => guest.evaluate(() => Reflect.get(window, 'stoppedModalCamera')))
+    .toBe(true);
+  await expect(guest.getByLabel('Enter 5-character code', { exact: true })).toBeFocused();
+});

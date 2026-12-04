@@ -1,12 +1,15 @@
-import type { ReactNode, RefObject } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { normalizePairingCode } from './invitation-link';
+import { QrScannerModal } from './QrScannerModal';
+import type { QrScanPhase } from './useQrScanner';
 
 interface JoinByCodeProps {
   label: string;
   manualCode: string;
   canJoin: boolean;
-  scanning: boolean;
+  scanPhase: QrScanPhase;
+  invalidQrWarning: boolean;
   joining: RefObject<boolean>;
   cameraRef: RefObject<HTMLVideoElement | null>;
   errorNode: ReactNode;
@@ -21,7 +24,8 @@ export function JoinByCode({
   label,
   manualCode,
   canJoin,
-  scanning,
+  scanPhase,
+  invalidQrWarning,
   joining,
   cameraRef,
   errorNode,
@@ -32,7 +36,18 @@ export function JoinByCode({
   onCancelCamera
 }: JoinByCodeProps) {
   const { t } = useI18n();
+  const manualInputRef = useRef<HTMLInputElement>(null);
+  const scanButtonRef = useRef<HTMLButtonElement>(null);
   const codeToSubmit = normalizePairingCode(manualCode);
+  const isRequesting = scanPhase === 'requesting';
+  const modalOpen = scanPhase === 'starting' || scanPhase === 'scanning';
+
+  function handleSwitchToManual() {
+    onCancelCamera();
+    queueMicrotask(() => {
+      manualInputRef.current?.focus();
+    });
+  }
 
   return (
     <section className="card join-card" aria-label={t.pairing.joinTitle}>
@@ -59,6 +74,7 @@ export function JoinByCode({
         <label>
           {t.pairing.manualCodeLabel}
           <input
+            ref={manualInputRef}
             className="manual-pair-code"
             value={manualCode}
             autoComplete="off"
@@ -73,15 +89,16 @@ export function JoinByCode({
           <button type="submit" disabled={!canJoin || !codeToSubmit}>
             {t.pairing.joinSubmit}
           </button>
-          {scanning ? (
+          {isRequesting ? (
             <button type="button" className="secondary" onClick={onCancelCamera}>
               {t.pairing.cancelScan}
             </button>
           ) : (
             <button
+              ref={scanButtonRef}
               type="button"
               className="secondary"
-              disabled={!canJoin}
+              disabled={!canJoin || modalOpen}
               onClick={() => void onOpenCamera()}
             >
               {t.pairing.scanQrButton}
@@ -89,10 +106,19 @@ export function JoinByCode({
           )}
         </div>
       </form>
+      {isRequesting && (
+        <output className="camera-pending-note">{t.pairing.cameraPermissionPending}</output>
+      )}
       {errorNode}
-      <div className="camera-preview" hidden={!scanning}>
-        <video ref={cameraRef} muted playsInline aria-label={t.pairing.cameraAria} />
-      </div>
+      <QrScannerModal
+        open={modalOpen}
+        starting={scanPhase === 'starting'}
+        invalidQrWarning={invalidQrWarning}
+        cameraRef={cameraRef}
+        returnFocusRef={scanButtonRef}
+        onCancel={onCancelCamera}
+        onSwitchToManual={handleSwitchToManual}
+      />
     </section>
   );
 }

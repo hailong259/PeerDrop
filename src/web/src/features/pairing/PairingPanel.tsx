@@ -89,9 +89,22 @@ export function PairingPanel({
   const showPairOptions = !state.pending && state.phase !== 'paired';
   const showErrorInJoin = showPairOptions && JOIN_ERROR_CODES.has(state.error);
 
+  const cameraHintMap: Record<'permission' | 'not-found' | 'in-use', string> = {
+    permission: t.pairing.cameraHints.permission,
+    'not-found': t.pairing.cameraHints.notFound,
+    'in-use': t.pairing.cameraHints.inUse
+  };
+  const cameraHint =
+    state.error === 'CAMERA_UNAVAILABLE' &&
+    state.cameraErrorReason &&
+    state.cameraErrorReason !== 'unavailable'
+      ? cameraHintMap[state.cameraErrorReason]
+      : '';
+
   const errorMessage = state.error ? (
     <p role="alert" className="error" data-error-code={state.error}>
       {t.pairing.errors[state.error] ?? t.pairing.requestFallbackError}
+      {cameraHint ? <span className="error-detail"> {cameraHint}</span> : null}
     </p>
   ) : null;
 
@@ -129,7 +142,8 @@ export function PairingPanel({
             label={label}
             manualCode={state.manualCode}
             canJoin={canJoin}
-            scanning={state.scanning}
+            scanPhase={state.scanPhase}
+            invalidQrWarning={state.invalidQrWarning}
             joining={joining}
             cameraRef={camera}
             errorNode={showErrorInJoin ? errorMessage : null}
