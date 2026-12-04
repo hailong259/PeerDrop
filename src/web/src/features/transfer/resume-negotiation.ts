@@ -151,7 +151,7 @@ export class ResumeNegotiation {
     }
     const a = this.ctx.active!;
     await this.ctx.deps.storage.setStage(a.id, 'transferring');
-    this.ctx.current(a);
+    if (a.abort.signal.aborted || this.ctx.active !== a || this.ctx.disposed) return;
     if (this.ctx.deps.openLiveExport) {
       const live = await this.ctx.deps
         .openLiveExport(a.manifest!, a.durable, a.abort.signal)
@@ -159,12 +159,11 @@ export class ResumeNegotiation {
       if (live) {
         if (a.abort.signal.aborted || this.ctx.active !== a || this.ctx.disposed) {
           await live.abort().catch(() => {});
-          this.ctx.current(a);
           return;
         }
         a.liveExport = live;
       }
-      this.ctx.current(a);
+      if (a.abort.signal.aborted || this.ctx.active !== a || this.ctx.disposed) return;
     }
     a.accepted = true;
     a.stage = 'transferring';

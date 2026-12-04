@@ -1,8 +1,10 @@
 import { afterEach, it, expect, vi } from 'vitest';
 import { randomUUID, createHash } from 'node:crypto';
 import { encodeFrame } from './framing';
+import { computeFastFingerprint } from './fingerprint';
 import { HIGH_WATER, LOW_WATER, waitForLowWater } from './send';
 import { BLOCK_BYTES } from './protocol-validation';
+import type { TransferRecord } from '../storage/storage-types';
 import {
   fixture,
   file,
@@ -937,4 +939,319 @@ it('cancelling_sender_with_hanging_prefetch_read_resets_engine_buffer_immediatel
   await f.sender.cancel(false);
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(f.sender.metrics.engineBufferBytes).toBe(0);
+});
+
+it('uses_background_hash_worker_for_accepted_nonempty_receive_and_skips_worker_on_zero_byte_or_reject', async () => {
+  let constructed = 0;
+  let terminated = 0;
+  const instances: FakeHashWorker[] = [];
+  class FakeHashWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    private hash = createHash('sha256');
+    private alive = true;
+    receivedTransferCount = 0;
+    constructor(_url: URL, _opts?: WorkerOptions) {
+      constructed++;
+      instances.push(this);
+    }
+    postMessage(data: { op?: string; buffer?: ArrayBuffer }, transfer?: Transferable[]) {
+      if (!this.alive) return;
+      if (data.op === 'init') {
+        this.hash = createHash('sha256');
+        return;
+      }
+      if (data.op === 'chunk') {
+        expect(data.buffer).toBeInstanceOf(ArrayBuffer);
+        expect(transfer).toContain(data.buffer);
+        this.receivedTransferCount++;
+        const byteLength = data.buffer!.byteLength;
+        this.hash.update(new Uint8Array(data.buffer!));
+        queueMicrotask(() => {
+          if (this.alive) {
+            this.onmessage?.({
+              data: { kind: 'chunk-ack', bytes: byteLength }
+            } as MessageEvent);
+          }
+        });
+        return;
+      }
+      if (data.op === 'digest') {
+        const digest = this.hash.digest('hex');
+        queueMicrotask(() => {
+          if (this.alive)
+            this.onmessage?.({ data: { kind: 'hash', hash: digest } } as MessageEvent);
+        });
+      }
+    }
+    terminate() {
+      if (!this.alive) return;
+      this.alive = false;
+      terminated++;
+    }
+  }
+
+  vi.stubGlobal('Worker', FakeHashWorker);
+  try {
+    // 1) Zero-byte transfer skips hash workers on both sender & receiver
+    const zeroFx = fixture({ streamingOnly: true });
+    await zeroFx.sender.offer(file(0));
+    await vi.waitFor(() => expect(zeroFx.receiver.progress?.stage).toBe('verified'));
+    await vi.waitFor(() => expect(zeroFx.sender.progress?.stage).toBe('verified'));
+    expect(constructed).toBe(0);
+    expect(terminated).toBe(0);
+    expect(zeroFx.target.record?.manifest.fullFileSha256).toBe(createHash('sha256').digest('hex'));
+
+    // 2) Rejected incoming offer spawns zero hash workers
+    const rejectFx = fixture({ autoAccept: false, streamingOnly: true });
+    const src2 = file(2 * BLOCK_BYTES);
+    await rejectFx.sender.offer(src2);
+    await vi.waitFor(() => expect(rejectFx.receiver.progress?.stage).toBe('awaiting-consent'));
+    expect(constructed).toBe(0);
+    rejectFx.receiver.reject(rejectFx.receiver.currentFile!.transferId);
+    await vi.waitFor(() => expect(rejectFx.sender.progress?.stage).toBe('cancelled'));
+    expect(constructed).toBe(0);
+
+    // 3) Accepted non-empty transfer delegates both sender & receiver hashing to Worker threads
+    const okFx = fixture({ streamingOnly: true });
+    const src3 = file(2 * BLOCK_BYTES);
+    const expectedSha3 = createHash('sha256')
+      .update(new Uint8Array(await src3.arrayBuffer()))
+      .digest('hex');
+    await okFx.sender.offer(src3);
+    await vi.waitFor(() => expect(okFx.receiver.progress?.stage).toBe('verified'));
+    await vi.waitFor(() => expect(okFx.sender.progress?.stage).toBe('verified'));
+    expect(constructed).toBe(2);
+    expect(terminated).toBe(2);
+    expect(instances[0]!.receivedTransferCount).toBe(2);
+    expect(instances[1]!.receivedTransferCount).toBe(2);
+    expect(okFx.target.record?.manifest.fullFileSha256).toBe(expectedSha3);
+
+    // 4) Cancelling mid-transfer terminates active sender & receiver hash workers cleanly
+    const cancelFx = fixture({ streamingOnly: true });
+    let releaseHold!: () => void;
+    cancelFx.target.hold(new Promise<void>(r => (releaseHold = r)));
+    await cancelFx.sender.offer(file(2 * BLOCK_BYTES));
+    await vi.waitFor(() => expect(cancelFx.receiver.progress?.stage).toBe('transferring'));
+    await vi.waitFor(() => expect(constructed).toBe(4));
+    await cancelFx.receiver.cancel(false);
+    releaseHold();
+    await vi.waitFor(() => expect(terminated).toBe(4));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps_paused_stage_without_overwriting_failed_or_verified_when_channel_closes_during_file_end', async () => {
+  const f1 = fixture({ streamingOnly: true });
+  let holdClose!: () => void;
+  const origClose = f1.target.api.close.bind(f1.target.api);
+  f1.target.api.close = async id => {
+    await new Promise<void>(r => (holdClose = r));
+    return origClose(id);
+  };
+  await f1.sender.offer(file(BLOCK_BYTES));
+  await vi.waitFor(() => expect(holdClose).toBeTypeOf('function'));
+  f1.b.close();
+  holdClose();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(f1.receiver.progress?.stage).toBe('paused');
+  expect(f1.b.controls.some(c => JSON.parse(c).type === 'FILE_VERIFIED')).toBe(false);
+
+  const f2 = fixture({ streamingOnly: true });
+  let releaseCommit!: () => void;
+  f2.target.hold(new Promise<void>(r => (releaseCommit = r)));
+  await f2.sender.offer(file(BLOCK_BYTES));
+  // Close channel while final commit or verify is pending
+  await vi.waitFor(() =>
+    expect(f2.a.controls.some(c => JSON.parse(c).type === 'FILE_END')).toBe(true)
+  );
+  f2.b.close();
+  releaseCommit();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(f2.receiver.progress?.stage).toBe('paused');
+});
+
+it('fails_transfer_with_hash_worker_error_code_when_worker_crashes_mid_stream', async () => {
+  const workers: Array<{ onerror: (() => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+  class CrashingHashWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    terminate = vi.fn();
+    private chunkCount = 0;
+    private readonly crashOnFirstChunk: boolean;
+    constructor() {
+      this.crashOnFirstChunk = workers.length === 0;
+      workers.push(this);
+    }
+    postMessage(data: { op?: string; buffer?: ArrayBuffer }) {
+      if (data.op === 'chunk') {
+        this.chunkCount++;
+        if (this.crashOnFirstChunk && this.chunkCount === 1) {
+          queueMicrotask(() => this.onerror?.());
+        } else {
+          queueMicrotask(() =>
+            this.onmessage?.({
+              data: { kind: 'chunk-ack', bytes: data.buffer?.byteLength ?? 0 }
+            } as MessageEvent)
+          );
+        }
+      }
+    }
+  }
+  vi.stubGlobal('Worker', CrashingHashWorker);
+  try {
+    const f = fixture({ streamingOnly: true });
+    await f.sender.offer(file(2 * BLOCK_BYTES));
+    await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('failed'));
+    expect(
+      f.b.controls.some(c => {
+        const msg = JSON.parse(c);
+        return msg.type === 'ERROR' && msg.code === 'HASH_WORKER_FAILED';
+      })
+    ).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('bounds_hash_worker_backlog_and_tracks_hash_buffer_memory_until_chunk_ack', async () => {
+  const workers: Array<{
+    onmessage: ((event: MessageEvent) => void) | null;
+    terminate: ReturnType<typeof vi.fn>;
+    pendingAcks: number[];
+    hash: ReturnType<typeof createHash>;
+  }> = [];
+  class StallingHashWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    terminate = vi.fn();
+    pendingAcks: number[] = [];
+    hash = createHash('sha256');
+    constructor() {
+      workers.push(this);
+    }
+    postMessage(data: { op?: string; buffer?: ArrayBuffer }) {
+      if (data.op === 'init') this.hash = createHash('sha256');
+      if (data.op === 'chunk' && data.buffer) {
+        this.hash.update(new Uint8Array(data.buffer));
+        this.pendingAcks.push(data.buffer.byteLength);
+      }
+      if (data.op === 'digest') {
+        const digest = this.hash.digest('hex');
+        queueMicrotask(() =>
+          this.onmessage?.({ data: { kind: 'hash', hash: digest } } as MessageEvent)
+        );
+      }
+    }
+  }
+  vi.stubGlobal('Worker', StallingHashWorker);
+  try {
+    const f = fixture({ streamingOnly: true });
+    await f.sender.offer(file(4 * BLOCK_BYTES));
+    await vi.waitFor(() => expect(workers.length).toBeGreaterThanOrEqual(1));
+    await vi.waitFor(() => expect(workers[0]!.pendingAcks.length).toBe(2));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    // Must stay bounded at 2 MiB until chunk-ack drains capacity
+    expect(workers[0]!.pendingAcks.length).toBe(2);
+    expect(f.sender.metrics.engineBufferBytes).toBeGreaterThanOrEqual(2 * BLOCK_BYTES);
+
+    while (f.sender.progress?.stage !== 'verified') {
+      for (const w of workers) {
+        while (w.pendingAcks.length > 0) {
+          const bytes = w.pendingAcks.shift()!;
+          w.onmessage?.({ data: { kind: 'chunk-ack', bytes } } as MessageEvent);
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    await vi.waitFor(() => expect(f.receiver.progress?.stage).toBe('verified'));
+    expect(f.sender.metrics.engineBufferBytes).toBe(0);
+    expect(f.receiver.metrics.engineBufferBytes).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('skips_sender_receiver_and_resume_hash_workers_when_redundant_or_resuming', async () => {
+  let constructed = 0;
+  let streamingInits = 0;
+  let hashFileCalls = 0;
+  class CountingHashWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    terminate = vi.fn();
+    constructor() {
+      constructed++;
+    }
+    postMessage(data: { op?: string; file?: Blob }) {
+      if (data.op === 'init') streamingInits++;
+      if (data.op === 'hashFile' && data.file) {
+        hashFileCalls++;
+        void data.file.arrayBuffer().then(buf => {
+          const hash = createHash('sha256').update(new Uint8Array(buf)).digest('hex');
+          this.onmessage?.({ data: { kind: 'hash', hash } } as MessageEvent);
+        });
+      }
+    }
+  }
+  vi.stubGlobal('Worker', CountingHashWorker);
+  try {
+    // 1) Precomputed manifest SHA + handlesStreamingHash storage spawns zero hash workers
+    const precomputed = fixture();
+    Object.defineProperty(precomputed.target.api, 'handlesStreamingHash', { value: true });
+    await precomputed.sender.offer(file(2 * BLOCK_BYTES));
+    await vi.waitFor(() => expect(precomputed.receiver.progress?.stage).toBe('verified'));
+    await vi.waitFor(() => expect(precomputed.sender.progress?.stage).toBe('verified'));
+    expect(constructed).toBe(0);
+
+    // 2) Resumed transfer spawns zero receiver hash workers and falls back to OPFS verify
+    const resumeFx = fixture({ streamingOnly: true });
+    const raw = new Uint8Array(2 * BLOCK_BYTES).fill(7);
+    const resumeFile = new File([raw], 'resume.bin', { lastModified: 1 });
+    const fp = await computeFastFingerprint(
+      resumeFile,
+      resumeFile.name,
+      resumeFile.size,
+      resumeFile.lastModified
+    );
+    const resumeId = randomUUID();
+    const record: TransferRecord = {
+      schemaVersion: 1,
+      manifest: {
+        protocolVersion: 2,
+        transferId: resumeId,
+        size: raw.length,
+        fastFingerprint: fp,
+        integrityBlockSize: BLOCK_BYTES,
+        name: resumeFile.name,
+        mimeType: '',
+        lastModified: 1
+      },
+      checkpoint: { durableOffset: BLOCK_BYTES, nextBlockIndex: 1 },
+      stage: 'paused',
+      updatedAt: 1,
+      locator: resumeId
+    };
+    const verifySpy = vi.spyOn(resumeFx.target.api, 'verify');
+    resumeFx.target.seed(record, raw.slice(0, BLOCK_BYTES));
+    await resumeFx.receiver.requestResume(record);
+    await vi.waitFor(() => expect(resumeFx.resumeOffers).toHaveLength(1));
+    await resumeFx.sender.resume(resumeFile, resumeFx.resumeOffers[0]!);
+    await vi.waitFor(() => expect(resumeFx.receiver.progress?.stage).toBe('verified'));
+    await vi.waitFor(() => expect(resumeFx.sender.progress?.stage).toBe('verified'));
+    expect(streamingInits).toBe(0);
+    expect(hashFileCalls).toBe(1);
+    expect(verifySpy).toHaveBeenCalledExactlyOnceWith(
+      resumeId,
+      createHash('sha256').update(raw).digest('hex'),
+      undefined
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

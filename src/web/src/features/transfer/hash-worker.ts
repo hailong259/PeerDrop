@@ -20,7 +20,9 @@ self.onmessage = async (event: MessageEvent<HashWorkerRequest>) => {
     case 'chunk':
       try {
         if (!streamHasher) streamHasher = createStreamingHasher();
+        const bytes = data.buffer.byteLength;
         streamHasher.update(new Uint8Array(data.buffer));
+        post({ kind: 'chunk-ack', bytes });
       } catch {
         post({ kind: 'error', error: 'STREAM_HASH_FAILED' });
       }

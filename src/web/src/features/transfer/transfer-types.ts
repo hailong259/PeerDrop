@@ -9,7 +9,7 @@ import type {
 } from './protocol-types';
 import type { ReceiveBlock } from './receive';
 import type { ControlEvent } from './resume';
-import type { AsyncStreamingHasher, StreamingHasher } from './streaming-hasher';
+import type { AsyncStreamingHasher } from './streaming-hasher';
 import type { StoragePort, TransferRecord } from '../storage/storage-types';
 import type { TransferPermit } from '../pairing/session-types';
 import type { BatchMessage } from './batch-types';
@@ -109,7 +109,7 @@ export interface Active {
   cleanup?: Promise<void>;
   interrupting?: Promise<void>;
   senderHasher?: AsyncStreamingHasher;
-  receiverHasher?: StreamingHasher;
+  receiverHasher?: AsyncStreamingHasher;
   resumeHashPromise?: Promise<string>;
   frameCodec?: FrameCodec;
   frameCodecMaxMessage?: number;

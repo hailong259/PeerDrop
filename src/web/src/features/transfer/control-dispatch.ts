@@ -9,7 +9,7 @@ import {
   handleTransferProgress
 } from './sender-pipeline';
 import type { TextMessage } from './text-protocol';
-import { applyPauseState, cancelTransfer } from './transfer-lifecycle';
+import { applyPauseState, cancelTransfer, disposeHashers } from './transfer-lifecycle';
 import { isTerminalStage, type TransferContext } from './transfer-types';
 
 export async function dispatchControlMessage(
@@ -54,8 +54,7 @@ export async function dispatchControlMessage(
     case 'FILE_REJECT':
       a.stage = 'cancelled';
       a.abort.abort();
-      a.senderHasher?.destroy();
-      a.receiverHasher?.destroy();
+      disposeHashers(a);
       ctx.publish();
       if (a.stored) void ctx.deps.storage.close(a.id).catch(() => {});
       return;

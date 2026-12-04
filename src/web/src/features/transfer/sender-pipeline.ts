@@ -59,6 +59,7 @@ export async function offerFile(
     if (!a.abort.signal.aborted) {
       a.stage = 'failed';
       a.senderHasher?.destroy();
+      a.senderHasher = undefined;
       a.abort.abort();
       ctx.publish();
     }
@@ -112,8 +113,10 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
     maxMessageBytes: ctx.maxMessage
   });
   const ceiling = codec.ceiling;
-  if (a.durable === 0) {
-    a.senderHasher = createBackgroundStreamingHasher();
+  if (a.durable === 0 && manifest.size > 0 && !manifest.fullFileSha256) {
+    a.senderHasher = createBackgroundStreamingHasher(bytes => {
+      if (ctx.active === a) ctx.setMemory('send-hash', bytes);
+    });
   }
 
   const prepareBlock = async (offset: number, length: number) => {
@@ -189,6 +192,10 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
       }
       ctx.current(a);
       const { bytes, sha256 } = prepared;
+      if (a.senderHasher?.waitForCapacity) {
+        await a.senderHasher.waitForCapacity(a.abort.signal);
+        ctx.current(a);
+      }
       a.senderHasher?.update(bytes);
       ctx.setMemory('send-block', bytes.length);
 
@@ -226,9 +233,21 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
       }
     }
 
-    const fullFileSha256 =
-      a.manifest?.fullFileSha256 ??
-      (a.resumeHashPromise ? await a.resumeHashPromise : await a.senderHasher?.digest());
+    let fullFileSha256: string | undefined;
+    try {
+      fullFileSha256 =
+        a.manifest?.fullFileSha256 ??
+        (a.resumeHashPromise
+          ? await a.resumeHashPromise
+          : a.senderHasher
+            ? await a.senderHasher.digest()
+            : manifest.size === 0
+              ? await digestBlock(new Uint8Array(0))
+              : undefined);
+    } finally {
+      a.senderHasher?.destroy();
+      a.senderHasher = undefined;
+    }
     ctx.current(a);
     if (!fullFileSha256) throw new Error('FULL_FILE_SHA_MISSING');
     a.manifest = { ...manifest, fullFileSha256 };
@@ -240,6 +259,7 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
     prefetchBytes = 0;
     updatePrefetchMemory();
     a.senderHasher?.destroy();
+    a.senderHasher = undefined;
   }
 }
 

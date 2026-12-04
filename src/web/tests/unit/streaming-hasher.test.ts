@@ -109,4 +109,88 @@ describe('Streaming Hasher', () => {
     workerHasher.destroy();
     expect(terminate).toHaveBeenCalledOnce();
   });
+
+  it('propagates worker failure on subsequent update() calls and synchronous postMessage throw', async () => {
+    const instances: Array<{
+      onerror: (() => void) | null;
+      terminate: ReturnType<typeof vi.fn>;
+    }> = [];
+    let throwOnUpdate = false;
+    class FailingWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      terminate = vi.fn();
+      constructor() {
+        instances.push(this);
+      }
+      postMessage(data: { op?: string }) {
+        if (throwOnUpdate && data.op === 'chunk') {
+          throw new Error('post failed');
+        }
+      }
+    }
+    vi.stubGlobal('Worker', FailingWorker);
+
+    const h1 = createBackgroundStreamingHasher();
+    instances[0]!.onerror?.();
+    expect(() => h1.update(new Uint8Array([1, 2, 3]))).toThrow('HASH_WORKER_FAILED');
+    expect(instances[0]!.terminate).toHaveBeenCalledOnce();
+
+    throwOnUpdate = true;
+    const h2 = createBackgroundStreamingHasher();
+    expect(() => h2.update(new Uint8Array([4, 5, 6]))).toThrow('HASH_WORKER_FAILED');
+    expect(instances[1]!.terminate).toHaveBeenCalledOnce();
+    await expect(h2.digest()).rejects.toThrow('HASH_WORKER_FAILED');
+  });
+
+  it('bounds unacked chunks via waitForCapacity and tracks pending buffer bytes', async () => {
+    const workers: Array<{
+      onmessage: ((event: MessageEvent) => void) | null;
+      terminate: ReturnType<typeof vi.fn>;
+    }> = [];
+    class DeferredAckWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      terminate = vi.fn();
+      constructor() {
+        workers.push(this);
+      }
+      postMessage(data: { op?: string }) {
+        if (data.op === 'digest') {
+          queueMicrotask(() =>
+            this.onmessage?.({ data: { kind: 'hash', hash: 'a'.repeat(64) } } as MessageEvent)
+          );
+        }
+      }
+    }
+    vi.stubGlobal('Worker', DeferredAckWorker);
+
+    const observed: number[] = [];
+    const hasher = createBackgroundStreamingHasher(bytes => observed.push(bytes)) as ReturnType<
+      typeof createBackgroundStreamingHasher
+    > & { waitForCapacity?: (signal?: AbortSignal) => Promise<void> };
+    expect(hasher.waitForCapacity).toBeTypeOf('function');
+
+    const oneMiB = new Uint8Array(1048576);
+    hasher.update(oneMiB);
+    hasher.update(oneMiB);
+    expect(observed.at(-1)).toBe(2 * 1048576);
+
+    let drained = false;
+    const waitPromise = hasher.waitForCapacity!().then(() => {
+      drained = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    workers[0]!.onmessage?.({ data: { kind: 'chunk-ack', bytes: 1048576 } } as MessageEvent);
+    await waitPromise;
+    expect(drained).toBe(true);
+    expect(observed.at(-1)).toBe(1048576);
+
+    await hasher.digest();
+    expect(observed.at(-1)).toBe(0);
+  });
 });

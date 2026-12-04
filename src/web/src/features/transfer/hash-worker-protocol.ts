@@ -7,5 +7,6 @@ export type HashWorkerRequest =
 export type HashWorkerResponse =
   | { kind: 'progress'; bytes: number }
   | { kind: 'buffer'; bufferBytes: number }
+  | { kind: 'chunk-ack'; bytes: number }
   | { kind: 'hash'; hash: string }
   | { kind: 'error'; error: string };

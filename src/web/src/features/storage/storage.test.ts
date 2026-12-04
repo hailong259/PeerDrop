@@ -425,3 +425,13 @@ it('caches_active_record_across_commitBlock_calls_and_evicts_on_close', async ()
   expect(getSpy).toHaveBeenCalledOnce();
   expect(recovered.checkpoint.durableOffset).toBe(2 * blockBytes);
 });
+
+it('opfs_client_delegates_streaming_hash_off_storage_worker', () => {
+  const worker = { postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker;
+  const client = new OpfsClient(() => worker);
+  try {
+    expect(client.handlesStreamingHash).toBe(false);
+  } finally {
+    client.dispose();
+  }
+});

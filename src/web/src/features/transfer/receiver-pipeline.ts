@@ -3,12 +3,16 @@ import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, CREDIT_BYTES } from './protocol-validation';
 import { ReceiveBlock } from './receive';
 import { waitForChange } from './send';
+import { createBackgroundStreamingHasher } from './streaming-hasher';
 import {
   isTerminalStage,
   MAX_PENDING_COMMITS,
   type Active,
   type TransferContext
 } from './transfer-types';
+
+const isStale = (ctx: TransferContext, a: Active) =>
+  a.abort.signal.aborted || ctx.active !== a || ctx.disposed;
 
 export async function acceptReceiveTransfer(
   ctx: TransferContext,
@@ -52,6 +56,11 @@ export async function acceptReceiveTransfer(
         a.liveExport = live;
       }
       ctx.current(a);
+    }
+    if (!ctx.deps.storage.handlesStreamingHash && a.manifest!.size > 0) {
+      a.receiverHasher = createBackgroundStreamingHasher(bytes => {
+        if (ctx.active === a) ctx.setMemory('receive-hash', bytes);
+      });
     }
     a.accepted = true;
     a.stage = 'transferring';
@@ -99,12 +108,18 @@ export async function handleBlockEnd(
   const bytes = block.finish(message.index);
   const commitLength = bytes.length;
 
-  await waitForChange(
-    () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 2 * BLOCK_BYTES,
-    ctx.changes,
-    a.abort.signal
-  );
-  ctx.current(a);
+  try {
+    await waitForChange(
+      () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 2 * BLOCK_BYTES,
+      ctx.changes,
+      a.abort.signal
+    );
+    await a.receiverHasher?.waitForCapacity?.(a.abort.signal);
+  } catch (error) {
+    if (isStale(ctx, a)) return;
+    throw error;
+  }
+  if (isStale(ctx, a)) return;
   a.block = undefined;
   ctx.setMemory('receive-block', 0);
   a.nextReceiveOffset += commitLength;
@@ -193,17 +208,28 @@ export async function handleFileEnd(
   if (a.mode !== 'receive' || !a.accepted || a.block || a.received !== a.manifest!.size)
     throw new Error('FILE_INCOMPLETE');
   await a.commitChain;
-  ctx.current(a);
+  if (isStale(ctx, a)) return;
   if (a.durable !== a.manifest!.size) throw new Error('FILE_INCOMPLETE');
   a.stage = 'verifying';
   ctx.publish();
-  const computedSha = a.receiverHasher ? a.receiverHasher.digest() : undefined;
-  a.receiverHasher = undefined;
-  if (!(await ctx.deps.storage.verify(a.id, message.fullFileSha256, computedSha)))
-    throw new Error('FILE_HASH_MISMATCH');
-  ctx.current(a);
+  const hasher = a.receiverHasher;
+  let computedSha: string | undefined;
+  try {
+    computedSha = hasher ? await hasher.digest() : undefined;
+    if (isStale(ctx, a)) return;
+  } catch (error) {
+    if (isStale(ctx, a)) return;
+    throw error;
+  } finally {
+    if (a.receiverHasher === hasher) a.receiverHasher = undefined;
+    hasher?.destroy();
+  }
+  const verified = await ctx.deps.storage.verify(a.id, message.fullFileSha256, computedSha);
+  if (isStale(ctx, a)) return;
+  if (!verified) throw new Error('FILE_HASH_MISMATCH');
   a.manifest = { ...a.manifest!, fullFileSha256: message.fullFileSha256 };
   await ctx.deps.storage.close(a.id);
+  if (isStale(ctx, a)) return;
   a.stage = 'verified';
   ctx.publish();
   ctx.control({ type: 'FILE_VERIFIED', ...ctx.identity(a) });
