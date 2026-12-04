@@ -560,4 +560,96 @@ describe('PairingPanel (DOM)', () => {
     expect(alert).toHaveTextContent('Camera access was denied in browser settings.');
     expect(screen.queryByRole('dialog', { name: 'Scan pairing QR' })).not.toBeInTheDocument();
   });
+
+  it('toggles fullscreen and handles mobile swipe-up / swipe-down gestures on QrScannerModal', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const sig = createMockSignaling();
+
+    const stopTrack = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopTrack }]
+    } as unknown as MediaStream;
+
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === '(max-width: 640px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      }))
+    });
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => fakeStream)
+      }
+    });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(16), width: 2, height: 2 }))
+    } as unknown as CanvasRenderingContext2D);
+
+    render(
+      <I18nProvider locale="en">
+        <PairingPanel api={api as unknown as SessionClient} signaling={sig.client} />
+      </I18nProvider>
+    );
+
+    const scanBtn = await screen.findByRole('button', { name: 'Scan QR with camera' });
+    await waitFor(() => expect(scanBtn).toBeEnabled());
+    await user.click(scanBtn);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Scan pairing QR' });
+    expect(dialog).toHaveAttribute('data-expanded', 'false');
+
+    const expandBtn = screen.getByRole('button', { name: 'Expand scanner to fullscreen' });
+    await user.click(expandBtn);
+    expect(dialog).toHaveAttribute('data-expanded', 'true');
+
+    const collapseBtn = screen.getByRole('button', { name: 'Collapse scanner sheet' });
+    await user.click(collapseBtn);
+    expect(dialog).toHaveAttribute('data-expanded', 'false');
+
+    // Swipe up expands to fullscreen
+    const dragZone = dialog.querySelector('.qr-scanner-drag-zone')!;
+    act(() => {
+      dragZone.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientY: 500, button: 0 })
+      );
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 420 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 420 }));
+    });
+    expect(dialog).toHaveAttribute('data-expanded', 'true');
+
+    // Swipe down collapses back to sheet
+    act(() => {
+      dragZone.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientY: 100, button: 0 })
+      );
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 170 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 170 }));
+    });
+    expect(dialog).toHaveAttribute('data-expanded', 'false');
+
+    // Swipe down firmly from compact sheet dismisses scanner
+    act(() => {
+      dragZone.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientY: 400, button: 0 })
+      );
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 490 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 490 }));
+    });
+    await waitFor(() => {
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: 'Scan pairing QR' })).not.toBeInTheDocument();
+    });
+  });
 });

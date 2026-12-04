@@ -67,7 +67,9 @@ test('cancelling_pending_camera_permission_stops_a_late_stream', async ({ app })
   await expect(guest.getByTestId('pair-status')).toHaveAttribute('data-state', 'idle');
 });
 
-test('qr_scanner_modal_opens_with_viewfinder_and_switches_to_manual_code', async ({ app }) => {
+test('qr_scanner_modal_opens_with_viewfinder_and_switches_to_manual_code', async ({
+  app
+}, testInfo) => {
   const { guest } = await app.createPeers();
   await expect(guest.getByTestId('control-status')).toHaveAttribute('data-state', 'connected', {
     timeout: 20000
@@ -87,6 +89,41 @@ test('qr_scanner_modal_opens_with_viewfinder_and_switches_to_manual_code', async
   const dialog = guest.getByTestId('qr-scanner-dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Cancel scan' })).toBeVisible();
+
+  const escHint = dialog.getByText('Press Esc to close');
+  if (testInfo.project.name === 'chromium-mobile') {
+    await expect(escHint).toBeHidden();
+
+    // Drag up on header/handle expands sheet to fullscreen
+    const handleBtn = dialog.getByRole('button', { name: 'Expand scanner to fullscreen' });
+    await expect(handleBtn).toBeVisible();
+    const box = (await handleBtn.boundingBox())!;
+    const startX = box.x + box.width / 2;
+    const startY = box.y + box.height / 2;
+    await guest.mouse.move(startX, startY);
+    await guest.mouse.down();
+    await guest.mouse.move(startX, startY - 120, { steps: 6 });
+    await guest.mouse.up();
+    await expect(dialog).toHaveAttribute('data-expanded', 'true');
+    const viewport = guest.viewportSize()!;
+    await expect
+      .poll(async () => (await dialog.boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(viewport.height - 2);
+
+    // Drag down collapses back to compact sheet
+    const collapseBtn = dialog.getByRole('button', { name: 'Collapse scanner sheet' });
+    const collapseBox = (await collapseBtn.boundingBox())!;
+    await guest.mouse.move(
+      collapseBox.x + collapseBox.width / 2,
+      collapseBox.y + collapseBox.height / 2
+    );
+    await guest.mouse.down();
+    await guest.mouse.move(collapseBox.x + collapseBox.width / 2, collapseBox.y + 90, { steps: 6 });
+    await guest.mouse.up();
+    await expect(dialog).toHaveAttribute('data-expanded', 'false');
+  } else {
+    await expect(escHint).toBeVisible();
+  }
 
   await dialog.getByRole('button', { name: 'Enter 5-character code instead' }).click();
   await expect(dialog).not.toBeVisible();

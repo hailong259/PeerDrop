@@ -102,6 +102,8 @@ export const vi: TranslationDictionary = {
       'Mã QR này không phải lời mời PeerDrop tại địa chỉ hiện tại — giữ nguyên camera để thử mã khác.',
     switchToManual: 'Nhập mã 5 ký tự thủ công',
     escToCloseHint: 'Nhấn Esc để đóng',
+    expandScannerAria: 'Mở rộng camera toàn màn hình',
+    collapseScannerAria: 'Thu gọn khung camera',
     cameraHints: {
       permission: 'Quyền truy cập camera đã bị từ chối trong trình duyệt.',
       notFound: 'Không tìm thấy camera khả dụng trên thiết bị này.',
