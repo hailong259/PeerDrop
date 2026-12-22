@@ -360,4 +360,26 @@ describe('route-inspection & ICE policy', () => {
       } as unknown as RTCPeerConnection)
     ).toBe('P2P');
   });
+
+  it('inspectConnectionRoute_keeps_P2P_for_public_srflx_pair_even_when_rtt_is_under_15ms', async () => {
+    const stats = new Map<string, Record<string, unknown>>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'activePair' }],
+      [
+        'activePair',
+        {
+          type: 'candidate-pair',
+          state: 'succeeded',
+          nominated: true,
+          localCandidateId: 'local1',
+          remoteCandidateId: 'remote1',
+          currentRoundTripTime: 0.008
+        }
+      ],
+      ['local1', { type: 'local-candidate', candidateType: 'srflx', address: '203.0.113.10' }],
+      ['remote1', { type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.20' }]
+    ]);
+    expect(
+      await inspectConnectionRoute({ getStats: async () => stats } as unknown as RTCPeerConnection)
+    ).toBe('P2P');
+  });
 });

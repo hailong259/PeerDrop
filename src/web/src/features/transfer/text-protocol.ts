@@ -29,24 +29,75 @@ export type TextAckMessage = TextIdentity & {
 };
 export type TextMessage = TextOfferMessage | TextChunkMessage | TextAckMessage;
 
-export function sliceTextSafely(text: string, partSize = TEXT_PART_SIZE): string[] {
+export const TEXT_MAX_CHUNK_BYTES = CONTROL_BYTES - 256;
+
+const utf8Encoder = new TextEncoder();
+
+function jsonEscapedUtf8Bytes(chunk: string): number {
+  const escaped = JSON.stringify(chunk);
+  // Exclude surrounding quotes added by JSON.stringify.
+  return utf8Encoder.encode(escaped).byteLength - 2;
+}
+
+export function sliceTextSafely(
+  text: string,
+  partSize = TEXT_PART_SIZE,
+  maxChunkBytes = TEXT_MAX_CHUNK_BYTES
+): string[] {
   if (text.length > TEXT_MAX_CHARS) {
     throw new Error('TEXT_TOO_LARGE');
   }
   if (text.length === 0) {
     return [''];
   }
+  const safePartSize = Math.max(1, partSize);
+  const safeMaxBytes = Math.max(16, Math.min(maxChunkBytes, TEXT_MAX_CHUNK_BYTES));
   const parts: string[] = [];
   let start = 0;
   while (start < text.length) {
-    let end = Math.min(start + partSize, text.length);
+    let end = Math.min(start + safePartSize, text.length);
     if (end < text.length) {
       const code = text.charCodeAt(end - 1);
       if (code >= 0xd800 && code <= 0xdbff) {
         end--;
       }
     }
-    parts.push(text.slice(start, end));
+    if (end <= start) {
+      const code = text.charCodeAt(start);
+      end =
+        code >= 0xd800 && code <= 0xdbff && start + 1 < text.length
+          ? start + 2
+          : start + 1;
+    }
+    let slice = text.slice(start, end);
+    if (jsonEscapedUtf8Bytes(slice) > safeMaxBytes) {
+      let lo = start + 1;
+      let hi = end;
+      let best = start + 1;
+      while (lo <= hi) {
+        let mid = (lo + hi) >> 1;
+        if (mid < text.length) {
+          const prev = text.charCodeAt(mid - 1);
+          if (prev >= 0xd800 && prev <= 0xdbff) {
+            mid = mid > lo ? mid - 1 : Math.min(text.length, mid + 1);
+          }
+        }
+        if (jsonEscapedUtf8Bytes(text.slice(start, mid)) <= safeMaxBytes) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      // Guarantee forward progress even for a surrogate pair.
+      const firstCode = text.charCodeAt(start);
+      if (best <= start + 1 && firstCode >= 0xd800 && firstCode <= 0xdbff && start + 1 < text.length) {
+        best = start + 2;
+      }
+      end = best;
+      slice = text.slice(start, end);
+    }
+    parts.push(slice);
     start = end;
   }
   return parts;

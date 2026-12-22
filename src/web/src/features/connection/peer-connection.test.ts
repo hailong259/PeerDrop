@@ -1028,4 +1028,115 @@ describe('direct-first ICE, local head start, and deferred TURN fallback', () =>
     expect(owner.associationEpoch).toBe(attempt.attemptId);
     expect(guest.associationEpoch).toBe(attempt.attemptId);
   });
+
+  it('ignores_single_bad_addIceCandidate_and_still_creates_answer', async () => {
+    const f = fixture(true);
+    f.rtc.addIceCandidate.mockRejectedValueOnce(new Error('bad candidate'));
+    await f.controller.connect();
+    f.signaling.emit('AttemptStarted', attempt);
+    await f.controller.acceptIce({
+      sessionId: session.sessionId,
+      attemptId: attempt.attemptId,
+      candidate: 'candidate:1 1 UDP 2130706431 2001:db8::1 54400 typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0
+    });
+    await f.controller.acceptSdp({
+      sessionId: session.sessionId,
+      attemptId: attempt.attemptId,
+      type: 'offer',
+      sdp: 'v=0'
+    });
+    expect(f.rtc.createAnswer).toHaveBeenCalledOnce();
+    expect(f.signaling.relaySdp).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'answer', attemptId: attempt.attemptId })
+    );
+    expect(f.states.at(-1)).not.toBe('failed');
+  });
+
+  it('fails_immediately_with_RESTART_LIMIT_when_ice_fails_after_max_restarts', async () => {
+    const reasons: (string | undefined)[] = [];
+    const f = fixture();
+    const orig = f.controller;
+    orig.close('SWAP');
+    const signaling = new SignalBoundary();
+    const rtc = new RtcBoundary();
+    const ctrl = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: ['stun:example.invalid:3478'] }],
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: (state, reason) => {
+        if (state === 'failed') reasons.push(reason);
+      },
+      onChannel: () => {}
+    });
+    await ctrl.connect();
+    rtc.channel.open();
+    rtc.iceConnectionState = 'connected';
+    rtc.state('connected');
+
+    for (let i = 0; i < 3; i++) {
+      await ctrl.restartIce();
+    }
+    rtc.iceConnectionState = 'failed';
+    rtc.state('failed');
+    expect(ctrl.connectionState).toBe('failed');
+    expect(reasons).toEqual(['RESTART_LIMIT']);
+  });
+
+  it('icecandidateerror_ignores_401_and_fast_fails_only_when_all_stun_urls_fail', async () => {
+    const signaling = new SignalBoundary();
+    const rtc = new RtcBoundary();
+    const refreshIceServers = vi.fn(async () => [
+      { urls: ['stun:a.invalid:3478', 'stun:b.invalid:3478'] },
+      { urls: ['turn:relay.invalid:3478'], username: 'u', credential: 'c' }
+    ]);
+    const ctrl = new PeerConnectionController({
+      signaling,
+      session: { ...session, actorId: 'owner' },
+      iceServers: [{ urls: ['stun:a.invalid:3478', 'stun:b.invalid:3478'] }],
+      allowTurn: true,
+      refreshIceServers,
+      createPeerConnection: () => rtc as unknown as RTCPeerConnection,
+      onState: () => {},
+      onChannel: () => {}
+    });
+    await ctrl.connect();
+    // 401 auth challenge must be ignored
+    rtc.dispatchEvent(
+      Object.assign(new Event('icecandidateerror'), {
+        errorCode: 401,
+        url: 'stun:a.invalid:3478'
+      })
+    );
+    rtc.dispatchEvent(
+      Object.assign(new Event('icecandidateerror'), {
+        errorCode: 401,
+        url: 'stun:b.invalid:3478'
+      })
+    );
+    await Promise.resolve();
+    expect(refreshIceServers).not.toHaveBeenCalled();
+
+    // Only one of two STUN URLs failed -> wait
+    rtc.dispatchEvent(
+      Object.assign(new Event('icecandidateerror'), {
+        errorCode: 701,
+        url: 'stun:a.invalid:3478'
+      })
+    );
+    await Promise.resolve();
+    expect(refreshIceServers).not.toHaveBeenCalled();
+
+    // All STUN URLs failed -> escalate early before 7s timeout
+    rtc.dispatchEvent(
+      Object.assign(new Event('icecandidateerror'), {
+        errorCode: 701,
+        url: 'stun:b.invalid:3478'
+      })
+    );
+    await vi.waitFor(() => expect(refreshIceServers).toHaveBeenCalledOnce());
+    ctrl.close('DONE');
+  });
 });

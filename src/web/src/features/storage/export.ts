@@ -191,10 +191,6 @@ export async function exportVerifiedFile(
     } finally {
       link.remove();
     }
-    setTimeout(() => {
-      void storage.discard(id).catch(() => {});
-      revoke(id);
-    }, 60000);
     await storage.setStage(id, 'export-pending');
     return { kind: 'download-started' };
   } catch (error) {

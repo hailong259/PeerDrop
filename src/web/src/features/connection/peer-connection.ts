@@ -58,6 +58,8 @@ export class PeerConnectionController {
   private restartCount = 0;
   private lastRestartAt = 0;
   private inFlightRestart = false;
+  private failedStunUrls = new Set<string>();
+  private ignoredIceCandidateErrors = 0;
   private get owner() {
     return this.options.session.actorId === this.options.session.ownerId;
   }
@@ -176,7 +178,27 @@ export class PeerConnectionController {
     pc.addEventListener('iceconnectionstatechange', () => {
       if (this.pc === pc) this.nativeState();
     });
-    // A STUN lookup error is diagnostic only: host candidates can still connect.
+    pc.addEventListener('icecandidateerror', event => {
+      if (this.pc !== pc || this.isTerminal() || this.opened) return;
+      const err = event as RTCPeerConnectionIceErrorEvent;
+      const code = err.errorCode;
+      // RFC 8489/8656: 401 Unauthorized is a normal initial challenge for STUN/TURN auth.
+      if (code === 401) return;
+      if (![701, 403, 441, 486, 508].includes(code)) return;
+      const rawUrl = typeof err.url === 'string' ? err.url.trim().toLowerCase() : '';
+      const normUrl = rawUrl.split('?')[0] ?? rawUrl;
+      if (!normUrl || !normUrl.startsWith('stun:')) return;
+      const configuredStun = this.configuredStunUrls();
+      if (!configuredStun.length || !configuredStun.includes(normUrl)) return;
+      this.failedStunUrls.add(normUrl);
+      if (
+        this.canEscalateTurn() &&
+        !this.escalating &&
+        configuredStun.every(url => this.failedStunUrls.has(url))
+      ) {
+        void this.escalateToTurnFallback(false);
+      }
+    });
     return pc;
   }
   private async offer(restart: boolean) {
@@ -274,7 +296,10 @@ export class PeerConnectionController {
       await pc.setRemoteDescription({ type: envelope.type, sdp: envelope.sdp });
       if (!this.matches(envelope) || this.pc !== pc) return;
       this.remoteReady = true;
-      for (const candidate of this.candidates.splice(0)) await pc.addIceCandidate(candidate);
+      for (const candidate of this.candidates.splice(0)) {
+        if (!this.matches(envelope) || this.pc !== pc) return;
+        await this.tryAddIceCandidate(pc, candidate);
+      }
       if (!this.owner) {
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -324,8 +349,27 @@ export class PeerConnectionController {
         this.candidates.push(candidate);
         return;
       }
-      await this.ensurePc().addIceCandidate(candidate);
+      await this.tryAddIceCandidate(this.ensurePc(), candidate);
     });
+  }
+  private async tryAddIceCandidate(pc: RTCPeerConnection, candidate: RTCIceCandidateInit | null) {
+    try {
+      await pc.addIceCandidate(candidate);
+    } catch {
+      this.ignoredIceCandidateErrors++;
+    }
+  }
+  private configuredStunUrls(): string[] {
+    const urls: string[] = [];
+    for (const server of this.configuration.iceServers ?? []) {
+      const list = Array.isArray(server.urls) ? server.urls : [server.urls];
+      for (const raw of list) {
+        if (typeof raw !== 'string') continue;
+        const norm = (raw.trim().toLowerCase().split('?')[0] ?? '').trim();
+        if (norm.startsWith('stun:') && !urls.includes(norm)) urls.push(norm);
+      }
+    }
+    return urls;
   }
   private activateAttempt(attempt: Attempt) {
     this.current = attempt;
@@ -334,6 +378,7 @@ export class PeerConnectionController {
     if (!this.opened || !this.epoch) this.epoch = attempt.attemptId;
     this.remoteReady = false;
     this.candidates = [];
+    this.failedStunUrls.clear();
     this.clearSrflxTimer();
     this.endSent = false;
   }
@@ -433,6 +478,11 @@ export class PeerConnectionController {
         const elapsed = this.clock.now() - this.lastRestartAt;
         this.inFlightRestart = false;
         this.disconnected(elapsed >= RESTART_COOLDOWN_MS ? 0 : RESTART_COOLDOWN_MS - elapsed);
+        return;
+      }
+      if (this.restartCount >= MAX_ICE_RESTARTS_PER_PC) {
+        this.inFlightRestart = false;
+        this.fail('RESTART_LIMIT');
         return;
       }
       this.disconnected();
@@ -874,6 +924,8 @@ export class PeerConnectionController {
     this.current = undefined;
     this.epoch = undefined;
     this.candidates = [];
+    this.failedStunUrls.clear();
+    this.ignoredIceCandidateErrors = 0;
     this.clearSrflxTimer();
     this.clearUpgradeTimer();
     this.endSent = false;

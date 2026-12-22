@@ -121,7 +121,7 @@ it('picker_close_success_automatically_cleans_up_storage', async () => {
   expect(f.saved).toBeNull();
   vi.useRealTimers();
 });
-it('download_started_schedules_auto_cleanup', async () => {
+it('download_started_retains_browser_copy_until_confirmed_or_discarded', async () => {
   vi.useFakeTimers();
   const dom = downloadDom(),
     f = fixture();
@@ -132,9 +132,9 @@ it('download_started_schedules_auto_cleanup', async () => {
   expect(f.saved!.stage).toBe('export-pending');
   expect(dom.revoke).not.toHaveBeenCalled();
   expect(f.storage.discard).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(60000);
-  expect(f.storage.discard).toHaveBeenCalledOnce();
-  expect(dom.revoke).toHaveBeenCalledWith('blob:owned-download');
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(f.storage.discard).not.toHaveBeenCalled();
+  expect(dom.revoke).not.toHaveBeenCalled();
   vi.useRealTimers();
 });
 it('directory_export_retries_the_journal_without_creating_a_second_destination', async () => {
