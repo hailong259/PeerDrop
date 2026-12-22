@@ -134,6 +134,7 @@ public sealed partial class ConnectionTracker
 
         if (previous is not null)
         {
+            metrics?.RecordBindingReplaced();
             previous.CloseOutbound();
             try
             {

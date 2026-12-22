@@ -15,6 +15,7 @@ public sealed partial class NegotiationCoordinator
     private readonly SignalingOptions options;
     private readonly LimitsOptions limits;
     private readonly ILogger logger;
+    private readonly PeerDropMetrics? metrics;
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Pruned expired signaling negotiation slot for SessionId={SessionId}")]
     private static partial void LogPrunedNegotiation(ILogger logger, Guid sessionId);
@@ -26,8 +27,9 @@ public sealed partial class NegotiationCoordinator
         SessionRegistry sessions,
         IOptions<SignalingOptions> signalingOptions,
         IOptions<LimitsOptions> limitsOptions,
-        ILogger<NegotiationCoordinator> logger)
-        : this(hub, tracker, sessions, signalingOptions.Value, limitsOptions.Value, (ILogger)logger)
+        ILogger<NegotiationCoordinator> logger,
+        PeerDropMetrics? metrics = null)
+        : this(hub, tracker, sessions, signalingOptions.Value, limitsOptions.Value, (ILogger)logger, metrics)
     {
     }
 
@@ -37,7 +39,8 @@ public sealed partial class NegotiationCoordinator
         SessionRegistry sessions,
         SignalingOptions options,
         LimitsOptions limits,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        PeerDropMetrics? metrics = null)
     {
         this.hub = hub;
         this.tracker = tracker;
@@ -45,6 +48,7 @@ public sealed partial class NegotiationCoordinator
         this.options = options;
         this.limits = limits;
         this.logger = logger ?? NullLogger.Instance;
+        this.metrics = metrics;
     }
     private enum SdpState { None, Sending, Sent }
 
@@ -90,6 +94,7 @@ public sealed partial class NegotiationCoordinator
         }
 
         sessions.Heartbeat(binding.ActorId, sessionId);
+        metrics?.RecordSignalingAttempt();
         await tracker.SendAsync(token => hub.Clients.Client(targetConnectionId).AttemptStarted(attempt, token));
         return attempt;
     }
