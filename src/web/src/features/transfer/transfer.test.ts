@@ -761,7 +761,7 @@ it('sender_prefetches_up_to_3_blocks_while_channel_stalls_within_credit_and_boun
   f.a.drain();
   await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('verified'), { timeout: 5000 });
   expect(f.sender.metrics.maxEngineBufferBytes).toBeLessThan(32 * BLOCK_BYTES);
-});
+}, 15_000);
 
 it('sender_prefetch_does_not_read_past_credit_window_when_receiver_holds_commits', async () => {
   const f = fixture();

@@ -105,7 +105,7 @@ export function createBatchTransferSession(deps: SessionDependencies) {
           if (directory && (await sameDirectory(alreadyCommitted.directory, directory))) {
             try {
               await deps.storage.markSaved(id, alreadyCommitted.savedName);
-              void deps.storage.discard(id).catch(() => {});
+              setTimeout(() => void deps.storage.discard(id).catch(() => {}), 60000);
               return alreadyCommitted.savedName;
             } catch (error) {
               finalizedLiveExports.set(id, alreadyCommitted);
@@ -122,7 +122,7 @@ export function createBatchTransferSession(deps: SessionDependencies) {
               finalizedLiveExports.set(id, { directory, savedName });
               await deps.storage.markSaved(id, savedName);
               finalizedLiveExports.delete(id);
-              void deps.storage.discard(id).catch(() => {});
+              setTimeout(() => void deps.storage.discard(id).catch(() => {}), 60000);
               return savedName;
             } catch (error) {
               const code = error instanceof Error ? error.message : '';

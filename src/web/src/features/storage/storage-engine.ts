@@ -98,7 +98,7 @@ export class DurableStorage implements StoragePort {
     }
     await this.boundary('write-complete');
     const isLastBlock = offset + bytes.length >= record.manifest.size;
-    if (index === 0 || isLastBlock || (index + 1) % FLUSH_BLOCK_INTERVAL === 0) {
+    if (index <= 1 || isLastBlock || (index + 1) % FLUSH_BLOCK_INTERVAL === 0) {
       await file.flush();
       await this.boundary('flush');
     }
