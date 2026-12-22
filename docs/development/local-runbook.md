@@ -4,7 +4,7 @@ Run commands from the implementation checkout. Compose serves the frontend, API 
 
 ## Automated acceptance gates
 
-Requirements: PowerShell 7, Node/npm, Git and Docker Desktop running Linux containers. The runner downloads pinned SDK/browser dependencies when missing and verifies the SDK SHA-512. It owns the container, ephemeral CA, TLS keys, backend/frontend processes, D-Bus/Avahi services, browser profiles and synthetic files.
+Requirements: PowerShell 7, Node/npm, Git and Docker Desktop running Linux containers. The runner builds its container image using the digest-pinned .NET SDK from [`Dockerfile`](../../Dockerfile) and the Playwright version from `package-lock.json`. It owns the container, ephemeral CA, TLS keys, backend/frontend processes, D-Bus/Avahi services, browser profiles and synthetic files.
 
 ```powershell
 pwsh -NoProfile -NonInteractive -File scripts/Test-Local.ps1 -Layer All
@@ -13,7 +13,7 @@ pwsh -NoProfile -NonInteractive -File scripts/Test-Compose.ps1
 
 `Test-Local.ps1` runs locked .NET restore/build, TypeScript checks, normal/test builds, server and frontend unit tests, harness tests, native browser integration, Chromium E2E and WebKit compatibility. `Test-Compose.ps1` exercises the Production image over loopback HTTP, direct HTTPS with a disposable CA, and non-loopback HTTP. Both check the normal build for test-control leakage. The browser trust store belongs to the disposable container.
 
-The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.404` (Playwright 1.65.1, SDK 10.0.404, runtime 10.0.15). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
+The Docker image is `peerdrop-tests:pw1.65.1-sdk10.0.x` (Playwright 1.65.1, digest-pinned .NET `10.0.x` SDK from `Dockerfile`, runtime 10.0.16). Chromium desktop/Pixel 7 and WebKit desktop/iPhone 13 profiles use owned persistent directories. Mobile profiles emulate viewport/touch/UA. They do not certify physical Android/iOS or native Files behavior. Empty STUN configuration exercises local host candidates; Internet NAT traversal is outside the measured gate.
 
 ## Focused gates
 
