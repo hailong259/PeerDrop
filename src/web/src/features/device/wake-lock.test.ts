@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WakeLockManager } from './wake-lock';
 
 describe('WakeLockManager', () => {
-  let releaseMock: ReturnType<typeof vi.fn>;
+  let releaseMock: ReturnType<typeof vi.fn<() => Promise<void>>>;
   let requestMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    releaseMock = vi.fn().mockResolvedValue(undefined);
+    releaseMock = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
     requestMock = vi.fn().mockResolvedValue({
       addEventListener: vi.fn(),
       release: releaseMock
@@ -27,6 +27,22 @@ describe('WakeLockManager', () => {
     await manager.acquire();
     manager.release();
     expect(releaseMock).toHaveBeenCalled();
+    expect(manager.isActive).toBe(false);
+  });
+
+  it('releases_sentinel_when_release_called_during_pending_acquire', async () => {
+    let resolveReq!: (s: { addEventListener: () => void; release: () => Promise<void> }) => void;
+    requestMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveReq = resolve;
+      })
+    );
+    const manager = new WakeLockManager();
+    const acquirePromise = manager.acquire();
+    manager.release();
+    resolveReq({ addEventListener: vi.fn(), release: releaseMock });
+    await expect(acquirePromise).resolves.toBe(false);
+    expect(releaseMock).toHaveBeenCalledOnce();
     expect(manager.isActive).toBe(false);
   });
 });

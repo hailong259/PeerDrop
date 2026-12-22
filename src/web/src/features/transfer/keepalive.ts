@@ -64,25 +64,54 @@ export class KeepaliveMonitor {
     this.lastInboundAt = initialNow;
     this.lastTickAt = initialNow;
 
+    let hiddenSince: number | undefined;
+    let wakeProbeTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearWakeProbe = () => {
+      if (wakeProbeTimer !== undefined) {
+        clearTimeout(wakeProbeTimer);
+        wakeProbeTimer = undefined;
+      }
+    };
+
     const onTabResume = () => {
       if (this.options.isDisposed() || this.options.channel.readyState !== 'open') {
         this.stop();
         return;
       }
       const now = Date.now();
+      const hiddenDuration = hiddenSince !== undefined ? now - hiddenSince : 0;
+      hiddenSince = undefined;
       this.lastInboundAt = now;
       this.lastTickAt = now;
       this.dispatchPing();
+      if (hiddenDuration > 5000 && this.options.onTimeout) {
+        const probeStartedAt = now;
+        clearWakeProbe();
+        wakeProbeTimer = setTimeout(() => {
+          wakeProbeTimer = undefined;
+          if (this.options.isDisposed() || this.options.channel.readyState !== 'open') return;
+          if (this.lastInboundAt <= probeStartedAt) {
+            this.lastInboundAt = Date.now();
+            this.options.onTimeout?.();
+          }
+        }, 3000);
+      }
     };
 
     const doc = typeof document !== 'undefined' ? document : undefined;
     if (doc && typeof doc.addEventListener === 'function') {
       const handleVisibility = () => {
-        if (doc.visibilityState === 'visible') onTabResume();
+        if (doc.visibilityState === 'hidden') {
+          hiddenSince = Date.now();
+          clearWakeProbe();
+        } else if (doc.visibilityState === 'visible') {
+          onTabResume();
+        }
       };
       doc.addEventListener('visibilitychange', handleVisibility);
       doc.addEventListener('resume', onTabResume);
       this.stopLifecycleListeners = () => {
+        clearWakeProbe();
         if (typeof doc.removeEventListener === 'function') {
           doc.removeEventListener('visibilitychange', handleVisibility);
           doc.removeEventListener('resume', onTabResume);

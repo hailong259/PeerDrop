@@ -2,7 +2,7 @@ import { createFrameCodec } from './framing';
 import { prepareManifest } from './manifest';
 import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, isUuid } from './protocol-validation';
-import { digestBlock, HIGH_WATER, waitForChange, waitForLowWater } from './send';
+import { digestBlock, waitForChange, waitForLowWater, watermarksForRoute } from './send';
 import { createBackgroundStreamingHasher } from './streaming-hasher';
 import { RELAY_MAX_BYTES, type Active, type TransferContext } from './transfer-types';
 
@@ -42,9 +42,16 @@ export async function offerFile(
     ctx.current(a);
     a.manifest = { ...prepared, transferId: a.id };
     ctx.ensureAuthority();
-    const permit = await ctx.deps.authorizeOffer(a.id);
-    ctx.current(a);
-    if (!validPermit(permit, a.id)) throw new Error('PERMIT_INVALID');
+    const batchPermitId = ctx.deps.batchPermitIdFor?.(a.id);
+    let permitId: string;
+    if (batchPermitId && isUuid(batchPermitId)) {
+      permitId = batchPermitId;
+    } else {
+      const permit = await ctx.deps.authorizeOffer(a.id);
+      ctx.current(a);
+      if (!validPermit(permit, a.id)) throw new Error('PERMIT_INVALID');
+      permitId = permit.permitId;
+    }
     await ctx.waitForProtocol(a.abort.signal);
     ctx.current(a);
     a.stage = 'awaiting-consent';
@@ -53,7 +60,7 @@ export async function offerFile(
       type: 'FILE_OFFER',
       epoch: ctx.deps.epoch,
       manifest: a.manifest,
-      permitId: permit.permitId
+      permitId
     });
   } catch (error) {
     if (!a.abort.signal.aborted) {
@@ -207,9 +214,10 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
           await waitForChange(() => !a.paused, ctx.changes, a.abort.signal);
           ctx.current(a);
           const size = Math.min(ceiling, length - position);
-          if (ctx.deps.channel.bufferedAmount + size + 64 > HIGH_WATER) {
+          const watermarks = watermarksForRoute(ctx.deps.getRoute?.());
+          if (ctx.deps.channel.bufferedAmount + size + 64 > watermarks.high) {
             ctx.metrics.bufferWaits++;
-            await waitForLowWater(ctx.deps.channel, a.abort.signal);
+            await waitForLowWater(ctx.deps.channel, a.abort.signal, watermarks.low);
             ctx.current(a);
           }
           const encoded = codec.encode(

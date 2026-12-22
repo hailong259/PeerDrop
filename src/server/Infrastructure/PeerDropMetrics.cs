@@ -9,6 +9,9 @@ public sealed class PeerDropMetrics : IDisposable
     private readonly Meter _meter;
     private readonly Counter<long> _rateLimitRejected;
     private readonly Counter<long> _notificationTimeouts;
+    private readonly Counter<long> _signalingAttempts;
+    private readonly Counter<long> _turnCredentialsIssued;
+    private readonly Counter<long> _bindingsReplaced;
     private readonly Lock _gate = new();
     private Func<int>? _sessionsCountProvider;
     private Func<int>? _bindingsCountProvider;
@@ -26,6 +29,18 @@ public sealed class PeerDropMetrics : IDisposable
             "peerdrop.notifications.timeout",
             unit: "{notification}",
             description: "Number of control notifications cancelled due to send timeout.");
+        _signalingAttempts = _meter.CreateCounter<long>(
+            "peerdrop.signaling.attempts",
+            unit: "{attempt}",
+            description: "Number of WebRTC negotiation attempts started.");
+        _turnCredentialsIssued = _meter.CreateCounter<long>(
+            "peerdrop.turn.credentials.issued",
+            unit: "{credential}",
+            description: "Number of TURN REST API credentials issued.");
+        _bindingsReplaced = _meter.CreateCounter<long>(
+            "peerdrop.bindings.replaced",
+            unit: "{binding}",
+            description: "Number of SignalR connection bindings replaced by a newer socket.");
     }
 
     public void ObserveActiveSessions(Func<int> provider)
@@ -65,7 +80,14 @@ public sealed class PeerDropMetrics : IDisposable
     public void RecordRateLimitRejected(string policy) =>
         _rateLimitRejected.Add(1, new KeyValuePair<string, object?>("policy", policy));
 
-    public void RecordNotificationTimeout() => _notificationTimeouts.Add(1);
+    public void RecordNotificationTimeout(string kind = "unknown") =>
+        _notificationTimeouts.Add(1, new KeyValuePair<string, object?>("kind", kind));
+
+    public void RecordSignalingAttempt() => _signalingAttempts.Add(1);
+
+    public void RecordTurnCredentialIssued() => _turnCredentialsIssued.Add(1);
+
+    public void RecordBindingReplaced() => _bindingsReplaced.Add(1);
 
     public void Dispose() => _meter.Dispose();
 }

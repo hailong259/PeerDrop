@@ -28,4 +28,21 @@ public sealed class TurnCredentialsTests
         Assert.Equal(ttlSeconds, actual.TtlSeconds);
         Assert.Contains("turn:relay.local:3478", actual.Urls);
     }
+
+    [Fact]
+    public void GenerateBucketed_reuses_username_within_bucket_and_returns_remaining_ttl()
+    {
+        var secret = "test_secret_123";
+        var ttlSeconds = 1800;
+        var baseTime = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var first = TurnTokenGenerator.GenerateBucketed(secret, "user1", ttlSeconds, baseTime, ["turn:relay.local:3478"]);
+        var second = TurnTokenGenerator.GenerateBucketed(secret, "user1", ttlSeconds, baseTime.AddSeconds(120), ["turn:relay.local:3478"]);
+        var nextBucket = TurnTokenGenerator.GenerateBucketed(secret, "user1", ttlSeconds, baseTime.AddSeconds(900), ["turn:relay.local:3478"]);
+
+        Assert.Equal(first.Username, second.Username);
+        Assert.Equal(first.Credential, second.Credential);
+        Assert.Equal(first.TtlSeconds - 120, second.TtlSeconds);
+        Assert.InRange(first.TtlSeconds, ttlSeconds / 2, ttlSeconds);
+        Assert.NotEqual(first.Username, nextBucket.Username);
+    }
 }

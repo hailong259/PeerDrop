@@ -16,7 +16,7 @@ COPY --from=web-build /source/src/web/dist/ src/server/wwwroot/
 RUN dotnet publish src/server/PeerDrop.Server.csproj --configuration Release --no-restore -p:UseAppHost=false --output /publish \
     && mkdir -p /dp-keys && chmod 700 /dp-keys
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:bcdfe6b8e923ad3d05f01dfa805ab97c99d742823ce030856002a6db38122712
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb
 WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production \
     URLS=http://+:8080 \

@@ -52,6 +52,9 @@ export class SignalingClient {
   private windowBound = false;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private reconnectAttempt = 0;
+  private connectSeq = 0;
+  private lastRecoverCheckAt = 0;
+  private pendingProbe?: Promise<void>;
   constructor(private api: SessionClient) {
     this.unsubscribeRenew = api.onRenewed(async () => {
       this.rotatedDuringRenew = false;
@@ -83,6 +86,11 @@ export class SignalingClient {
   get observedSessionId() {
     return this.observed;
   }
+  clearLatestAttempt(attemptId?: string) {
+    if (!attemptId || this.latestAttempt?.attemptId === attemptId) {
+      this.latestAttempt = undefined;
+    }
+  }
   private clearReconnectTimer() {
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer);
@@ -94,8 +102,9 @@ export class SignalingClient {
   }
   private scheduleReconnect() {
     if (!this.canAutoReconnect() || this.reconnectTimer !== undefined) return;
-    const delay =
-      RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+    const baseDelay =
+      RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)]!;
+    const delay = Math.max(250, Math.round(baseDelay * (0.6 + Math.random() * 0.4)));
     this.reconnectAttempt++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -113,6 +122,9 @@ export class SignalingClient {
   }
   private checkAndRecover = () => {
     if (!this.canAutoReconnect()) return;
+    const now = Date.now();
+    if (now - this.lastRecoverCheckAt < 500) return;
+    this.lastRecoverCheckAt = now;
     this.reconnectAttempt = 0;
     const states = this.signalR?.HubConnectionState;
     const state = this.connection?.state;
@@ -138,6 +150,7 @@ export class SignalingClient {
     this.checkAndRecover();
   };
   private handleOnline = () => {
+    this.lastRecoverCheckAt = 0;
     this.checkAndRecover();
   };
   private handlePageShow = () => {
@@ -200,7 +213,15 @@ export class SignalingClient {
       this.restarting = undefined;
     }));
   }
-  async probeHeartbeat(sessionId: string): Promise<void> {
+  probeHeartbeat(sessionId: string): Promise<void> {
+    if (this.pendingProbe) return this.pendingProbe;
+    const run = this.runProbeHeartbeat(sessionId).finally(() => {
+      this.pendingProbe = undefined;
+    });
+    this.pendingProbe = run;
+    return run;
+  }
+  private async runProbeHeartbeat(sessionId: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const probeTimeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -270,7 +291,11 @@ export class SignalingClient {
     this.sessionExpired = false;
     this.clearReconnectTimer();
     this.bindVisibility();
-    if (this.signalR && this.connection?.state === this.signalR.HubConnectionState.Connected)
+    if (
+      this.signalR &&
+      this.connection?.state === this.signalR.HubConnectionState.Connected &&
+      this.authorityValid
+    )
       return Promise.resolve();
     return (this.starting ??= this.connect().finally(() => {
       this.starting = undefined;
@@ -278,11 +303,14 @@ export class SignalingClient {
   }
   private async connect() {
     if (!this.api.csrfToken) throw new ApiError('AUTH_NOT_READY', 401);
+    const seq = ++this.connectSeq;
     const previous = this.connection;
     this.connection = undefined;
     await previous?.stop();
+    if (seq !== this.connectSeq || this.intentionallyStopped) return;
     this.state('connecting');
     const signalR = (this.signalR ??= await import('@microsoft/signalr'));
+    if (seq !== this.connectSeq || this.intentionallyStopped) return;
     const connection = new signalR.HubConnectionBuilder()
       .withUrl('/hubs/peer', {
         headers: { 'X-CSRF-TOKEN': this.api.csrfToken },
@@ -379,10 +407,22 @@ export class SignalingClient {
     });
     try {
       await connection.start();
+      if (seq !== this.connectSeq || this.intentionallyStopped) {
+        if (this.connection === connection) this.connection = undefined;
+        await connection.stop().catch(() => {});
+        return;
+      }
       await this.restoreObservation();
+      if (seq !== this.connectSeq || this.intentionallyStopped) {
+        if (this.connection === connection) this.connection = undefined;
+        await connection.stop().catch(() => {});
+        return;
+      }
     } catch {
-      this.authorityValid = false;
-      this.state('disconnected');
+      if (seq === this.connectSeq) {
+        this.authorityValid = false;
+        this.state('disconnected');
+      }
       throw new ApiError('SIGNALING_UNAVAILABLE', 0);
     }
   }
@@ -447,10 +487,13 @@ export class SignalingClient {
   }
   async stop() {
     this.intentionallyStopped = true;
+    this.connectSeq++;
     this.clearReconnectTimer();
     this.unbindVisibility();
     this.authorityValid = false;
-    await this.connection?.stop();
+    const current = this.connection;
+    this.connection = undefined;
+    await current?.stop();
     this.state('disconnected');
   }
   async resetControl() {

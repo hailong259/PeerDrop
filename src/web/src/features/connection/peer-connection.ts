@@ -58,6 +58,8 @@ export class PeerConnectionController {
   private restartCount = 0;
   private lastRestartAt = 0;
   private inFlightRestart = false;
+  private failedStunUrls = new Set<string>();
+  private ignoredIceCandidateErrors = 0;
   private get owner() {
     return this.options.session.actorId === this.options.session.ownerId;
   }
@@ -150,7 +152,12 @@ export class PeerConnectionController {
         this.sendIceEnvelope(envelope);
         return;
       }
-      if (containsSrflx(envelope.candidate) && !this.opened && !this.endSent) {
+      if (
+        containsSrflx(envelope.candidate) &&
+        !this.opened &&
+        !this.endSent &&
+        this.icePhase === 'direct'
+      ) {
         this.srflxBuffer.push(envelope);
         if (this.srflxTimer === undefined) {
           this.srflxTimer = this.clock.setTimeout(() => {
@@ -176,7 +183,27 @@ export class PeerConnectionController {
     pc.addEventListener('iceconnectionstatechange', () => {
       if (this.pc === pc) this.nativeState();
     });
-    // A STUN lookup error is diagnostic only: host candidates can still connect.
+    pc.addEventListener('icecandidateerror', event => {
+      if (this.pc !== pc || this.isTerminal() || this.opened) return;
+      const err = event as RTCPeerConnectionIceErrorEvent;
+      const code = err.errorCode;
+      // RFC 8489/8656: 401 Unauthorized is a normal initial challenge for STUN/TURN auth.
+      if (code === 401) return;
+      if (![701, 403, 441, 486, 508].includes(code)) return;
+      const rawUrl = typeof err.url === 'string' ? err.url.trim().toLowerCase() : '';
+      const normUrl = rawUrl.split('?')[0] ?? rawUrl;
+      if (!normUrl || !normUrl.startsWith('stun:')) return;
+      const configuredStun = this.configuredStunUrls();
+      if (!configuredStun.length || !configuredStun.includes(normUrl)) return;
+      this.failedStunUrls.add(normUrl);
+      if (
+        this.canEscalateTurn() &&
+        !this.escalating &&
+        configuredStun.every(url => this.failedStunUrls.has(url))
+      ) {
+        void this.escalateToTurnFallback(false);
+      }
+    });
     return pc;
   }
   private async offer(restart: boolean) {
@@ -274,7 +301,10 @@ export class PeerConnectionController {
       await pc.setRemoteDescription({ type: envelope.type, sdp: envelope.sdp });
       if (!this.matches(envelope) || this.pc !== pc) return;
       this.remoteReady = true;
-      for (const candidate of this.candidates.splice(0)) await pc.addIceCandidate(candidate);
+      for (const candidate of this.candidates.splice(0)) {
+        if (!this.matches(envelope) || this.pc !== pc) return;
+        await this.tryAddIceCandidate(pc, candidate);
+      }
       if (!this.owner) {
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -324,8 +354,27 @@ export class PeerConnectionController {
         this.candidates.push(candidate);
         return;
       }
-      await this.ensurePc().addIceCandidate(candidate);
+      await this.tryAddIceCandidate(this.ensurePc(), candidate);
     });
+  }
+  private async tryAddIceCandidate(pc: RTCPeerConnection, candidate: RTCIceCandidateInit | null) {
+    try {
+      await pc.addIceCandidate(candidate);
+    } catch {
+      this.ignoredIceCandidateErrors++;
+    }
+  }
+  private configuredStunUrls(): string[] {
+    const urls: string[] = [];
+    for (const server of this.configuration.iceServers ?? []) {
+      const list = Array.isArray(server.urls) ? server.urls : [server.urls];
+      for (const raw of list) {
+        if (typeof raw !== 'string') continue;
+        const norm = (raw.trim().toLowerCase().split('?')[0] ?? '').trim();
+        if (norm.startsWith('stun:') && !urls.includes(norm)) urls.push(norm);
+      }
+    }
+    return urls;
   }
   private activateAttempt(attempt: Attempt) {
     this.current = attempt;
@@ -334,6 +383,7 @@ export class PeerConnectionController {
     if (!this.opened || !this.epoch) this.epoch = attempt.attemptId;
     this.remoteReady = false;
     this.candidates = [];
+    this.failedStunUrls.clear();
     this.clearSrflxTimer();
     this.endSent = false;
   }
@@ -435,6 +485,11 @@ export class PeerConnectionController {
         this.disconnected(elapsed >= RESTART_COOLDOWN_MS ? 0 : RESTART_COOLDOWN_MS - elapsed);
         return;
       }
+      if (this.restartCount >= MAX_ICE_RESTARTS_PER_PC) {
+        this.inFlightRestart = false;
+        this.fail('RESTART_LIMIT');
+        return;
+      }
       this.disconnected();
     } else if (value === 'disconnected' || ice === 'disconnected') {
       if (this.upgrading) {
@@ -515,9 +570,11 @@ export class PeerConnectionController {
     if (!directServers.length) return;
     this.savedTurnConfig = this.configuration;
     this.upgrading = true;
+    this.inFlightRestart = true;
     try {
-      this.configuration = { ...this.configuration, iceServers: directServers };
-      pc.setConfiguration?.(this.configuration);
+      const nextConfig = { ...this.configuration, iceServers: directServers };
+      pc.setConfiguration?.(nextConfig);
+      this.configuration = nextConfig;
       this.upgradeTimer = this.clock.setTimeout(() => {
         this.upgradeTimer = undefined;
         void this.finishDirectRouteUpgrade();
@@ -538,12 +595,13 @@ export class PeerConnectionController {
     const saved = this.savedTurnConfig;
     this.savedTurnConfig = undefined;
     this.upgrading = false;
+    this.inFlightRestart = false;
     if (!saved || this.isTerminal() || !this.pc) return;
-    this.configuration = saved;
     try {
       this.pc.setConfiguration?.(saved);
+      this.configuration = saved;
     } catch {
-      // Preserve channel while letting recovery restart with saved TURN configuration
+      // Do not drift this.configuration from actual PC config; recovery will rebuild if unhealthy.
     }
     const unhealthy =
       this.pc.iceConnectionState === 'failed' ||
@@ -560,6 +618,7 @@ export class PeerConnectionController {
       this.clearUpgradeTimer();
       this.savedTurnConfig = undefined;
       this.upgrading = false;
+      this.inFlightRestart = false;
       return;
     }
     const iceConnected =
@@ -574,6 +633,8 @@ export class PeerConnectionController {
     this.clearUpgradeTimer();
     this.savedTurnConfig = undefined;
     this.upgrading = false;
+    this.inFlightRestart = false;
+    this.icePhase = 'direct';
   }
   async restartIce() {
     if (!this.owner) throw new ApiError('OWNER_REQUIRED', 403);
@@ -796,6 +857,24 @@ export class PeerConnectionController {
       }
     })());
   }
+  private fetchWithTimeout<T>(work: () => Promise<T>, timeoutMs = 4000): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const handle = this.clock.setTimeout(
+        () => reject(new ApiError('TURN_FETCH_TIMEOUT', 0)),
+        timeoutMs
+      );
+      work().then(
+        value => {
+          this.clock.clearTimeout(handle);
+          resolve(value);
+        },
+        err => {
+          this.clock.clearTimeout(handle);
+          reject(err);
+        }
+      );
+    });
+  }
   private async escalateToTurnFallback(iceAlreadyFailed = false) {
     if (this.escalating || !this.canEscalateTurn() || !this.options.refreshIceServers) {
       return;
@@ -805,12 +884,23 @@ export class PeerConnectionController {
     try {
       let raw: RTCIceServer[];
       try {
-        raw = await this.options.refreshIceServers();
+        raw = await this.fetchWithTimeout(() => this.options.refreshIceServers!());
       } catch {
         if (!this.opened && !this.isTerminal() && iceAlreadyFailed) this.fail('ICE_FAILED');
         return;
       }
-      if (this.opened || this.isTerminal() || !this.options.signaling.canSignal) {
+      if (this.opened || this.isTerminal()) return;
+      if (!this.options.signaling.canSignal) {
+        if (iceAlreadyFailed) {
+          this.fail('ICE_FAILED');
+        } else {
+          this.clearSignalWait();
+          this.waitSignalRestart = this.options.signaling.on('ConnectionState', value => {
+            if (value.state !== 'connected' || !this.options.signaling.canSignal) return;
+            this.clearSignalWait();
+            if (!this.opened && !this.isTerminal()) void this.escalateToTurnFallback(false);
+          });
+        }
         return;
       }
       if (!hasTurnServer(raw)) {
@@ -818,7 +908,10 @@ export class PeerConnectionController {
         if (iceAlreadyFailed) this.fail('ICE_FAILED');
         return;
       }
-      if (!this.pc) return;
+      if (!this.pc) {
+        if (iceAlreadyFailed) this.fail('ICE_FAILED');
+        return;
+      }
       const recreated = this.applyTurnServersToPc(raw);
       this.setDeadline(TURN_ICE_TIMEOUT);
       await this.offer(!recreated);
@@ -874,6 +967,8 @@ export class PeerConnectionController {
     this.current = undefined;
     this.epoch = undefined;
     this.candidates = [];
+    this.failedStunUrls.clear();
+    this.ignoredIceCandidateErrors = 0;
     this.clearSrflxTimer();
     this.clearUpgradeTimer();
     this.endSent = false;

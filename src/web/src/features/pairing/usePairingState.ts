@@ -147,7 +147,7 @@ export function usePairingState({
         if (!mountedRef.current || typeof api.renew !== 'function') return;
         const remainingMs = Date.parse(targetExpiresAt) - Date.now();
         if (!Number.isFinite(remainingMs) || remainingMs <= 60_000) return;
-        const delay = Math.min(21_600_000, Math.max(60_000, Math.floor(remainingMs * 0.75)));
+        const delay = Math.min(64_800_000, Math.max(60_000, Math.floor(remainingMs * 0.75)));
         scheduleAfter(delay);
       };
       arm(expiresAt);
@@ -327,9 +327,9 @@ export function usePairingState({
     try {
       const result = await api.join(code, label.trim() || defaultDeviceLabel);
       if ('session' in result && result.session) {
+        await signaling.observe(result.session.sessionId);
         syncSession(result.session);
         dispatch({ type: 'SESSION_PAIRED', session: result.session });
-        await signaling.observe(result.session.sessionId);
         return;
       }
       const request = result as JoinRequestView;

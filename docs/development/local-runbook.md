@@ -95,10 +95,20 @@ Optional relay limits (defaults in parentheses):
 | `PEERDROP_TURN_USER_QUOTA` (`12`) | `--user-quota` | Concurrent allocations per TURN username. |
 | `PEERDROP_TURN_TOTAL_QUOTA` (`1200`) | `--total-quota` | Concurrent allocations for the whole server. |
 | `PEERDROP_TURN_MAX_BPS` (`0`) | `--max-bps` | Per-session bandwidth cap in bytes per second; `0` means no cap. |
+| `PEERDROP_TURN_BPS_CAPACITY` (`0`) | `--bps-capacity` | Global server relay bandwidth cap in bytes per second; `0` means no cap. |
+| `PEERDROP_TURN_MIN_PORT` / `PEERDROP_TURN_MAX_PORT` (`49152`–`49651`) | `--min-port` / `--max-port` | Published UDP relay port range (default 500 ports; raise on Linux prod with `network_mode: host` and `49152-65535`). |
 
-The published relay port range `49152-49200/udp` allows at most about 49 concurrent relay allocations, regardless of the quotas; widen both `--min-port/--max-port` and the port mapping if you need more.
+For restrictive firewalls that block UDP or plaintext TCP/3478, layer `compose.turn-tls.yaml` on top of `compose.turn.yaml` to expose `turns:` over TLS on port `5349` (or set `PEERDROP_TURN_TLS_PORT=443`):
 
-The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-tcp-relay`; clients can still connect to TURN over TCP on port `3478`, while peer relays use UDP) and blocks private, loopback, link-local, CGNAT, benchmarking, reserved, ULA, IPv4-mapped (`::ffff:0:0/96`), and NAT64 (`64:ff9b::/96`) peer ranges via `--denied-peer-ip` to prevent SSRF. Do not add `--denied-peer-ip=::`: coturn treats a bare `::` as a wildcard and refuses every peer. The container runs with a read-only root filesystem, all capabilities dropped except `NET_BIND_SERVICE`, and tmpfs mounts for `/var/run`, `/var/lib/coturn`, and `/tmp`. `npm run test:compose` starts this overlay and checks that private and IPv4-mapped private peers are refused while a public peer is relayed. Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
+```powershell
+$env:PEERDROP_TURN_CERT_PATH = 'C:/certs/turn/fullchain.pem'
+$env:PEERDROP_TURN_KEY_PATH = 'C:/certs/turn/privkey.pem'
+docker compose -f compose.yaml -f compose.turn.yaml -f compose.turn-tls.yaml up --build
+```
+
+When upgrading `coturn` from `4.6.3` to `4.7.0+`, remove `--no-tlsv1` and `--no-tlsv1_1` from `compose.turn-tls.yaml`. If enabling `--prometheus` metrics on coturn, **never** enable `--prometheus-username-labels` with TURN REST API ephemeral usernames (unbounded label cardinality leak).
+
+The `coturn` service disables CLI access, multicast peers, and TCP relay (`--no-tcp-relay`; clients can still connect to TURN over TCP on port `3478` or TLS on `5349`, while peer relays use UDP), explicitly sets `--stale-nonce=600` and `--max-allocate-lifetime=1800`, uses `turnutils_stunclient` as its container healthcheck, and blocks private, loopback, link-local, CGNAT, benchmarking, reserved, ULA, IPv4-mapped (`::ffff:0:0/96`), and NAT64 (`64:ff9b::/96`) peer ranges via `--denied-peer-ip` to prevent SSRF. Do not add `--denied-peer-ip=::`: coturn treats a bare `::` as a wildcard and refuses every peer. The container runs with a read-only root filesystem, all capabilities dropped except `NET_BIND_SERVICE`, and tmpfs mounts for `/var/run`, `/var/lib/coturn`, and `/tmp`. `npm run test:compose` starts this overlay and checks that private and IPv4-mapped private peers are refused while a public peer is relayed. Note: in `compose.turn.yaml`, `coturn` receives `--static-auth-secret` on its container command line, which is visible to users or tooling on the Docker host that can inspect process arguments or container metadata.
 
 ## Troubleshooting
 

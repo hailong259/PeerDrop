@@ -188,7 +188,7 @@ export async function inspectConnectionRouteDetails(pc: RTCPeerConnection): Prom
       rtt >= 0 &&
       rtt <= LAN_RTT_THRESHOLD_SECONDS
     ) {
-      if (isDirectLocalCandidate(localCand) || isDirectLocalCandidate(remoteCand) || rtt <= 0.015) {
+      if (isDirectLocalCandidate(localCand) || isDirectLocalCandidate(remoteCand)) {
         return { route: 'LAN', hasSelectedPair: true };
       }
     }

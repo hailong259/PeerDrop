@@ -122,8 +122,9 @@ export class SessionClient {
     return data;
   }
   async connectionConfig(
-    allowTurn = false
-  ): Promise<{ iceServers: RTCIceServer[]; iceTransportPolicy: 'all' }> {
+    allowTurn = false,
+    forceRefresh = false
+  ): Promise<{ iceServers: RTCIceServer[]; iceTransportPolicy: 'all'; turnAvailable?: boolean }> {
     if (!this.token) throw new ApiError('AUTH_NOT_READY', 401);
     let response: Response;
     try {
@@ -132,11 +133,15 @@ export class SessionClient {
       throw new ApiError('NETWORK_ERROR', 0);
     }
     if (!response.ok) throw new ApiError('CONNECTION_CONFIGURATION_UNAVAILABLE', response.status);
-    const configuration = await response.json();
+    const configuration = (await response.json()) as {
+      iceServers: RTCIceServer[];
+      iceTransportPolicy: 'all';
+      turnAvailable?: boolean;
+    };
     if (configuration.iceTransportPolicy !== 'all' || !Array.isArray(configuration.iceServers))
       throw new ApiError('STUN_ONLY', 0);
-    if (allowTurn) {
-      const turn = await this.getTurnCredentials();
+    if (allowTurn && configuration.turnAvailable !== false) {
+      const turn = await this.getTurnCredentials(forceRefresh);
       if (turn) {
         configuration.iceServers.push({
           urls: turn.urls,
