@@ -37,9 +37,9 @@ public sealed class PeerDropOptionsValidator(IHostEnvironment environment) : IVa
 
         foreach (var address in options.TrustedProxies)
         {
-            if (!IPAddress.TryParse(address, out _))
+            if (!IPAddress.TryParse(address, out _) && !System.Net.IPNetwork.TryParse(address, out _))
             {
-                (failures ??= []).Add("PeerDrop:TrustedProxies must contain IP addresses.");
+                (failures ??= []).Add("PeerDrop:TrustedProxies must contain IP addresses or CIDR ranges.");
                 break;
             }
         }

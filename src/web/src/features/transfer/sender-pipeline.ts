@@ -42,9 +42,16 @@ export async function offerFile(
     ctx.current(a);
     a.manifest = { ...prepared, transferId: a.id };
     ctx.ensureAuthority();
-    const permit = await ctx.deps.authorizeOffer(a.id);
-    ctx.current(a);
-    if (!validPermit(permit, a.id)) throw new Error('PERMIT_INVALID');
+    const batchPermitId = ctx.deps.batchPermitIdFor?.(a.id);
+    let permitId: string;
+    if (batchPermitId && isUuid(batchPermitId)) {
+      permitId = batchPermitId;
+    } else {
+      const permit = await ctx.deps.authorizeOffer(a.id);
+      ctx.current(a);
+      if (!validPermit(permit, a.id)) throw new Error('PERMIT_INVALID');
+      permitId = permit.permitId;
+    }
     await ctx.waitForProtocol(a.abort.signal);
     ctx.current(a);
     a.stage = 'awaiting-consent';
@@ -53,7 +60,7 @@ export async function offerFile(
       type: 'FILE_OFFER',
       epoch: ctx.deps.epoch,
       manifest: a.manifest,
-      permitId: permit.permitId
+      permitId
     });
   } catch (error) {
     if (!a.abort.signal.aborted) {

@@ -161,6 +161,8 @@ export function createBatchTransferSession(deps: SessionDependencies) {
     onKeepaliveTimeout: deps.onKeepaliveTimeout,
     onProtocolUnavailable: deps.onProtocolUnavailable,
     allowIncomingOffer: manifest => batch.allowsFile(manifest),
+    batchPermitIdFor: transferId => batch.activeBatchPermitIdFor(transferId),
+    allowIncomingBatchOffer: (manifest, permitId) => batch.allowsBatchFile(manifest, permitId),
     openLiveExport: async (manifest, durableOffset, signal) => {
       const prior = liveExports.get(manifest.transferId);
       liveExports.delete(manifest.transferId);

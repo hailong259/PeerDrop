@@ -209,8 +209,7 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            var entry = Find(sessionId);
+            var entry = FindLive(sessionId);
             if (entry.View.OwnerId != actorId && entry.View.GuestId != actorId)
                 throw new DomainException("NOT_A_MEMBER", 403);
             if (entry.View.State != SessionState.Paired)
@@ -223,10 +222,11 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
+            var now = clock.GetUtcNow();
             if (sessionId.HasValue)
             {
                 if (_sessions.TryGetValue(sessionId.Value, out var entry)
+                    && !IsExpiredAndRemove(entry, now)
                     && entry.View.State == SessionState.Paired
                     && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
                 {
@@ -236,8 +236,10 @@ public sealed partial class SessionRegistry
                 return null;
             }
 
-            foreach (var entry in _sessions.Values)
+            foreach (var entry in _sessions.Values.ToArray())
             {
+                if (IsExpiredAndRemove(entry, now))
+                    continue;
                 if (entry.View.State == SessionState.Paired && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
                 {
                     return entry.View;
@@ -257,8 +259,9 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
+            var now = clock.GetUtcNow();
             if (_sessions.TryGetValue(sessionId, out var entry)
+                && !IsExpiredAndRemove(entry, now)
                 && (entry.View.OwnerId == actorId || entry.View.GuestId == actorId))
             {
                 session = entry.View;
@@ -274,8 +277,7 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            var view = Find(sessionId).View;
+            var view = FindLive(sessionId).View;
             if (view.OwnerId != actorId && view.GuestId != actorId)
                 throw new DomainException("NOT_A_MEMBER", 403);
             return view;
@@ -286,8 +288,10 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            RequireMember(actorId, sessionId);
-            Find(sessionId).LastActivity = clock.GetUtcNow();
+            var entry = FindLive(sessionId);
+            if (entry.View.OwnerId != actorId && entry.View.GuestId != actorId)
+                throw new DomainException("NOT_A_MEMBER", 403);
+            entry.LastActivity = clock.GetUtcNow();
         }
     }
 
@@ -295,8 +299,8 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            if (_sessions.TryGetValue(sessionId, out var entry))
+            var now = clock.GetUtcNow();
+            if (_sessions.TryGetValue(sessionId, out var entry) && !IsExpiredAndRemove(entry, now))
             {
                 view = entry.View;
                 return true;
@@ -311,8 +315,7 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            return Find(sessionId).View;
+            return FindLive(sessionId).View;
         }
     }
 
@@ -320,8 +323,10 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            return [.. Owner(ownerId, sessionId).Pending.Values];
+            var now = clock.GetUtcNow();
+            var entry = OwnerLive(ownerId, sessionId, now);
+            PruneExpiredPending(entry, now);
+            return [.. entry.Pending.Values];
         }
     }
 
@@ -329,8 +334,10 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            var pending = Owner(ownerId, sessionId).Pending.Values.ToArray();
+            var now = clock.GetUtcNow();
+            var entry = OwnerLive(ownerId, sessionId, now);
+            PruneExpiredPending(entry, now);
+            var pending = entry.Pending.Values.ToArray();
             return (mutation(), pending);
         }
     }
@@ -353,8 +360,9 @@ public sealed partial class SessionRegistry
     {
         lock (_gate)
         {
-            Sweep();
-            var entry = Owner(ownerId, sessionId);
+            var now = clock.GetUtcNow();
+            var entry = OwnerLive(ownerId, sessionId, now);
+            PruneExpiredPending(entry, now);
             if (!entry.Pending.TryGetValue(requestId, out var request))
                 throw new DomainException("REQUEST_EXPIRED", 404);
             Reject(ownerId, sessionId, requestId);
@@ -397,6 +405,48 @@ public sealed partial class SessionRegistry
         _sessions.TryGetValue(sessionId, out var entry)
             ? entry
             : throw new DomainException("SESSION_EXPIRED", 404);
+
+    private Entry FindLive(Guid sessionId)
+    {
+        var now = clock.GetUtcNow();
+        if (!_sessions.TryGetValue(sessionId, out var entry) || IsExpiredAndRemove(entry, now))
+            throw new DomainException("SESSION_EXPIRED", 404);
+        return entry;
+    }
+
+    private Entry OwnerLive(Guid actorId, Guid sessionId, DateTimeOffset now)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var entry) || IsExpiredAndRemove(entry, now))
+            throw new DomainException("SESSION_EXPIRED", 404);
+        if (entry.View.OwnerId != actorId)
+            throw new DomainException("OWNER_REQUIRED", 403);
+        return entry;
+    }
+
+    private bool IsExpiredAndRemove(Entry entry, DateTimeOffset now)
+    {
+        var ttl = entry.View.State == SessionState.Paired ? options.PairedIdleTtl : options.IdleTtl;
+        if (now - entry.LastActivity >= ttl)
+        {
+            Remove(entry);
+            return true;
+        }
+        return false;
+    }
+
+    private static void PruneExpiredPending(Entry entry, DateTimeOffset now)
+    {
+        if (entry.Pending.Count == 0) return;
+        List<Guid>? expired = null;
+        foreach (var pair in entry.Pending)
+        {
+            if (pair.Value.ExpiresAt <= now)
+                (expired ??= []).Add(pair.Key);
+        }
+        if (expired is null) return;
+        foreach (var id in expired)
+            entry.Pending.Remove(id);
+    }
 
     private Entry Owner(Guid actorId, Guid sessionId)
     {

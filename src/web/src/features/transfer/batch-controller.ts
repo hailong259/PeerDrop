@@ -21,6 +21,7 @@ interface Batch {
   deadline?: number;
   timer?: Timer;
   announced: boolean;
+  permitId?: string;
   pendingAccept?: boolean;
   holdQueue?: boolean;
   saving?: AbortController;
@@ -153,6 +154,7 @@ export class BatchController {
       this.requireAuthority();
       if (!validBatchPermit(permit, this.deps.identity, batchId, true, this.now()))
         throw new Error('PERMIT_INVALID');
+      batch.permitId = permit.permitId;
       sendBatchOfferPayload({
         epoch: this.deps.epoch,
         batchId,
@@ -434,7 +436,8 @@ export class BatchController {
         entries: offer.entries.map(entry => ({ ...entry, stage: 'queued' }))
       },
       files: [],
-      announced: true
+      announced: true,
+      permitId: offer.permitId
     };
     this.batch = batch;
     this.isPausedState = false;
@@ -535,6 +538,22 @@ export class BatchController {
       entry.name === expected.name &&
       entry.size === expected.size
     );
+  }
+  activeBatchPermitIdFor(transferId: string): string | undefined {
+    const batch = this.batch;
+    if (
+      !batch ||
+      !batch.permitId ||
+      batch.view.direction !== 'send' ||
+      batch.view.stage !== 'transferring' ||
+      !this.deps.canAuthorize()
+    )
+      return undefined;
+    const expected = batch.view.entries[batch.view.currentIndex];
+    return expected?.transferId === transferId ? batch.permitId : undefined;
+  }
+  allowsBatchFile(entry: BatchEntry, permitId: string): boolean {
+    return !!permitId && this.batch?.permitId === permitId && this.allowsFile(entry);
   }
   receiveDirectoryFor(entry: BatchEntry): FileSystemDirectoryHandle | undefined {
     return this.allowsFile(entry) ? this.batch?.directory : undefined;

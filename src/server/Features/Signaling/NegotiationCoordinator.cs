@@ -46,13 +46,15 @@ public sealed partial class NegotiationCoordinator
         this.limits = limits;
         this.logger = logger ?? NullLogger.Instance;
     }
+    private enum SdpState { None, Sending, Sent }
+
     private sealed class Negotiation
     {
         public Attempt? Current;
         public int Generation;
         public int Candidates;
-        public bool OfferSent;
-        public bool AnswerSent;
+        public SdpState OfferState;
+        public SdpState AnswerState;
     }
 
     private readonly Lock _gate = new();
@@ -83,8 +85,8 @@ public sealed partial class NegotiationCoordinator
             attempt = new(sessionId, Guid.NewGuid(), ++slot.Generation);
             slot.Current = attempt;
             slot.Candidates = 0;
-            slot.OfferSent = false;
-            slot.AnswerSent = false;
+            slot.OfferState = SdpState.None;
+            slot.AnswerState = SdpState.None;
         }
 
         sessions.Heartbeat(binding.ActorId, sessionId);
@@ -110,15 +112,15 @@ public sealed partial class NegotiationCoordinator
             {
                 if (binding.ActorId != session.OwnerId)
                     throw new DomainException("OWNER_REQUIRED", 403);
-                if (slot.OfferSent)
+                if (slot.OfferState != SdpState.None)
                     throw new DomainException("SDP_SEQUENCE", 409);
-                slot.OfferSent = true;
+                slot.OfferState = SdpState.Sending;
             }
             else if (envelope.Type == SdpType.Answer)
             {
-                if (binding.ActorId != session.GuestId || !slot.OfferSent || slot.AnswerSent)
+                if (binding.ActorId != session.GuestId || slot.OfferState == SdpState.None || slot.AnswerState != SdpState.None)
                     throw new DomainException("SDP_SEQUENCE", 409);
-                slot.AnswerSent = true;
+                slot.AnswerState = SdpState.Sending;
             }
             else
             {
@@ -126,7 +128,34 @@ public sealed partial class NegotiationCoordinator
             }
         }
 
-        await tracker.SendAsync(token => hub.Clients.Client(targetConnectionId).SdpReceived(envelope, token));
+        try
+        {
+            await tracker.SendAsync(token => hub.Clients.Client(targetConnectionId).SdpReceived(envelope, token));
+            lock (_gate)
+            {
+                if (_negotiations.TryGetValue(envelope.SessionId, out var slot) && slot.Current?.AttemptId == envelope.AttemptId)
+                {
+                    if (envelope.Type == SdpType.Offer && slot.OfferState == SdpState.Sending)
+                        slot.OfferState = SdpState.Sent;
+                    else if (envelope.Type == SdpType.Answer && slot.AnswerState == SdpState.Sending)
+                        slot.AnswerState = SdpState.Sent;
+                }
+            }
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (_negotiations.TryGetValue(envelope.SessionId, out var slot) && slot.Current?.AttemptId == envelope.AttemptId)
+                {
+                    if (envelope.Type == SdpType.Offer && slot.OfferState == SdpState.Sending)
+                        slot.OfferState = SdpState.None;
+                    else if (envelope.Type == SdpType.Answer && slot.AnswerState == SdpState.Sending)
+                        slot.AnswerState = SdpState.None;
+                }
+            }
+            throw;
+        }
     }
 
     public async Task RelayIceAsync(HubCallerContext context, IceEnvelope envelope)
@@ -155,7 +184,10 @@ public sealed partial class NegotiationCoordinator
             }
         }
 
-        await tracker.SendAsync(token => hub.Clients.Client(targetConnectionId).IceReceived(envelope, token));
+        await tracker.EnqueueOrderedAsync(
+            targetActorId,
+            targetConnectionId,
+            token => hub.Clients.Client(targetConnectionId).IceReceived(envelope, token));
     }
 
     public void Remove(Guid sessionId)

@@ -68,16 +68,54 @@ public sealed partial class ConnectionTracker
         public HubCallerContext Context { get; } = context;
         public HashSet<Guid> Observed { get; } = [];
         public SlidingWindowBudget Calls { get; } = new(TimeSpan.FromMinutes(1));
+        public System.Threading.Channels.Channel<Func<CancellationToken, Task>> Outbound { get; } =
+            System.Threading.Channels.Channel.CreateBounded<Func<CancellationToken, Task>>(
+                new System.Threading.Channels.BoundedChannelOptions(256)
+                {
+                    SingleReader = true,
+                    SingleWriter = false,
+                    FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait
+                });
+        public CancellationTokenSource OutboundCts { get; } = new();
+
+        public void CloseOutbound()
+        {
+            Outbound.Writer.TryComplete();
+            try { OutboundCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
     }
 
+    private static readonly TimeSpan ReplacementNoticeTimeout = TimeSpan.FromMilliseconds(350);
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Binding> _bindings = [];
+
+    private void StartOutboundPump(Binding binding)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var work in binding.Outbound.Reader.ReadAllAsync(binding.OutboundCts.Token))
+                {
+                    await TryNotifyAsync(work, binding.OutboundCts.Token);
+                }
+            }
+            catch (OperationCanceledException) when (binding.OutboundCts.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                binding.OutboundCts.Dispose();
+            }
+        });
+    }
 
     public async Task RegisterAsync(HubCallerContext context)
     {
         var actorId = ActorAuthentication.ActorId(context.User!);
         var credentialId = ActorAuthentication.CredentialId(context.User!);
         Binding? previous;
+        Binding next;
         lock (_gate)
         {
             if (!actors.IsCurrent(actorId, credentialId))
@@ -87,16 +125,28 @@ public sealed partial class ConnectionTracker
             if (_bindings.Count >= limits.MaxBindings && previous is null)
                 throw new HubException("CONNECTION_CAPACITY");
 
-            _bindings[actorId] = new(actorId, credentialId, context);
+            next = new(actorId, credentialId, context);
+            _bindings[actorId] = next;
             actors.MarkConnected(actorId);
         }
 
+        StartOutboundPump(next);
+
         if (previous is not null)
         {
+            previous.CloseOutbound();
             try
             {
-                await TryNotifyAsync(token =>
-                    hub.Clients.Client(previous.Context.ConnectionId).CredentialInvalidated("CONNECTION_REPLACED", token));
+                var noticeTimeout = options.SendTimeout < ReplacementNoticeTimeout ? options.SendTimeout : ReplacementNoticeTimeout;
+                using var timeout = new CancellationTokenSource(noticeTimeout, clock);
+                await SendWithTimeoutAsync(
+                    token => hub.Clients.Client(previous.Context.ConnectionId).CredentialInvalidated("CONNECTION_REPLACED", token),
+                    timeout,
+                    CancellationToken.None);
+            }
+            catch
+            {
+                // Best effort before aborting stale connection.
             }
             finally
             {
@@ -107,11 +157,17 @@ public sealed partial class ConnectionTracker
 
     public void Unbind(Guid actorId, string connectionId)
     {
+        Binding? removed = null;
         lock (_gate)
         {
             if (_bindings.TryGetValue(actorId, out var binding) && binding.Context.ConnectionId == connectionId)
+            {
                 _bindings.Remove(actorId);
+                actors.MarkDisconnected(actorId);
+                removed = binding;
+            }
         }
+        removed?.CloseOutbound();
     }
 
     public Binding Guard(HubCallerContext context)
@@ -151,6 +207,36 @@ public sealed partial class ConnectionTracker
         }
     }
 
+    public ValueTask EnqueueOrderedAsync(Guid targetActorId, string expectedConnectionId, Func<CancellationToken, Task> operation)
+    {
+        Binding? binding;
+        lock (_gate)
+        {
+            if (!_bindings.TryGetValue(targetActorId, out binding)
+                || binding.Context.ConnectionId != expectedConnectionId
+                || binding.Context.ConnectionAborted.IsCancellationRequested
+                || !actors.IsCurrent(targetActorId, binding.CredentialId))
+            {
+                throw new DomainException("PEER_OFFLINE", 409);
+            }
+        }
+        if (binding.Outbound.Writer.TryWrite(operation))
+            return ValueTask.CompletedTask;
+        return WriteOrderedSlowAsync(binding, operation);
+    }
+
+    private static async ValueTask WriteOrderedSlowAsync(Binding binding, Func<CancellationToken, Task> operation)
+    {
+        try
+        {
+            await binding.Outbound.Writer.WriteAsync(operation, binding.OutboundCts.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or System.Threading.Channels.ChannelClosedException or ObjectDisposedException)
+        {
+            throw new DomainException("PEER_OFFLINE", 409);
+        }
+    }
+
     public async Task ObserveAsync(HubCallerContext context, Guid sessionId)
     {
         Binding binding;
@@ -187,12 +273,25 @@ public sealed partial class ConnectionTracker
             }
         }
 
-        await TryNotifyAsync(token => hub.Clients.Client(context.ConnectionId).SessionChanged(session, token));
+        // Preserve strict FIFO SessionChanged -> JoinRequested for caller,
+        // while notifying the independent peer in parallel.
+        var callerTask = NotifyCallerObserveAsync(context.ConnectionId, session, pending);
         if (otherConnectionId is not null)
-            await TryNotifyAsync(token => hub.Clients.Client(otherConnectionId).SessionChanged(session, token));
+        {
+            var peerTask = TryNotifyAsync(token => hub.Clients.Client(otherConnectionId).SessionChanged(session, token));
+            await Task.WhenAll(callerTask, peerTask);
+        }
+        else
+        {
+            await callerTask;
+        }
+    }
 
+    private async Task NotifyCallerObserveAsync(string connectionId, SessionView session, JoinRequestView[] pending)
+    {
+        await TryNotifyAsync(token => hub.Clients.Client(connectionId).SessionChanged(session, token));
         foreach (var request in pending)
-            await TryNotifyAsync(token => hub.Clients.Client(context.ConnectionId).JoinRequested(request, token));
+            await TryNotifyAsync(token => hub.Clients.Client(connectionId).JoinRequested(request, token));
     }
 
     public void Heartbeat(HubCallerContext context, Guid sessionId)
@@ -218,10 +317,20 @@ public sealed partial class ConnectionTracker
             guest = session.GuestId is Guid id ? AvailableUnsafe(id) : null;
         }
 
-        if (guest is not null)
+        if (guest is not null && owner is not null)
+        {
+            await Task.WhenAll(
+                TryNotifyAsync(token => hub.Clients.Client(guest).SessionChanged(session, token)),
+                TryNotifyAsync(token => hub.Clients.Client(owner).SessionChanged(session, token)));
+        }
+        else if (guest is not null)
+        {
             await TryNotifyAsync(token => hub.Clients.Client(guest).SessionChanged(session, token));
-        if (owner is not null)
+        }
+        else if (owner is not null)
+        {
             await TryNotifyAsync(token => hub.Clients.Client(owner).SessionChanged(session, token));
+        }
     }
 
     public async Task NotifyRequestResolvedAsync(JoinRequestView request, string reason)
@@ -246,8 +355,9 @@ public sealed partial class ConnectionTracker
 
     public async Task NotifyClosedTargetsAsync(Guid sessionId, string[] targets)
     {
-        foreach (var target in targets)
-            await TryNotifyAsync(token => hub.Clients.Client(target).UserClosedSession(sessionId, token));
+        if (targets.Length == 0) return;
+        await Task.WhenAll(targets.Select(target =>
+            TryNotifyAsync(token => hub.Clients.Client(target).UserClosedSession(sessionId, token))));
     }
 
     public async Task InvalidateAsync(Guid actorId, Guid credentialId, string reason, CancellationToken cancellationToken = default)
@@ -258,8 +368,10 @@ public sealed partial class ConnectionTracker
             if (!_bindings.TryGetValue(actorId, out binding) || binding.CredentialId != credentialId)
                 return;
             _bindings.Remove(actorId);
+            actors.MarkDisconnected(actorId);
         }
 
+        binding.CloseOutbound();
         try
         {
             await TryNotifyAsync(token => hub.Clients.Client(binding.Context.ConnectionId).CredentialInvalidated(reason, token), cancellationToken);

@@ -45,6 +45,8 @@ export interface TransferDependencies {
   onKeepaliveTimeout?: () => void;
   onProtocolUnavailable?: (code: string) => void;
   allowIncomingOffer?: (manifest: FileManifest) => boolean;
+  batchPermitIdFor?: (transferId: string) => string | undefined;
+  allowIncomingBatchOffer?: (manifest: FileManifest, permitId: string) => boolean;
   canAuthorize?: () => boolean;
   maxMessageBytes?: number;
   openLiveExport?: (

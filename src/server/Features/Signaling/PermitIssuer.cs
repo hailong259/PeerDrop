@@ -59,7 +59,6 @@ public sealed partial class PermitIssuer
             clock.GetUtcNow() + options.PermitTtl);
 
         await tracker.SendAsync(token => hub.Clients.Client(receiverConnectionId).FileOfferAuthorized(permit, token));
-        await tracker.SendAsync(token => hub.Clients.Client(senderConnectionId).FileOfferAuthorized(permit, token));
         return permit;
     }
 

@@ -43,7 +43,7 @@ public static class TurnCredentialsEndpoint
                     extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
-            var credentials = TurnTokenGenerator.Generate(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), [.. urls]);
+            var credentials = TurnTokenGenerator.GenerateBucketed(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), [.. urls]);
             return Results.Ok(credentials);
         }).RequireRateLimiting("turn-credentials");
     }
