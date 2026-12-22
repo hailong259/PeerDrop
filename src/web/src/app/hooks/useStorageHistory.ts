@@ -58,8 +58,13 @@ export function useStorageHistory(refreshTriggerDeps: {
   }, []);
 
   const { sessionId, progressStage, batchStage, lastSaved } = refreshTriggerDeps;
+  const isTerminalProgress =
+    !progressStage ||
+    ['verified', 'saved', 'export-pending', 'failed', 'cancelled'].includes(progressStage);
+  const isTerminalBatch =
+    !batchStage || ['done', 'cancelled', 'rejected'].includes(batchStage);
   useEffect(() => {
-    if (!historyStorage) return;
+    if (!historyStorage || (!isTerminalProgress && !isTerminalBatch)) return;
     let active = true;
     void (async () => {
       try {
@@ -73,7 +78,7 @@ export function useStorageHistory(refreshTriggerDeps: {
     return () => {
       active = false;
     };
-  }, [historyStorage, sessionId, progressStage, batchStage, lastSaved]);
+  }, [historyStorage, sessionId, isTerminalProgress, isTerminalBatch, lastSaved]);
 
   const discardRecord = useCallback(
     async (transferId: string, onError: (code: string) => void) => {

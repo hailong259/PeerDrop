@@ -26,7 +26,9 @@ export function payloadCeiling(max: number): number {
     max === 0 || max === Infinity || (isUint(max) && max > HEADER_BYTES),
     'PROTOCOL_UNSUPPORTED'
   );
-  return Math.min(FRAME_BYTES, max === 0 ? Infinity : max) - HEADER_BYTES;
+  // RFC 8841: absent/0/Infinity a=max-message-size defaults safely to 65536 (guards w3c/webrtc-pc#3116).
+  const safeMax = max === 0 || max === Infinity ? 65536 : max;
+  return Math.min(FRAME_BYTES, safeMax) - HEADER_BYTES;
 }
 
 function uuidBytes(value: string): Uint8Array {

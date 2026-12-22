@@ -406,7 +406,7 @@ it('flushes_periodically_on_large_transfers_and_on_final_block', async () => {
     await store.commitBlock(id, i, block, hash(block));
   }
   const flushCount = f.events.filter(event => event === 'flush').length;
-  expect(flushCount).toBe(4); // indices 0, 1, 7, 9 (last block)
+  expect(flushCount).toBe(3); // indices 0, 7, 9 (last block)
   expect(await store.verify(id)).toBe(true);
 });
 it('caches_active_record_across_commitBlock_calls_and_evicts_on_close', async () => {

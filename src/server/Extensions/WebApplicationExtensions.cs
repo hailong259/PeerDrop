@@ -87,10 +87,14 @@ public static class WebApplicationExtensions
             app.MapGet("/health/diag", (SignalRConnections connections) => connections.GetDiagnostics());
         }
         app.MapActors();
+        var turnAvailable = !string.IsNullOrEmpty(turn.Secret)
+            && !string.IsNullOrWhiteSpace(turn.Server)
+            && (turn.EnableUdp || turn.EnableTcp || (turn.EnableTls && turn.TlsPort is not null));
         app.MapGet("/api/connection-config", () => new
         {
             iceServers = stunUrls.Select(url => new { urls = new[] { url } }).ToArray(),
-            iceTransportPolicy = "all"
+            iceTransportPolicy = "all",
+            turnAvailable
         }).RequireAuthorization();
         app.MapSessions();
         app.MapTurnCredentials();

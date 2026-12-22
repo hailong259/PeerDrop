@@ -152,7 +152,12 @@ export class PeerConnectionController {
         this.sendIceEnvelope(envelope);
         return;
       }
-      if (containsSrflx(envelope.candidate) && !this.opened && !this.endSent) {
+      if (
+        containsSrflx(envelope.candidate) &&
+        !this.opened &&
+        !this.endSent &&
+        this.icePhase === 'direct'
+      ) {
         this.srflxBuffer.push(envelope);
         if (this.srflxTimer === undefined) {
           this.srflxTimer = this.clock.setTimeout(() => {
@@ -565,9 +570,11 @@ export class PeerConnectionController {
     if (!directServers.length) return;
     this.savedTurnConfig = this.configuration;
     this.upgrading = true;
+    this.inFlightRestart = true;
     try {
-      this.configuration = { ...this.configuration, iceServers: directServers };
-      pc.setConfiguration?.(this.configuration);
+      const nextConfig = { ...this.configuration, iceServers: directServers };
+      pc.setConfiguration?.(nextConfig);
+      this.configuration = nextConfig;
       this.upgradeTimer = this.clock.setTimeout(() => {
         this.upgradeTimer = undefined;
         void this.finishDirectRouteUpgrade();
@@ -588,12 +595,13 @@ export class PeerConnectionController {
     const saved = this.savedTurnConfig;
     this.savedTurnConfig = undefined;
     this.upgrading = false;
+    this.inFlightRestart = false;
     if (!saved || this.isTerminal() || !this.pc) return;
-    this.configuration = saved;
     try {
       this.pc.setConfiguration?.(saved);
+      this.configuration = saved;
     } catch {
-      // Preserve channel while letting recovery restart with saved TURN configuration
+      // Do not drift this.configuration from actual PC config; recovery will rebuild if unhealthy.
     }
     const unhealthy =
       this.pc.iceConnectionState === 'failed' ||
@@ -610,6 +618,7 @@ export class PeerConnectionController {
       this.clearUpgradeTimer();
       this.savedTurnConfig = undefined;
       this.upgrading = false;
+      this.inFlightRestart = false;
       return;
     }
     const iceConnected =
@@ -624,6 +633,8 @@ export class PeerConnectionController {
     this.clearUpgradeTimer();
     this.savedTurnConfig = undefined;
     this.upgrading = false;
+    this.inFlightRestart = false;
+    this.icePhase = 'direct';
   }
   async restartIce() {
     if (!this.owner) throw new ApiError('OWNER_REQUIRED', 403);
@@ -846,6 +857,21 @@ export class PeerConnectionController {
       }
     })());
   }
+  private fetchWithTimeout<T>(work: () => Promise<T>, timeoutMs = 4000): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const handle = this.clock.setTimeout(() => reject(new ApiError('TURN_FETCH_TIMEOUT', 0)), timeoutMs);
+      work().then(
+        value => {
+          this.clock.clearTimeout(handle);
+          resolve(value);
+        },
+        err => {
+          this.clock.clearTimeout(handle);
+          reject(err);
+        }
+      );
+    });
+  }
   private async escalateToTurnFallback(iceAlreadyFailed = false) {
     if (this.escalating || !this.canEscalateTurn() || !this.options.refreshIceServers) {
       return;
@@ -855,12 +881,23 @@ export class PeerConnectionController {
     try {
       let raw: RTCIceServer[];
       try {
-        raw = await this.options.refreshIceServers();
+        raw = await this.fetchWithTimeout(() => this.options.refreshIceServers!());
       } catch {
         if (!this.opened && !this.isTerminal() && iceAlreadyFailed) this.fail('ICE_FAILED');
         return;
       }
-      if (this.opened || this.isTerminal() || !this.options.signaling.canSignal) {
+      if (this.opened || this.isTerminal()) return;
+      if (!this.options.signaling.canSignal) {
+        if (iceAlreadyFailed) {
+          this.fail('ICE_FAILED');
+        } else {
+          this.clearSignalWait();
+          this.waitSignalRestart = this.options.signaling.on('ConnectionState', value => {
+            if (value.state !== 'connected' || !this.options.signaling.canSignal) return;
+            this.clearSignalWait();
+            if (!this.opened && !this.isTerminal()) void this.escalateToTurnFallback(false);
+          });
+        }
         return;
       }
       if (!hasTurnServer(raw)) {
@@ -868,7 +905,10 @@ export class PeerConnectionController {
         if (iceAlreadyFailed) this.fail('ICE_FAILED');
         return;
       }
-      if (!this.pc) return;
+      if (!this.pc) {
+        if (iceAlreadyFailed) this.fail('ICE_FAILED');
+        return;
+      }
       const recreated = this.applyTurnServersToPc(raw);
       this.setDeadline(TURN_ICE_TIMEOUT);
       await this.offer(!recreated);

@@ -221,13 +221,17 @@ export function usePeerConnection({
             const activeSignaling = faults?.dropCandidates
               ? candidateFaultBoundary(signaling)
               : signaling;
+            let turnRefreshCount = 0;
             const peerCtrl = new PeerConnectionController({
               signaling: activeSignaling,
               session: { ...targetSession, actorId: targetActorId },
               iceServers: configuration.iceServers,
               allowTurn: true,
               refreshIceServers: async () => {
-                const refreshed = await api.connectionConfig(true);
+                const forceRefresh = turnRefreshCount++ > 0;
+                const refreshed = forceRefresh
+                  ? await api.connectionConfig(true, true)
+                  : await api.connectionConfig(true);
                 if (ticket === generation.current && hasTurnServer(refreshed.iceServers)) {
                   setTurnConfigured(true);
                 }
