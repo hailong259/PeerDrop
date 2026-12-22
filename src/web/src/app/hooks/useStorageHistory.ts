@@ -61,8 +61,7 @@ export function useStorageHistory(refreshTriggerDeps: {
   const isTerminalProgress =
     !progressStage ||
     ['verified', 'saved', 'export-pending', 'failed', 'cancelled'].includes(progressStage);
-  const isTerminalBatch =
-    !batchStage || ['done', 'cancelled', 'rejected'].includes(batchStage);
+  const isTerminalBatch = !batchStage || ['done', 'cancelled', 'rejected'].includes(batchStage);
   useEffect(() => {
     if (!historyStorage || (!isTerminalProgress && !isTerminalBatch)) return;
     let active = true;

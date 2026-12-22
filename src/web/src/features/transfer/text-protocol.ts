@@ -64,10 +64,7 @@ export function sliceTextSafely(
     }
     if (end <= start) {
       const code = text.charCodeAt(start);
-      end =
-        code >= 0xd800 && code <= 0xdbff && start + 1 < text.length
-          ? start + 2
-          : start + 1;
+      end = code >= 0xd800 && code <= 0xdbff && start + 1 < text.length ? start + 2 : start + 1;
     }
     let slice = text.slice(start, end);
     if (jsonEscapedUtf8Bytes(slice) > safeMaxBytes) {
@@ -91,7 +88,12 @@ export function sliceTextSafely(
       }
       // Guarantee forward progress even for a surrogate pair.
       const firstCode = text.charCodeAt(start);
-      if (best <= start + 1 && firstCode >= 0xd800 && firstCode <= 0xdbff && start + 1 < text.length) {
+      if (
+        best <= start + 1 &&
+        firstCode >= 0xd800 &&
+        firstCode <= 0xdbff &&
+        start + 1 < text.length
+      ) {
         best = start + 2;
       }
       end = best;

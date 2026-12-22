@@ -859,7 +859,10 @@ export class PeerConnectionController {
   }
   private fetchWithTimeout<T>(work: () => Promise<T>, timeoutMs = 4000): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const handle = this.clock.setTimeout(() => reject(new ApiError('TURN_FETCH_TIMEOUT', 0)), timeoutMs);
+      const handle = this.clock.setTimeout(
+        () => reject(new ApiError('TURN_FETCH_TIMEOUT', 0)),
+        timeoutMs
+      );
       work().then(
         value => {
           this.clock.clearTimeout(handle);
