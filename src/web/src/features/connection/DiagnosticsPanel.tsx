@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { formatBytes } from '../transfer/progress';
 import type { TransferProgress } from '../transfer/protocol-types';
@@ -8,6 +8,7 @@ import {
   redactDiagnostics,
   type ConnectionDiagnostics
 } from './diagnostics';
+import { readTransferTiming, type TransferTiming } from './transfer-timing';
 
 interface Props {
   pc: RTCPeerConnection | null;
@@ -28,9 +29,12 @@ export function DiagnosticsPanel({
 }: Props) {
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
+  const timingTitleId = useId();
   const [statsState, setStatsState] = useState<{
     pc: RTCPeerConnection | null;
+    transfer: TransferController | null;
     value: ConnectionDiagnostics | null;
+    timing: TransferTiming | null;
   } | null>(null);
   const stageKey = `${progress?.transferId ?? ''}:${progress?.stage ?? ''}`;
   const [stageDuration, setStageDuration] = useState<{ key: string; seconds: number }>({
@@ -55,7 +59,9 @@ export function DiagnosticsPanel({
     const poll = async () => {
       const value = pc ? await readConnectionDiagnostics(pc, allowTurn) : null;
       if (stopped) return;
-      setStatsState({ pc, value });
+      // Timing is display only. It is read on the same poll and never passed to the export.
+      const timing = readTransferTiming(transfer?.metrics, performance.now());
+      setStatsState({ pc, transfer, value, timing });
       setStageDuration({
         key: stageKey,
         seconds: Math.max(0, Math.floor((performance.now() - stageStartRef.current) / 1000))
@@ -67,9 +73,15 @@ export function DiagnosticsPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [pc, open, stageKey, allowTurn]);
+  }, [pc, transfer, open, stageKey, allowTurn]);
 
   const stats = open && statsState?.pc === pc ? statsState.value : null;
+  const timing = open && statsState?.transfer === transfer ? statsState.timing : null;
+  const numberFormat = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1
+  });
+  const seconds = (ms: number) => `${numberFormat.format(ms / 1000)}${t.diagnostics.secondsSuffix}`;
   const stageDurationSec = open && stageDuration.key === stageKey ? stageDuration.seconds : 0;
 
   async function download(): Promise<void> {
@@ -131,6 +143,38 @@ export function DiagnosticsPanel({
               {t.diagnostics.secondsSuffix}
             </dd>
           </dl>
+          {timing && (
+            <section aria-labelledby={timingTitleId} data-testid="transfer-timing">
+              <h3 id={timingTitleId} className="diagnostics-subheading">
+                {t.diagnostics.timing.title}
+              </h3>
+              <p className="diagnostics-note">{t.diagnostics.timing.note}</p>
+              <dl>
+                <dt>{t.diagnostics.timing.throughput}</dt>
+                <dd>
+                  {timing.bytesPerSecond === null
+                    ? noData
+                    : `${formatBytes(timing.bytesPerSecond, locale)}${t.diagnostics.timing.perSecondSuffix}`}
+                </dd>
+                <dt>{t.diagnostics.timing.elapsed}</dt>
+                <dd>
+                  {seconds(timing.elapsedMs)} ({formatBytes(timing.transferredBytes, locale)})
+                </dd>
+                {timing.stages.map(stage => (
+                  <Fragment key={stage.key}>
+                    <dt>{t.diagnostics.timing[stage.key]}</dt>
+                    <dd>{seconds(stage.ms)}</dd>
+                  </Fragment>
+                ))}
+                {timing.journalTransactions > 0 && (
+                  <>
+                    <dt>{t.diagnostics.timing.journalTransactions}</dt>
+                    <dd>{timing.journalTransactions}</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          )}
           {stats?.scopeViolation && (
             <p role="alert" className="error">
               {t.diagnostics.scopeViolation}

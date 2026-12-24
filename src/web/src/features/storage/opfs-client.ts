@@ -1,6 +1,7 @@
 import type { FileManifest, TransferStage } from '../transfer/protocol-types';
 import type {
   Checkpoint,
+  CreateTransferOptions,
   StoragePort,
   StorageWorkerArgs,
   StorageWorkerOperation,
@@ -100,8 +101,11 @@ export class OpfsClient implements StoragePort {
       this.bufferListeners.delete(listener);
     };
   }
-  create(manifest: FileManifest) {
-    return this.call<TransferRecord, 'create'>('create', [manifest]);
+  create(manifest: FileManifest, options?: CreateTransferOptions) {
+    return this.call<TransferRecord, 'create'>(
+      'create',
+      options === undefined ? [manifest] : [manifest, options]
+    );
   }
   commitBlock(id: string, index: number, bytes: Uint8Array, hash: string) {
     if (bytes.length > 1048576) return Promise.reject(new StorageError('STORAGE_BLOCK_INVALID'));
@@ -133,6 +137,9 @@ export class OpfsClient implements StoragePort {
   }
   setStage(id: string, stage: TransferStage) {
     return this.call<TransferRecord, 'setStage'>('setStage', [id, stage]);
+  }
+  setRemoteActor(id: string, remoteActorId: string) {
+    return this.call<TransferRecord, 'setRemoteActor'>('setRemoteActor', [id, remoteActorId]);
   }
   markSaved(id: string, savedFileName: string) {
     return this.call<TransferRecord, 'markSaved'>('markSaved', [id, savedFileName]);

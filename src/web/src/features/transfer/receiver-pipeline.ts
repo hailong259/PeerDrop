@@ -1,9 +1,11 @@
 import { createFrameCodec } from './framing';
+import type { Checkpoint } from '../storage/storage-types';
 import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, CREDIT_BYTES } from './protocol-validation';
 import { ReceiveBlock } from './receive';
 import { waitForChange } from './send';
 import { createBackgroundStreamingHasher } from './streaming-hasher';
+import { addCheckpointTimings, elapsedMs, markTransferStarted } from './transfer-metrics';
 import {
   isTerminalStage,
   MAX_PENDING_COMMITS,
@@ -37,7 +39,9 @@ export async function acceptReceiveTransfer(
       return;
     }
     a.storagePending = true;
-    await ctx.deps.storage.create(a.manifest!);
+    await ctx.deps.storage.create(a.manifest!, {
+      remoteActorId: ctx.deps.authorization.remoteActorId
+    });
     a.stored = true;
     a.storagePending = false;
     ctx.current(a);
@@ -64,6 +68,7 @@ export async function acceptReceiveTransfer(
     }
     a.accepted = true;
     a.stage = 'transferring';
+    markTransferStarted(ctx.metrics, a);
     ctx.publish();
     ctx.control({
       type: 'FILE_ACCEPT',
@@ -104,6 +109,7 @@ export async function handleBlockEnd(
   message: Extract<ControlMessage, { type: 'BLOCK_END' }>
 ) {
   if (a.mode !== 'receive' || !a.block) throw new Error('BLOCK_SEQUENCE_INVALID');
+  const commitStart = performance.now();
   const block = a.block;
   const bytes = block.finish(message.index);
   const commitLength = bytes.length;
@@ -143,16 +149,38 @@ export async function handleBlockEnd(
   a.storagePending = true;
   ctx.setMemory('pending-commit', a.pendingCommitBytes);
 
+  // Start the commit now so up to MAX_PENDING_COMMITS blocks are in flight at the storage port.
+  // The port serializes writes per transfer and settles checkpoints in order, which lets a
+  // pipelined port overlap the next write with the current journal transaction.
+  let started: Promise<Checkpoint>;
+  try {
+    started = ctx.deps.storage.commitBlock(a.id, block.index, bytes, block.hash);
+  } catch (error) {
+    started = Promise.reject(error);
+  }
+  let commitElapsedMs = 0;
+  const commit = started.then(checkpoint => {
+    commitElapsedMs = elapsedMs(commitStart);
+    return checkpoint;
+  });
+  // The result chain below consumes the outcome in order; this keeps a later block's rejection
+  // from being reported as unhandled while an earlier block is still pending.
+  commit.catch(() => {});
+
+  // Only result handling is chained, so ACKs go out in strictly increasing durableOffset order.
   const nextCommit = a.commitChain.then(async () => {
     try {
-      if (a.abort.signal.aborted || ctx.active !== a || ctx.disposed) return;
-      const checkpoint = await ctx.deps.storage.commitBlock(a.id, block.index, bytes, block.hash);
+      const checkpoint = await commit;
+      // An earlier block failed: its error already stopped the transfer, so never ACK past it.
+      if (a.commitFailed) return;
       ctx.current(a);
       if (
         checkpoint.durableOffset !== block.offset + block.length ||
         checkpoint.nextBlockIndex !== block.index + 1
       )
         throw new Error('CHECKPOINT_INVALID');
+      ctx.metrics.commitMs += commitElapsedMs;
+      addCheckpointTimings(ctx.metrics, checkpoint);
       a.durable = checkpoint.durableOffset;
       ctx.publish();
       ctx.control({
@@ -161,6 +189,11 @@ export async function handleBlockEnd(
         durableOffset: a.durable,
         creditBytes: CREDIT_BYTES
       });
+    } catch (error) {
+      // Report only the first failure; later results of this transfer are dropped.
+      if (a.commitFailed) return;
+      a.commitFailed = true;
+      throw error;
     } finally {
       a.pendingCommits--;
       a.pendingCommitBytes = Math.max(0, a.pendingCommitBytes - commitLength);

@@ -84,6 +84,53 @@ export async function handleAbortedStorageCleanup(ctx: TransferContext, a: Activ
   }
 }
 
+/** Failure codes that mean the transport went away, not that the transfer itself is broken. */
+export const TRANSPORT_LOSS_CODES: ReadonlySet<string> = new Set([
+  'CHANNEL_CLOSED',
+  'CHANNEL_ERROR',
+  'TRANSFER_DISPOSED'
+]);
+
+export type StopClassification = { stage: 'paused' } | { stage: 'failed'; code: string };
+
+/**
+ * Decide whether a stop is an interruption (`paused`, resumable) or a real failure. Any stop on a
+ * channel that is no longer open counts as transport loss, because the error is usually a side
+ * effect of the closing channel.
+ */
+export function classifyStop(
+  code: string,
+  /** An `RTCDataChannelState`; typed as string so fakes and future states classify safely. */
+  readyState: string
+): StopClassification {
+  if (TRANSPORT_LOSS_CODES.has(code) || readyState !== 'open') return { stage: 'paused' };
+  return { stage: 'failed', code };
+}
+
+/**
+ * Tear down the active transfer as an interruption: it stays `paused` and resumable. Idempotent,
+ * so a later `close` event after a transport-loss failure does nothing more.
+ */
+function pauseActive(ctx: TransferContext, a: Active, reason: string) {
+  if (a.stage === 'paused' && a.abort.signal.aborted) return;
+  // Once the receiver is verifying, every block is committed and `verify` may already have
+  // journaled `verified`; do not overwrite that with `paused`.
+  const persistPaused = a.stage !== 'verifying';
+  disposeHashers(a);
+  abortLiveExport(ctx, a);
+  a.paused = true;
+  a.stage = 'paused';
+  a.abort.abort(new Error(reason));
+  ctx.publish();
+  ctx.changed();
+  if (a.stored) {
+    void (persistPaused ? ctx.deps.storage.setStage(a.id, 'paused') : Promise.resolve())
+      .catch(() => {})
+      .then(() => ctx.deps.storage.close(a.id))
+      .catch(() => {});
+  }
+}
+
 export function failTransfer(
   ctx: TransferContext,
   targets: Pick<LifecycleTargets, 'keepalive' | 'progressPublisher'>,
@@ -92,6 +139,15 @@ export function failTransfer(
 ) {
   const a = ctx.active;
   if (ctx.disposed || (a && isTerminalStage(a.stage))) return;
+  if (classifyStop(code, ctx.deps.channel.readyState).stage === 'paused') {
+    if (a) pauseActive(ctx, a, code);
+    ctx.lifetime.abort(new Error(code));
+    ctx.changed();
+    targets.keepalive.stop();
+    targets.progressPublisher.stop();
+    ctx.deps.channel.close();
+    return;
+  }
   if (a) {
     disposeHashers(a);
     abortLiveExport(ctx, a);
@@ -131,12 +187,5 @@ export function handleChannelClosed(ctx: TransferContext, targets: LifecycleTarg
   ctx.changed();
   const a = ctx.active;
   if (!a || isTerminalStage(a.stage)) return;
-  disposeHashers(a);
-  abortLiveExport(ctx, a);
-  a.paused = true;
-  a.stage = 'paused';
-  a.abort.abort(new Error('CHANNEL_CLOSED'));
-  ctx.publish();
-  ctx.changed();
-  if (a.stored) void ctx.deps.storage.close(a.id).catch(() => {});
+  pauseActive(ctx, a, 'CHANNEL_CLOSED');
 }

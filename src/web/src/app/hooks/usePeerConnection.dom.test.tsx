@@ -392,3 +392,178 @@ describe('usePeerConnection resilience & route selection (DOM)', () => {
     guestHook.unmount();
   });
 });
+
+/**
+ * Bug condition exploration (bugfix spec `android-wifi-transfer-reliability`, task 2.4).
+ *
+ * Defect 1.3 / Requirement 2.3: when the pairing session view becomes `null` mid-transfer without
+ * an explicit user close (for example a heartbeat `SESSION_EXPIRED`), `sessionChanged(null)` calls
+ * `closeConnection(true)`. In the app `onBeforeClose` is `useTransferEngine.clearBeforePeerClose`,
+ * which calls `transfer.cancel(true)` when `cancelActive` is true, so the transfer ends `cancelled`
+ * and leaves the auto-resume candidates. The fixed hook treats this as an interruption and must not
+ * cancel. The first test encodes the expected behavior and FAILS on the unfixed code. The second
+ * documents the preserved explicit-close path (Requirement 3.4) and passes on both.
+ */
+describe('usePeerConnection session view loss (bug condition exploration)', () => {
+  beforeEach(() => {
+    ctrlMocks.instances.length = 0;
+    vi.stubGlobal('RTCPeerConnection', class {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  /** Mirrors `useTransferEngine.clearBeforePeerClose`: cancel only when `cancelActive` is true. */
+  function appWiring() {
+    const transfer = { cancel: vi.fn(async (_keepPartial: boolean) => {}) };
+    const onBeforeClose = vi.fn((cancelActive: boolean) => {
+      if (cancelActive) void transfer.cancel(true).catch(() => {});
+    });
+    return { transfer, onBeforeClose };
+  }
+
+  async function renderWithActiveTransfer() {
+    const { transfer, onBeforeClose } = appWiring();
+    const hook = renderHook(() =>
+      usePeerConnection({
+        api: makeApi(),
+        signaling: makeSignaling(),
+        pair: { session, actorId: 'guest-1' },
+        canOffer: true,
+        onPairChange: () => {},
+        onBeforeClose,
+        isTransferring: () => true
+      })
+    );
+    act(() => {
+      hook.result.current.sessionChanged(session, 'guest-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+    const ctrl = ctrlMocks.instances[0]!;
+    const channel = { readyState: 'open', close: vi.fn() } as unknown as RTCDataChannel;
+    act(() => {
+      ctrl.connectionState = 'connected';
+      ctrl.options.onState('connected');
+      ctrl.options.onChannel(channel, 'epoch-1');
+    });
+    await waitFor(() => expect(hook.result.current.transport).not.toBeNull());
+    onBeforeClose.mockClear();
+    transfer.cancel.mockClear();
+    return { hook, transfer, onBeforeClose };
+  }
+
+  it('does not cancel the active transfer when the session view becomes null', async () => {
+    const { hook, transfer, onBeforeClose } = await renderWithActiveTransfer();
+
+    act(() => {
+      hook.result.current.sessionChanged(null, 'guest-1');
+    });
+
+    expect(onBeforeClose).not.toHaveBeenCalledWith(true);
+    expect(transfer.cancel).not.toHaveBeenCalledWith(true);
+    hook.unmount();
+  });
+
+  it('still cancels the active transfer on an explicit user close', async () => {
+    const { hook, transfer, onBeforeClose } = await renderWithActiveTransfer();
+
+    act(() => {
+      hook.result.current.closeConnection(true);
+    });
+
+    expect(onBeforeClose).toHaveBeenCalledWith(true);
+    expect(transfer.cancel).toHaveBeenCalledWith(true);
+    hook.unmount();
+  });
+});
+
+/**
+ * Bug condition exploration (bugfix spec `android-wifi-transfer-reliability`, task 2.5).
+ *
+ * Defect 1.5 / Requirement 2.5: when the peer connection reaches `failed` while a file transfer is
+ * interrupted, the retry effect still waits a fixed 8 s before the first automatic reconnect. The
+ * fixed hook takes a `hasInterruptedTransfer` option and retries within 1 s. The test observes the
+ * guest's retry side effect (`signaling.observe`) and FAILED on the unfixed code. The second test
+ * checks that the 8 s first retry is preserved when nothing is interrupted (Requirement 3.7).
+ */
+describe('usePeerConnection reconnect backoff (bug condition exploration)', () => {
+  beforeEach(() => {
+    ctrlMocks.instances.length = 0;
+    vi.stubGlobal('RTCPeerConnection', class {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  /** Connects, fails the peer connection, and returns the elapsed ms of the first retry. */
+  async function measureFirstRetryMs(hasInterruptedTransfer?: () => boolean) {
+    const signaling = makeSignaling();
+    const hook = renderHook(() =>
+      usePeerConnection({
+        api: makeApi(),
+        signaling,
+        pair: { session, actorId: 'guest-1' },
+        canOffer: true,
+        onPairChange: () => {},
+        isTransferring: () => false,
+        ...(hasInterruptedTransfer ? { hasInterruptedTransfer } : {})
+      })
+    );
+    act(() => {
+      hook.result.current.sessionChanged(session, 'guest-1', false);
+    });
+    await waitFor(() => expect(ctrlMocks.instances).toHaveLength(1));
+    const ctrl = ctrlMocks.instances[0]!;
+    const channel = { readyState: 'open', close: vi.fn() } as unknown as RTCDataChannel;
+    act(() => {
+      ctrl.connectionState = 'connected';
+      ctrl.options.onState('connected');
+      ctrl.options.onChannel(channel, 'epoch-1');
+    });
+    await waitFor(() => expect(hook.result.current.hadTransport).toBe(true));
+    vi.mocked(signaling.observe).mockClear();
+
+    vi.useFakeTimers();
+    act(() => {
+      ctrl.connectionState = 'failed';
+      ctrl.options.onState('failed', 'ICE_FAILED');
+    });
+    expect(hook.result.current.connection.state).toBe('failed');
+
+    const stepMs = 250;
+    let firstRetryMs: number | null = null;
+    for (let elapsed = stepMs; elapsed <= 10_000; elapsed += stepMs) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(stepMs);
+      });
+      if (vi.mocked(signaling.observe).mock.calls.length > 0) {
+        firstRetryMs = elapsed;
+        break;
+      }
+    }
+    hook.unmount();
+    return firstRetryMs;
+  }
+
+  it.each([
+    ['option omitted', undefined],
+    ['option false', () => false]
+  ])('keeps the 8 s first reconnect when nothing is interrupted (%s)', async (_label, option) => {
+    const firstRetryMs = await measureFirstRetryMs(option);
+    expect(firstRetryMs).toBe(8000);
+  });
+
+  it('makes the first automatic reconnect within 1 s while a transfer is interrupted', async () => {
+    const firstRetryMs = await measureFirstRetryMs(() => true);
+
+    expect(firstRetryMs, 'no automatic reconnect within 10 s of entering failed').not.toBeNull();
+    expect(firstRetryMs!, `first reconnect attempt after ${firstRetryMs} ms`).toBeLessThanOrEqual(
+      1000
+    );
+  });
+});

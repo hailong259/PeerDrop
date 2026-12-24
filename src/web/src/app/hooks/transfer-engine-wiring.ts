@@ -40,12 +40,6 @@ export interface TransferEngineCallbacks {
   onKeepaliveTimeout?: () => void;
 }
 
-export interface ReceiveProgressState {
-  transferId: string;
-  durableOffset: number;
-  stage: TransferProgress['stage'];
-}
-
 export interface TransferRuntimeRefs {
   transferRef: { current: TransferController | null };
   batchRef: { current: BatchController | null };
@@ -73,8 +67,8 @@ export interface TransferSessionMutableState {
   adapter: ReturnType<typeof createBatchTransferSession> | undefined;
   client: OpfsClient | undefined;
   textCtrl: TextTransferController | undefined;
-  lastReceiveState: ReceiveProgressState | null;
-  batchTerminal: boolean;
+  /** Startup auto-resume for this runtime. Disposed with the runtime. */
+  autoResume?: { dispose(): void };
 }
 
 export interface InitializeTransferArgs {
@@ -88,8 +82,6 @@ export interface InitializeTransferArgs {
   setters: TransferRuntimeStateSetters;
   runtime: TransferSessionMutableState;
 }
-
-const FINISHED_RECEIVE_STAGES = new Set(['verified', 'saving', 'saved']);
 
 /**
  * Pure wiring helper that initializes storage, text controller, batch transfer session,
@@ -108,6 +100,7 @@ export async function initializeTransferRuntime({
 }: InitializeTransferArgs): Promise<void> {
   const sessionId = transport.session.sessionId;
   const owner = transport.actorId === transport.session.ownerId;
+  const remoteActorId = remoteActorOf(transport);
 
   try {
     const capabilities = await detectStorageCapabilities();
@@ -148,7 +141,7 @@ export async function initializeTransferRuntime({
       identity: {
         sessionId,
         localActorId: transport.actorId,
-        remoteActorId: owner ? transport.session.guestId! : transport.session.ownerId,
+        remoteActorId,
         role: owner ? 'owner' : 'guest'
       },
       canAuthorize,
@@ -166,8 +159,6 @@ export async function initializeTransferRuntime({
           cbs.onSetResumeError('');
           cbs.onSetWrongFileName(undefined);
           cbs.onSetAutoResumedPercent(null);
-          runtime.batchTerminal = false;
-          if (snapshot.direction === 'send') runtime.lastReceiveState = null;
         }
         if (snapshot.direction === 'send' && snapshot.stage === 'authorizing') {
           cbs.onClearPendingFiles();
@@ -182,41 +173,12 @@ export async function initializeTransferRuntime({
             .map(e => runtime.adapter?.batch.getFile(e.transferId))
             .filter((f): f is File => !!f);
           if (files.length === snapshot.entries.length) {
-            cache.rememberFiles(sessionId, snapshot.entries, files);
+            cache.rememberFiles(remoteActorId, snapshot.entries, files);
             refs.rememberedBatchIdRef.current = snapshot.batchId;
           }
         }
-        if (snapshot.direction === 'receive') {
-          if (runtime.adapter?.batch.currentDirectory) {
-            cache.setReceiveDirectory(sessionId, runtime.adapter.batch.currentDirectory);
-          }
-          if (['done', 'cancelled', 'rejected'].includes(snapshot.stage)) {
-            runtime.batchTerminal = true;
-            runtime.lastReceiveState = null;
-            cache.setInterrupted(sessionId, null);
-          } else {
-            runtime.batchTerminal = false;
-            const cur = snapshot.entries[snapshot.currentIndex];
-            if (
-              cur &&
-              (cur.progress?.durableOffset ?? 0) > 0 &&
-              !FINISHED_RECEIVE_STAGES.has(cur.stage)
-            ) {
-              runtime.lastReceiveState = {
-                transferId: cur.transferId,
-                durableOffset: cur.progress!.durableOffset,
-                stage: cur.progress!.stage
-              };
-            }
-            if (
-              snapshot.stage === 'stopped' &&
-              cur &&
-              (cur.progress?.durableOffset ?? 0) > 0 &&
-              !FINISHED_RECEIVE_STAGES.has(cur.stage)
-            ) {
-              cache.setInterrupted(sessionId, cur.transferId);
-            }
-          }
+        if (snapshot.direction === 'receive' && runtime.adapter?.batch.currentDirectory) {
+          cache.setReceiveDirectory(remoteActorId, runtime.adapter.batch.currentDirectory);
         }
       },
       onContinueInterrupted: async transferId => {
@@ -226,7 +188,7 @@ export async function initializeTransferRuntime({
           const rec = await runtime.client.recover(transferId);
           if (runtime.active) {
             const started = await runtime.adapter.batch.resumeRecord(rec, {
-              directory: cache.getReceiveDirectory(sessionId),
+              directory: cache.getReceiveDirectory(remoteActorId),
               allowPicker: false
             });
             if (!started) throw new Error('DIRECTORY_PERMISSION_DENIED');
@@ -256,7 +218,7 @@ export async function initializeTransferRuntime({
         ) {
           setters.setBatchSnapshot(null);
         }
-        const cached = cache.getFile(sessionId, record.manifest.transferId);
+        const cached = cache.getFile(remoteActorId, record.manifest.transferId);
         if (cached && runtime.engine) {
           cbs.onSetResumeError('');
           cbs.onSetWrongFileName(undefined);
@@ -281,26 +243,8 @@ export async function initializeTransferRuntime({
       },
       onProgress: value => {
         if (!runtime.active) return;
-        const batchDir = runtime.adapter?.batch.snapshot?.direction;
-        const batchStage = runtime.adapter?.batch.snapshot?.stage;
-        const dir = batchDir ?? runtime.adapter?.engine.currentFile?.direction;
         if (value.stage === 'saved' || value.stage === 'verified') {
           refs.callbacksRef.current.onRemoveRemoteResume(value.transferId);
-        }
-        if (dir === 'receive') {
-          if (
-            ['verified', 'saved', 'export-pending'].includes(value.stage) ||
-            (value.stage === 'cancelled' && batchStage !== 'stopped')
-          ) {
-            runtime.lastReceiveState = null;
-            cache.setInterrupted(sessionId, null);
-          } else if (value.durableOffset > 0 && value.stage !== 'cancelled') {
-            runtime.lastReceiveState = {
-              transferId: value.transferId,
-              durableOffset: value.durableOffset,
-              stage: value.stage
-            };
-          }
         }
         ui.publish(value);
       },
@@ -332,7 +276,7 @@ export async function initializeTransferRuntime({
     refs.transferRef.current = engine;
     setters.setTransfer(engine);
 
-    void runStartupAutoResume(sessionId, cache, refs, runtime);
+    void runStartupAutoResume({ signaling, cache, refs, runtime, remoteActorId, canAuthorize });
   } catch (error) {
     if (runtime.active) {
       setters.setStorageError(mapTransferErrorCode(error, 'STORAGE_UNSUPPORTED'));
@@ -340,51 +284,133 @@ export async function initializeTransferRuntime({
   }
 }
 
-async function runStartupAutoResume(
-  sessionId: string,
-  cache: SessionFileCache,
-  refs: TransferRuntimeRefs,
-  runtime: TransferSessionMutableState
-): Promise<void> {
+/** The peer on the other end of `transport`: the guest for the owner, the owner for the guest. */
+export function remoteActorOf(transport: ActiveTransport): string {
+  const { session, actorId } = transport;
+  return actorId === session.ownerId ? (session.guestId ?? '') : session.ownerId;
+}
+
+/** Signaling events that change authority. `useTransferEngine` calls `batch.handleAuthorityChange()` on the same set. */
+const AUTHORITY_EVENTS = [
+  'ConnectionState',
+  'ControlSessionExpired',
+  'CredentialInvalidated'
+] as const;
+
+/**
+ * Give-up codes that are not shown to the user: the record simply stays available for a manual
+ * "Continue" (no writable directory without a picker, another transfer running, authority lost).
+ */
+const SILENT_GIVE_UP_CODES: ReadonlySet<string> = new Set([
+  'RESUME_NOT_STARTED',
+  'TRANSFER_BUSY',
+  'BATCH_BUSY',
+  'CONTROL_UNAVAILABLE'
+]);
+
+interface StartupAutoResumeArgs {
+  signaling: SignalingClient;
+  cache: SessionFileCache;
+  refs: TransferRuntimeRefs;
+  runtime: TransferSessionMutableState;
+  remoteActorId: string;
+  canAuthorize: () => boolean;
+}
+
+/**
+ * Resumes the newest durable partial received from `remoteActorId`, retrying while signaling
+ * authority is unavailable. Falls back to announcing unfinished records with `RESUME_AVAILABLE`.
+ */
+async function runStartupAutoResume({
+  signaling,
+  cache,
+  refs,
+  runtime,
+  remoteActorId,
+  canAuthorize
+}: StartupAutoResumeArgs): Promise<void> {
   try {
-    await runtime.engine!.waitForProtocol();
-    if (!runtime.active || !runtime.client || !runtime.adapter) return;
-    const interruptedId = cache.consumeInterrupted(sessionId);
-    if (interruptedId && runtime.active && runtime.client && runtime.adapter) {
-      try {
-        const recovered = await runtime.client.recover(interruptedId);
-        if (runtime.active) {
-          const cachedDir = cache.getReceiveDirectory(sessionId);
-          const started = await runtime.adapter.batch.resumeRecord(recovered, {
-            directory: cachedDir,
+    // Loaded lazily so the coordinator stays out of the main entry bundle.
+    const { AutoResumeCoordinator, isAutoResumeCandidate } =
+      await import('../../features/transfer/auto-resume');
+    const engine = runtime.engine;
+    const client = runtime.client;
+    const adapter = runtime.adapter;
+    if (!runtime.active || !engine || !client || !adapter) return;
+
+    let resumed: TransferRecord | null = null;
+    const coordinator: InstanceType<typeof AutoResumeCoordinator> = new AutoResumeCoordinator({
+      list: () => client.list(),
+      remoteActorId,
+      resume: async record => {
+        if (!runtime.active) return false;
+        const id = record.manifest.transferId;
+        // A manual resume or a delete may have finished or removed the record since it was
+        // listed. Stop quietly instead of reopening it or announcing it again.
+        const latest = await client.get(id);
+        if (!latest || !isAutoResumeCandidate(latest, remoteActorId)) {
+          coordinator.dispose();
+          return false;
+        }
+        let started = false;
+        let code = '';
+        try {
+          const recovered = await client.recover(id);
+          if (!runtime.active) return false;
+          started = await adapter.batch.resumeRecord(recovered, {
+            directory: cache.getReceiveDirectory(remoteActorId),
             allowPicker: false
           });
-          if (runtime.active && started) {
-            refs.callbacksRef.current.onSetAutoResumedPercent(
-              clampedResumePercent(recovered.checkpoint.durableOffset, recovered.manifest.size)
-            );
-            return;
-          }
+          if (started) resumed = recovered;
+          return started;
+        } catch (error) {
+          // The coordinator reads the code from `message`, so map DOM errors such as NotAllowedError.
+          code = mapTransferErrorCode(error, 'RESUME_FAILED');
+          throw new Error(code);
+        } finally {
+          // `recover` opened the partial and holds its Web Lock. Release it when nothing resumed,
+          // unless another transfer or resume is running and may be using it.
+          if (!started && runtime.active && code !== 'BATCH_BUSY' && !engine.busy())
+            await client.close(id).catch(() => {});
         }
-      } catch {
-        if (runtime.active) refs.callbacksRef.current.onSetAutoResumedPercent(null);
+      },
+      canAuthorize,
+      onAuthorityChange: listener => {
+        const off = AUTHORITY_EVENTS.map(name => signaling.on(name, () => listener()));
+        return () => off.forEach(fn => fn());
+      },
+      // `currentFile` stays set after a transfer ends, so ask the engine whether one is running.
+      isBusy: () => engine.busy(),
+      waitForProtocol: () => engine.waitForProtocol(),
+      fallback: records => {
+        if (!runtime.active) return;
+        const unfinished = filterUnfinishedRecords(records)
+          .slice(0, 16)
+          .map(r => ({
+            transferId: r.manifest.transferId,
+            name: r.manifest.name,
+            size: r.manifest.size,
+            durableOffset: r.checkpoint.durableOffset
+          }));
+        if (unfinished.length > 0) engine.sendResumeAvailable(unfinished);
+      },
+      onStarted: record => {
+        if (!runtime.active) return;
+        const started = resumed ?? record;
+        refs.callbacksRef.current.onSetAutoResumedPercent(
+          clampedResumePercent(started.checkpoint.durableOffset, started.manifest.size)
+        );
+      },
+      onGiveUp: code => {
+        if (!runtime.active) return;
+        const cbs = refs.callbacksRef.current;
+        cbs.onSetAutoResumedPercent(null);
+        if (!SILENT_GIVE_UP_CODES.has(code)) cbs.onSetResumeError(code);
       }
-    }
-    if (!runtime.active) return;
-    const rows = await runtime.client.list();
-    if (!runtime.active) return;
-    const unfinished = filterUnfinishedRecords(rows)
-      .slice(0, 16)
-      .map(r => ({
-        transferId: r.manifest.transferId,
-        name: r.manifest.name,
-        size: r.manifest.size,
-        durableOffset: r.checkpoint.durableOffset
-      }));
-    if (unfinished.length > 0) {
-      runtime.engine!.sendResumeAvailable(unfinished);
-    }
+    });
+    runtime.autoResume = coordinator;
+    await coordinator.start();
   } catch {
-    // ignore auto-resume initialization errors
+    // Startup auto-resume is best effort.
   }
 }

@@ -119,6 +119,7 @@ export interface TranslationDictionary {
     transferring: string;
     recoveringCountdown: string;
     routes: Record<'LAN' | 'P2P' | 'TURN', string>;
+    turnRelayNotice: string;
     closeSession: string;
     disconnect: string;
     disconnectAria: string;
@@ -137,6 +138,23 @@ export interface TranslationDictionary {
     noData: string;
     scopeViolation: string;
     downloadButton: string;
+    timing: {
+      title: string;
+      note: string;
+      throughput: string;
+      perSecondSuffix: string;
+      elapsed: string;
+      sourceReadMs: string;
+      blockHashMs: string;
+      sendWaitMs: string;
+      creditWaitMs: string;
+      commitMs: string;
+      storageHashMs: string;
+      storageWriteMs: string;
+      storageFlushMs: string;
+      journalMs: string;
+      journalTransactions: string;
+    };
   };
   dropzone: {
     compactAdd: string;

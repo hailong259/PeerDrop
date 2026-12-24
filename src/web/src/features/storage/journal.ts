@@ -31,15 +31,29 @@ export class IndexedDbJournal implements JournalPort {
   async block(id: string, index: number) {
     return (await (await this.database).get('blocks', [id, index])) ?? null;
   }
-  async commit(record: TransferRecord, block: BlockRecord) {
+  commit(record: TransferRecord, block: BlockRecord) {
+    return this.commitMany(record, [block]);
+  }
+  async commitMany(record: TransferRecord, blocks: BlockRecord[]) {
     const tx = (await this.database).transaction(['transfers', 'blocks'], 'readwrite', {
       durability: 'relaxed'
     });
-    await Promise.all([
-      tx.objectStore('transfers').put(record),
-      tx.objectStore('blocks').put(block),
-      tx.done
-    ]);
+    const done = tx.done;
+    done.catch(() => {});
+    try {
+      const store = tx.objectStore('blocks');
+      await Promise.all([
+        tx.objectStore('transfers').put(record),
+        ...blocks.map(block => store.put(block)),
+        done
+      ]);
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {}
+      await done.catch(() => {});
+      throw error;
+    }
   }
   async rollback(record: TransferRecord) {
     const tx = (await this.database).transaction(['transfers', 'blocks'], 'readwrite', {

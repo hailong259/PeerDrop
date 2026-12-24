@@ -67,6 +67,7 @@ function fixture() {
       saved = { ...saved!, stage };
       return saved;
     }),
+    setRemoteActor: vi.fn(),
     markSaved: vi.fn(async (_id, savedFileName) => {
       saved = { ...saved!, stage: 'saved', savedFileName };
       return saved;

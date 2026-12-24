@@ -50,7 +50,6 @@ export function useTransferEngine({
   const batchRef = useRef<BatchController | null>(null);
   const textController = useRef<TextTransferController | null>(null);
   const sessionFileCache = useRef<SessionFileCache | null>(null);
-  const prevSessionIdRef = useRef('');
   const rememberedBatchIdRef = useRef('');
   const currentPair = useRef(pair);
   const maxMessageBytesRef = useRef(maxMessageBytes);
@@ -110,24 +109,6 @@ export function useTransferEngine({
   const [lastReceivedText, setLastReceivedText] = useState<string | null>(null);
 
   useEffect(() => {
-    const sid = pair?.session.sessionId ?? '';
-    const pairedNow = !!sid && pair?.session.state === 'paired';
-    const cache = getSessionCache();
-    if (!pairedNow) {
-      cache.clearSession();
-      rememberedBatchIdRef.current = '';
-      prevSessionIdRef.current = '';
-      return;
-    }
-
-    if (prevSessionIdRef.current && prevSessionIdRef.current !== sid) {
-      cache.clearSession(prevSessionIdRef.current);
-      rememberedBatchIdRef.current = '';
-    }
-    prevSessionIdRef.current = sid;
-  }, [pair?.session.sessionId, pair?.session.state]);
-
-  useEffect(() => {
     const update = () => {
       setCanOffer(signaling.canSignal);
       batchRef.current?.handleAuthorityChange();
@@ -171,15 +152,12 @@ export function useTransferEngine({
       engine: undefined,
       adapter: undefined,
       client: undefined,
-      textCtrl: undefined,
-      lastReceiveState: null,
-      batchTerminal: false
+      textCtrl: undefined
     };
 
     const cache = getSessionCache();
     const permits: TransferPermit[] = [];
     const batchPermits: BatchOfferPermit[] = [];
-    const sessionId = transport.session.sessionId;
 
     const ui = new UiProgressCoalescer(value => {
       if (runtime.active) {
@@ -231,15 +209,7 @@ export function useTransferEngine({
       off();
       offBatch();
       ui.stop();
-      if (
-        !runtime.batchTerminal &&
-        runtime.lastReceiveState &&
-        runtime.lastReceiveState.durableOffset > 0 &&
-        currentPair.current?.session.sessionId === sessionId &&
-        currentPair.current?.session.state === 'paired'
-      ) {
-        cache.setInterrupted(sessionId, runtime.lastReceiveState.transferId);
-      }
+      runtime.autoResume?.dispose();
       runtime.adapter?.dispose();
       runtime.client?.dispose();
       rememberedBatchIdRef.current = '';
@@ -256,6 +226,12 @@ export function useTransferEngine({
     if (cancelActive) {
       void transferRef.current?.cancel(true).catch(() => {});
     }
+  }, []);
+
+  /** Forgets remembered source files and the receive directory. Call only on explicit user close. */
+  const clearOnUserClose = useCallback(() => {
+    sessionFileCache.current?.clear();
+    rememberedBatchIdRef.current = '';
   }, []);
 
   const sendText = useCallback(async (text: string) => {
@@ -297,6 +273,7 @@ export function useTransferEngine({
     canOffer,
     lastReceivedText,
     clearBeforePeerClose,
+    clearOnUserClose,
     sendText,
     resetEngineStates,
     resetOnTransport

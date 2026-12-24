@@ -31,8 +31,14 @@ import {
   handleAbortedStorageCleanup,
   handleChannelClosed
 } from './transfer-lifecycle';
+import {
+  createTransferMetrics,
+  resetTimingMetrics,
+  updateTransferMetrics
+} from './transfer-metrics';
 import { ProgressRateEstimator } from './transfer-state';
 import {
+  isInterruptedLeftover,
   isTerminalStage,
   RELAY_MAX_BYTES,
   type Active,
@@ -54,16 +60,7 @@ export {
 
 class Controller implements TransferController, TransferContext {
   private controlUnavailable = false;
-  readonly metrics: TransferMetrics = {
-    engineBufferBytes: 0,
-    maxEngineBufferBytes: 0,
-    outstandingBytes: 0,
-    maxOutstandingBytes: 0,
-    bufferWaits: 0,
-    binaryFramesSent: 0,
-    maxHashBufferBytes: 0,
-    maxStorageBufferBytes: 0
-  };
+  readonly metrics: TransferMetrics = createTransferMetrics();
   progress: TransferProgress | null = null;
   active?: Active;
   disposed = false;
@@ -283,6 +280,7 @@ class Controller implements TransferController, TransferContext {
       this.metrics.maxOutstandingBytes,
       this.metrics.outstandingBytes
     );
+    updateTransferMetrics(this.metrics, a);
     this.progress = this.rates.update(
       {
         transferId: a.id,
@@ -322,7 +320,10 @@ class Controller implements TransferController, TransferContext {
   }
 
   busy() {
-    return this.negotiation.hasWaiting || (!!this.active && !isTerminalStage(this.active.stage));
+    const a = this.active;
+    return (
+      this.negotiation.hasWaiting || (!!a && !isTerminalStage(a.stage) && !isInterruptedLeftover(a))
+    );
   }
 
   newActive(id: string, mode: 'send' | 'receive', manifest?: FileManifest): Active {
@@ -366,6 +367,7 @@ class Controller implements TransferController, TransferContext {
       liveExportBytes: 0,
       receiverHasher: undefined
     };
+    resetTimingMetrics(this.metrics);
     this.active = active;
     this.publish();
     return active;
@@ -421,6 +423,16 @@ class Controller implements TransferController, TransferContext {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    const active = this.active;
+    // Disposal without a user cancel is an interruption: keep a stored receive resumable by
+    // journaling `paused`, as pauseActive does. Skip when pauseActive already ran, and never
+    // overwrite `verifying`, which may already be journaled as `verified`.
+    const persistPaused =
+      !!active?.stored &&
+      active.mode === 'receive' &&
+      !isTerminalStage(active.stage) &&
+      active.stage !== 'verifying' &&
+      !(active.stage === 'paused' && active.abort.signal.aborted);
     this.handshake.clearTimers();
     this.keepalive.stop();
     this.negotiation.dispose();
@@ -437,7 +449,13 @@ class Controller implements TransferController, TransferContext {
     this.deps.channel.removeEventListener('message', this.message);
     this.deps.channel.removeEventListener('close', this.closed);
     this.deps.channel.removeEventListener('error', this.closed);
-    if (this.active?.stored) void this.deps.storage.close(this.active.id).catch(() => {});
+    if (active?.stored) {
+      const { storage } = this.deps;
+      void (persistPaused ? storage.setStage(active.id, 'paused') : Promise.resolve())
+        .catch(() => {})
+        .then(() => storage.close(active.id))
+        .catch(() => {});
+    }
     this.unsubscribeBuffer?.();
   }
 

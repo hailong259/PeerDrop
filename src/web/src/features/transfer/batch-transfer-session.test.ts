@@ -55,6 +55,11 @@ function createMockStorage() {
       records.set(id, updated);
       return updated;
     },
+    setRemoteActor: async (id, remoteActorId) => {
+      const updated = { ...records.get(id)!, remoteActorId };
+      records.set(id, updated);
+      return updated;
+    },
     markSaved: async (id, savedFileName) => {
       const rec = records.get(id)!;
       const updated = { ...rec, stage: 'saved' as const, savedFileName };
@@ -165,6 +170,11 @@ function makeRealStorage(shaHash: (bytes: Uint8Array) => string) {
     setStage: async (id, stage) => {
       const rec = records.get(id)!;
       rec.stage = stage;
+      return rec;
+    },
+    setRemoteActor: async (id, remoteActorId) => {
+      const rec = records.get(id)!;
+      rec.remoteActorId = remoteActorId;
       return rec;
     },
     markSaved: async (id, savedFileName) => {
@@ -699,6 +709,11 @@ describe('batch-transfer-session', () => {
         setStage: async (id, stage) => {
           const rec = records.get(id)!;
           rec.stage = stage;
+          return rec;
+        },
+        setRemoteActor: async (id, remoteActorId) => {
+          const rec = records.get(id)!;
+          rec.remoteActorId = remoteActorId;
           return rec;
         },
         markSaved: async (id, savedFileName) => {

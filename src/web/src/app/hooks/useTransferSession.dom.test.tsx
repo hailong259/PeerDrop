@@ -53,6 +53,7 @@ const mockControl = vi.hoisted(() => ({
     cancel: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     reject: vi.fn(),
+    busy: vi.fn(() => false),
     currentFile: undefined
   }
 }));
@@ -489,12 +490,18 @@ describe('useTransferSession behavior (DOM)', () => {
     expect(result.current.preview).toBeNull();
   });
 
-  it('auto-resumes an interrupted receive via consumeInterrupted and client.recover on transport reconnect', async () => {
-    const recoverMock = vi.fn(async () => sampleRecord);
+  it('auto-resumes the durable partial from the same remote actor via client.recover on transport reconnect', async () => {
+    // Durable journal contents: empty until the receive is interrupted.
+    const durable: TransferRecord[] = [];
+    const interrupted: TransferRecord = { ...sampleRecord, remoteActorId: 'guest-1' };
+    const recoverMock = vi.fn(async () => interrupted);
+    const listMock = vi.fn(async () => [...durable]);
     vi.mocked(createApplicationStorageClient).mockImplementation(
       async () =>
         ({
-          list: vi.fn(async () => []),
+          list: listMock,
+          get: vi.fn(async (id: string) => durable.find(r => r.manifest.transferId === id) ?? null),
+          close: vi.fn(async () => {}),
           discard: vi.fn(async () => {}),
           recover: recoverMock,
           getFile: vi.fn(async () => new File(['hi'], 'hi.txt', { type: 'text/plain' })),
@@ -560,18 +567,25 @@ describe('useTransferSession behavior (DOM)', () => {
       mockControl.latestBatchCallbacks?.onBatchState?.(mockControl.mockBatch.snapshot);
     });
 
-    // Drop transport briefly (marks interrupted in cache), then reconnect new transport while still paired.
+    // No partial existed when the first transport started, so nothing was resumed.
+    await waitFor(() => expect(listMock).toHaveBeenCalled());
+    expect(recoverMock).not.toHaveBeenCalled();
+
+    // The receive is interrupted with 50 bytes journaled, then a new transport opens while paired.
+    durable.push(interrupted);
     rerender({ t: null });
     rerender({ t: transport2 });
 
     await waitFor(() => expect(recoverMock).toHaveBeenCalledWith('t-1'));
     await waitFor(() =>
       expect(mockControl.mockBatch.resumeRecord).toHaveBeenCalledWith(
-        sampleRecord,
+        interrupted,
         expect.objectContaining({ allowPicker: false })
       )
     );
     await waitFor(() => expect(result.current.workspaceProps.autoResumedNotice).toContain('50%'));
+    expect(mockControl.mockEngine.sendResumeAvailable).not.toHaveBeenCalled();
+    durable.length = 0;
   });
 
   it('previews received file from selected directory and falls back to history storage', async () => {

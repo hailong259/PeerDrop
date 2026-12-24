@@ -1,5 +1,7 @@
 import { type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
+import { formatBytes } from '../transfer/progress';
+import { RELAY_MAX_BYTES } from '../transfer/transfer-types';
 import type { ConnectionState } from './connection-types';
 
 interface Props {
@@ -35,7 +37,7 @@ export function ConnectedPeerCard({
   onRetry,
   children
 }: Props) {
-  const { t, format } = useI18n();
+  const { t, format, locale } = useI18n();
   const isRecovering = connectionState === 'recovering';
   const isConnected = connectionState === 'connected';
   const label = peerName || t.connection.defaultPeerName;
@@ -99,6 +101,14 @@ export function ConnectedPeerCard({
           </button>
         )}
       </div>
+
+      {routeType === 'TURN' && isTransferring && (
+        <p data-testid="turn-relay-notice" role="note" className="notice turn-relay-notice">
+          {format(t.connection.turnRelayNotice, {
+            limit: formatBytes(RELAY_MAX_BYTES, locale)
+          })}
+        </p>
+      )}
 
       {connectionState === 'failed' && (
         <div className="peer-card-error">
