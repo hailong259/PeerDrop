@@ -1374,6 +1374,16 @@ it('resumeRecord_returns_false_cleanly_when_allowPicker_is_false_and_no_granted_
   ).resolves.toBe(false);
   expect(f.chooseDirectory).not.toHaveBeenCalled();
   expect(requestResume).not.toHaveBeenCalled();
+
+  await expect(f.controller.canResumeWithoutPicker(transferId, null)).resolves.toBe(false);
+  await expect(f.controller.canResumeWithoutPicker(transferId, revokedDir)).resolves.toBe(false);
+  await expect(f.controller.canResumeWithoutPicker(transferId, throwingDir)).resolves.toBe(false);
+  const grantedDir = {
+    kind: 'directory',
+    name: 'Granted',
+    queryPermission: async () => 'granted' as PermissionState
+  } as unknown as FileSystemDirectoryHandle;
+  await expect(f.controller.canResumeWithoutPicker(transferId, grantedDir)).resolves.toBe(true);
   f.controller.dispose();
 });
 

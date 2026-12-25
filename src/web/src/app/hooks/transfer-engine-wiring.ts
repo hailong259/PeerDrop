@@ -314,6 +314,7 @@ const AUTHORITY_EVENTS = [
  */
 const SILENT_GIVE_UP_CODES: ReadonlySet<string> = new Set([
   'RESUME_NOT_STARTED',
+  'DIRECTORY_PERMISSION_REQUIRED',
   'TRANSFER_BUSY',
   'BATCH_BUSY',
   'CONTROL_UNAVAILABLE'
@@ -363,13 +364,20 @@ async function runStartupAutoResume({
           coordinator.dispose();
           return false;
         }
+        const cachedDirectory = cache.getReceiveDirectory(remoteActorId);
+        // Check directory writability before `client.recover(id)` so we never acquire the OPFS
+        // Web Lock when desktop reload requires a user gesture to pick a folder.
+        if (!(await adapter.batch.canResumeWithoutPicker(id, cachedDirectory))) {
+          throw new Error('DIRECTORY_PERMISSION_REQUIRED');
+        }
+        if (!runtime.active) return false;
         let started = false;
         let code = '';
         try {
           const recovered = await client.recover(id);
           if (!runtime.active) return false;
           started = await adapter.batch.resumeRecord(recovered, {
-            directory: cache.getReceiveDirectory(remoteActorId),
+            directory: cachedDirectory,
             allowPicker: false
           });
           if (started) resumed = recovered;

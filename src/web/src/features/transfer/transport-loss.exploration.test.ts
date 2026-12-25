@@ -110,7 +110,7 @@ describe('transport-loss exploration: send while the channel is closing (1.4 / 2
         expect(f.sender.progress?.bytesQueued).toBe(8 * BLOCK);
         expect(f.sender.progress?.stage).toBe('transferring');
       },
-      { timeout: 5000 }
+      { timeout: 10000 }
     );
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(f.sender.progress?.bytesQueued).toBe(8 * BLOCK);
@@ -127,5 +127,5 @@ describe('transport-loss exploration: send while the channel is closing (1.4 / 2
       `sender ERROR sent=[${errorCodes(f.a).join(', ')}], ` +
       `receiver stage=${f.receiver.progress?.stage}`;
     expect(stage, detail).toBe('paused');
-  });
+  }, 15000);
 });

@@ -14,6 +14,11 @@ export const AUTO_RESUME_TERMINAL_CODES: ReadonlySet<string> = new Set([
   'STORAGE_LOCKED'
 ]);
 
+/** Errors where auto-resume needs user action right now; stop retrying and fall back immediately. */
+export const AUTO_RESUME_FALLBACK_CODES: ReadonlySet<string> = new Set([
+  'DIRECTORY_PERMISSION_REQUIRED'
+]);
+
 export const AUTO_RESUME_DEFAULT_ATTEMPTS = 3;
 export const AUTO_RESUME_RETRY_DELAY_MS = 500;
 /** Busy checks before giving up, so a long unrelated transfer cannot keep the coordinator alive. */
@@ -162,6 +167,11 @@ export class AutoResumeCoordinator {
 
       if (AUTO_RESUME_TERMINAL_CODES.has(code)) {
         opts.onGiveUp?.(code);
+        return;
+      }
+      if (AUTO_RESUME_FALLBACK_CODES.has(code)) {
+        opts.onGiveUp?.(code);
+        opts.fallback(records);
         return;
       }
       failures += 1;

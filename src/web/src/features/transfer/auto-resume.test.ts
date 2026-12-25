@@ -215,6 +215,16 @@ describe('AutoResumeCoordinator', () => {
     expect(h.onGiveUp).toHaveBeenCalledWith('RESUME_NOT_STARTED');
   });
 
+  it('stops without retrying and calls fallback for DIRECTORY_PERMISSION_REQUIRED', async () => {
+    const records = [record('t1')];
+    const h = harness(records, () => Promise.reject(new Error('DIRECTORY_PERMISSION_REQUIRED')));
+    await new AutoResumeCoordinator(h.options).start();
+    expect(h.resume).toHaveBeenCalledTimes(1);
+    expect(h.onGiveUp).toHaveBeenCalledWith('DIRECTORY_PERMISSION_REQUIRED');
+    expect(h.fallback).toHaveBeenCalledTimes(1);
+    expect(h.fallback).toHaveBeenCalledWith(records);
+  });
+
   it('falls back without resuming when there is no candidate', async () => {
     const records = [record('other', { remoteActorId: 'peer-b' })];
     const h = harness(records, () => Promise.resolve(true));

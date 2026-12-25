@@ -319,7 +319,18 @@ test('history_is_origin_scoped_and_deleted_journal_cannot_authorize_resume', asy
     await maintenance.evaluate(async id => {
       const h = Reflect.get(window, 'peerDropHarness');
       await h.initStorage();
-      await h.storage.discard(id);
+      for (let attempt = 0; attempt < 25; attempt++) {
+        try {
+          await h.storage.discard(id);
+          return;
+        } catch (error: unknown) {
+          if (attempt < 24 && error instanceof Error && error.message === 'STORAGE_LOCKED') {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            continue;
+          }
+          throw error;
+        }
+      }
     }, id);
   } finally {
     await maintenance.close();

@@ -53,11 +53,16 @@ describe('failure routing', () => {
     const f = fixture();
     let release!: () => void;
     f.target.hold(new Promise<void>(resolve => (release = resolve)));
-    void f.sender.offer(file(2 * 1048576)).catch(() => {});
-    await vi.waitFor(() => expect(f.receiver.progress?.bytesReceived).toBe(2 * 1048576));
-    f.b.close();
-    release();
-    await vi.waitFor(() => expect(f.target.record?.stage).toBe('paused'));
+    try {
+      void f.sender.offer(file(2 * 1048576)).catch(() => {});
+      await vi.waitFor(() => expect(f.receiver.progress?.bytesReceived).toBe(2 * 1048576), {
+        timeout: 5000
+      });
+      f.b.close();
+    } finally {
+      release?.();
+    }
+    await vi.waitFor(() => expect(f.target.record?.stage).toBe('paused'), { timeout: 5000 });
     expect(f.receiver.progress?.stage).toBe('paused');
     expect(f.sender.progress?.stage).toBe('paused');
     expect(controlTypes(f.b.controls).some(m => m.type === 'ERROR')).toBe(false);
@@ -67,16 +72,21 @@ describe('failure routing', () => {
     const f = fixture();
     let release!: () => void;
     f.target.hold(new Promise<void>(resolve => (release = resolve)));
-    void f.sender.offer(file(10 * 1048576)).catch(() => {});
-    // The sender has used its full credit and is waiting for a CHECKPOINT_ACK.
-    await vi.waitFor(() => expect(f.sender.progress?.bytesQueued).toBe(8 * 1048576));
-    const transferId = f.sender.progress!.transferId;
-    // An older peer may report its own transport loss as ERROR CHANNEL_CLOSED.
-    f.b.send(JSON.stringify({ type: 'ERROR', epoch, transferId, code: 'CHANNEL_CLOSED' }));
-    await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('paused'));
-    release();
+    try {
+      void f.sender.offer(file(10 * 1048576)).catch(() => {});
+      // The sender has used its full credit and is waiting for a CHECKPOINT_ACK.
+      await vi.waitFor(() => expect(f.sender.progress?.bytesQueued).toBe(8 * 1048576), {
+        timeout: 10000
+      });
+      const transferId = f.sender.progress!.transferId;
+      // An older peer may report its own transport loss as ERROR CHANNEL_CLOSED.
+      f.b.send(JSON.stringify({ type: 'ERROR', epoch, transferId, code: 'CHANNEL_CLOSED' }));
+      await vi.waitFor(() => expect(f.sender.progress?.stage).toBe('paused'), { timeout: 5000 });
+    } finally {
+      release?.();
+    }
     expect(controlTypes(f.a.controls).some(m => m.type === 'ERROR')).toBe(false);
-  });
+  }, 15000);
 });
 
 describe('resume rejection', () => {

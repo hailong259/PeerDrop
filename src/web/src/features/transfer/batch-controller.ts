@@ -809,6 +809,26 @@ export class BatchController {
     await this.saveCurrent(batch);
   }
 
+  async canResumeWithoutPicker(
+    transferId: string,
+    directory?: FileSystemDirectoryHandle | null
+  ): Promise<boolean> {
+    const canPick = this.deps.canChooseDirectory();
+    if (!canPick) return !!this.deps.allowMobileFallback;
+    const batch = this.batch;
+    const currentEntry = batch?.view.entries[batch.view.currentIndex];
+    const withinBatch =
+      !!batch &&
+      batch.view.direction === 'receive' &&
+      (batch.view.stage === 'stopped' || batch.view.stage === 'transferring') &&
+      currentEntry?.transferId === transferId &&
+      !['verified', 'saving', 'saved'].includes(currentEntry.stage);
+    if (withinBatch && batch.directory && batch.view.reason !== 'DIRECTORY_PERMISSION_DENIED') {
+      if (await resolveWritableDirectory(batch.directory)) return true;
+    }
+    return (await resolveWritableDirectory(directory)) !== null;
+  }
+
   async resumeRecord(
     record: TransferRecord,
     options?: { directory?: FileSystemDirectoryHandle | null; allowPicker?: boolean }

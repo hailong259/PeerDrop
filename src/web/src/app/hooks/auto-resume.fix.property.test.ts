@@ -16,12 +16,11 @@
  *
  * **Validates: Requirements 2.1, 2.2, 2.3, 2.4**
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fc from 'fast-check';
 import type { OpfsClient } from '../../features/storage/opfs-client';
 import type { StoragePort } from '../../features/storage/storage-types';
-import { hashBlobInChunks } from '../../features/transfer/hash-core';
 import { prepareManifest } from '../../features/transfer/manifest';
 import type { FileManifest } from '../../features/transfer/protocol-types';
 import { SessionFileCache } from '../../features/transfer/session-file-cache';
@@ -162,15 +161,24 @@ function deferred() {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The remote sender's resume needs the full-file hash; in node it comes from here, not a worker. */
+/** The remote sender's resume needs the full-file hash; in node use native crypto instead of JS SHA-256. */
 async function remotePrepare(
   file: File,
   signal: AbortSignal,
-  onProgress: (n: number) => void
+  _onProgress: (n: number) => void
 ): Promise<FileManifest> {
+  if (signal.aborted) throw signal.reason;
+  const manifest = await prepareManifest(file);
+  if (signal.aborted) throw signal.reason;
+  const hash = createHash('sha256');
+  for (let offset = 0; offset < file.size; offset += BLOCK) {
+    if (signal.aborted) throw signal.reason;
+    const chunk = new Uint8Array(await file.slice(offset, offset + BLOCK).arrayBuffer());
+    hash.update(chunk);
+  }
   return {
-    ...(await prepareManifest(file)),
-    fullFileSha256: await hashBlobInChunks(file, signal, onProgress)
+    ...manifest,
+    fullFileSha256: hash.digest('hex')
   };
 }
 
@@ -370,7 +378,7 @@ describe('Property 1: interrupted transfers resume from the last checkpoint', ()
       }),
       {
         numRuns: 100,
-        // A passing run takes about 25 s; the limit only bounds shrinking after a failure.
+        // Without V8 coverage instrumentation a passing run takes ~30–35 s locally; the limit bounds CI/shrinking.
         plugins: [fc.interruptAfterTimeLimit(160000, { failOnInterrupt: true })]
       }
     );

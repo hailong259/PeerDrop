@@ -33,6 +33,7 @@ const mockControl = vi.hoisted(() => ({
     accept: vi.fn(async () => {}),
     reject: vi.fn(),
     cancel: vi.fn(async () => {}),
+    canResumeWithoutPicker: vi.fn(async () => true),
     resumeRecord: vi.fn(async () => true),
     retrySave: vi.fn(),
     resumeQueue: vi.fn(),
