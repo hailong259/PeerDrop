@@ -24,7 +24,13 @@ services:
     ports:
       - "3478:3478/tcp"
       - "3478:3478/udp"
-      - "49152-49200:49152-49200/udp"
+      - "${PEERDROP_TURN_MIN_PORT:-49152}-${PEERDROP_TURN_MAX_PORT:-49651}:${PEERDROP_TURN_MIN_PORT:-49152}-${PEERDROP_TURN_MAX_PORT:-49651}/udp"
+    healthcheck:
+      test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     command:
       - -n
       - --log-file=stdout
@@ -35,13 +41,16 @@ services:
       - --static-auth-secret=${PEERDROP_TURN_SECRET:?Set PEERDROP_TURN_SECRET to a random secret of at least 32 characters}
       - --realm=${PEERDROP_TURN_REALM:-${PEERDROP_TURN_SERVER}}
       - --external-ip=${PEERDROP_TURN_EXTERNAL_IP:?Set PEERDROP_TURN_EXTERNAL_IP to the host's reachable public IP}
-      - --min-port=49152
-      - --max-port=49200
+      - --min-port=${PEERDROP_TURN_MIN_PORT:-49152}
+      - --max-port=${PEERDROP_TURN_MAX_PORT:-49651}
       - --pidfile=/var/run/turnserver.pid
       # Per-user and total concurrent allocation quotas; max-bps 0 means no per-session bandwidth cap.
       - --user-quota=${PEERDROP_TURN_USER_QUOTA:-12}
       - --total-quota=${PEERDROP_TURN_TOTAL_QUOTA:-1200}
       - --max-bps=${PEERDROP_TURN_MAX_BPS:-0}
+      - --bps-capacity=${PEERDROP_TURN_BPS_CAPACITY:-0}
+      - --stale-nonce=600
+      - --max-allocate-lifetime=1800
       - --no-cli
       - --no-multicast-peers
       - --no-tcp-relay

@@ -54,4 +54,24 @@ describe('text-protocol', () => {
     const parsed = parseTextValue(JSON.parse(json));
     expect(parsed).toEqual(offer);
   });
+
+  it('sliceTextSafely_bounds_vietnamese_cjk_and_control_chars_within_CONTROL_BYTES', () => {
+    const samples = [
+      'ệ'.repeat(3500),
+      '漢字'.repeat(2000),
+      '\u0000'.repeat(2000),
+      '\\"'.repeat(2000)
+    ];
+    for (const sample of samples) {
+      const parts = sliceTextSafely(sample);
+      expect(parts.join('')).toBe(sample);
+      for (let i = 0; i < parts.length; i++) {
+        const serialized = serializeTextMessage(
+          { type: 'TEXT_CHUNK', epoch, textId, partIndex: i, payload: parts[i]! },
+          CONTROL_BYTES
+        );
+        expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(CONTROL_BYTES);
+      }
+    }
+  });
 });

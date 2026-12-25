@@ -79,6 +79,19 @@ public sealed class OptionsValidationTests
         Assert.Contains(result.Failures, f => f.Contains("TrustedProxies", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void PeerDropOptionsValidator_accepts_cidr_ranges_in_trusted_proxies()
+    {
+        var validator = new PeerDropOptionsValidator(new FakeHostEnvironment("Production"));
+        var options = new PeerDropOptions
+        {
+            TrustedProxies = ["10.0.0.0/8", "192.0.2.20", "fd00::/8"]
+        };
+
+        var result = validator.Validate(Options.DefaultName, options);
+        Assert.True(result.Succeeded);
+    }
+
     private sealed class FakeHostEnvironment(string environmentName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = environmentName;

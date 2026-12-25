@@ -460,8 +460,9 @@ test('interrupted_transfer_retries_connection_within_one_second', async ({ app }
   );
 
   // The owner offers, so its badge leaving `failed` is the first reconnect attempt. With an
-  // interrupted transfer the first retry is scheduled after 500 ms (8000 ms when idle). The
-  // assertion allows 1000 ms of extra headroom for React commits and a loaded CI container.
+  // interrupted transfer the first retry is scheduled after 500-600 ms (500 ms ±20% jitter, 500 ms
+  // floor); when idle the default schedule starts at 1200 ms ±20%. The assertion allows extra
+  // headroom for React commits and a loaded CI container.
   await expect
     .poll(() => firstRetryDelay(peers.owner), { timeout: 5000 })
     .toEqual(expect.any(Number));

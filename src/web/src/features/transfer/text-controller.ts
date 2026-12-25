@@ -4,6 +4,8 @@ export interface TextTransferDependencies {
   epoch: string;
   send: (message: TextMessage) => void;
   onTextReceived: (text: string) => void;
+  waitForCapacity?: () => Promise<void>;
+  maxChunkBytes?: number;
 }
 
 interface IncomingText {
@@ -17,6 +19,8 @@ export class TextTransferController {
   private readonly epoch: string;
   private readonly sendMsg: (message: TextMessage) => void;
   private readonly onTextReceived: (text: string) => void;
+  private readonly waitForCapacity?: () => Promise<void>;
+  private readonly maxChunkBytes?: number;
   private readonly incoming = new Map<string, IncomingText>();
   private readonly pendingSends = new Map<
     string,
@@ -27,10 +31,12 @@ export class TextTransferController {
     this.epoch = deps.epoch;
     this.sendMsg = deps.send;
     this.onTextReceived = deps.onTextReceived;
+    this.waitForCapacity = deps.waitForCapacity;
+    this.maxChunkBytes = deps.maxChunkBytes;
   }
 
   async sendText(text: string): Promise<string> {
-    const parts = sliceTextSafely(text);
+    const parts = sliceTextSafely(text, undefined, this.maxChunkBytes);
     const textId = crypto.randomUUID();
     const timestamp = Date.now();
 
@@ -42,11 +48,13 @@ export class TextTransferController {
       totalParts: parts.length,
       timestamp
     };
+    if (this.waitForCapacity) await this.waitForCapacity();
     this.sendMsg(offer);
 
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const payload = parts[partIndex];
       if (payload === undefined) continue;
+      if (this.waitForCapacity) await this.waitForCapacity();
       const chunk: TextMessage = {
         type: 'TEXT_CHUNK',
         epoch: this.epoch,

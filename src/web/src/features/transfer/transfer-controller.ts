@@ -260,8 +260,9 @@ class Controller implements TransferController, TransferContext {
   }
 
   setMemory(key: string, bytes: number) {
+    const prev = this.memory.get(key) ?? 0;
     this.memory.set(key, bytes);
-    this.metrics.engineBufferBytes = [...this.memory.values()].reduce((sum, n) => sum + n, 0);
+    this.metrics.engineBufferBytes = Math.max(0, this.metrics.engineBufferBytes + (bytes - prev));
     this.metrics.maxEngineBufferBytes = Math.max(
       this.metrics.maxEngineBufferBytes,
       this.metrics.engineBufferBytes

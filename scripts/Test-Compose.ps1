@@ -38,7 +38,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "prepare-browser-runner.mjs exited with code $LASTEXITCODE." }
     $runnerMeta = $runnerRaw | ConvertFrom-Json
     $runner = $runnerMeta.tag
-    Invoke-Checked docker @('build','--build-arg',"PLAYWRIGHT_VERSION=$($runnerMeta.playwright)",'--build-arg',"SDK_SHA512=$($runnerMeta.sdkSha512)",'--tag',$runner,'.cache/runner/docker')
+    Invoke-Checked docker @('build','--build-arg',"PLAYWRIGHT_VERSION=$($runnerMeta.playwright)",'--build-arg',"DOTNET_SDK_IMAGE=$($runnerMeta.sdkImage)",'--tag',$runner,'.cache/runner/docker')
 
     $certificateDir = Join-Path $artifactRoot 'certs'
     New-Item -ItemType Directory -Path $certificateDir | Out-Null

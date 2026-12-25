@@ -32,6 +32,7 @@ export function isTransientResumeError(code: string, readyState: string): boolea
 export class ResumeNegotiation {
   private permits = new Map<string, { permit: TransferPermit; deadline: number }>();
   private used = new Map<string, number>();
+  private batchUsed = new Set<string>();
   private waiting?: { offer: PermitMessage; timer: ReturnType<typeof setTimeout> };
 
   constructor(private readonly ctx: TransferContext) {}
@@ -74,6 +75,38 @@ export class ResumeNegotiation {
 
   async incomingOffer(offer: PermitMessage) {
     const id = offer.type === 'RESUME_ACCEPT' ? offer.transferId : offer.manifest.transferId;
+    if (
+      offer.type === 'FILE_OFFER' &&
+      this.ctx.deps.allowIncomingBatchOffer?.(offer.manifest, offer.permitId)
+    ) {
+      const batchKey = `${offer.permitId}:${id}`;
+      if (this.batchUsed.has(batchKey)) {
+        this.ctx.control({
+          type: 'FILE_REJECT',
+          epoch: this.ctx.deps.epoch,
+          transferId: id,
+          code: 'PERMIT_REPLAY'
+        });
+        return;
+      }
+      if (this.ctx.busy()) {
+        this.ctx.control({
+          type: 'FILE_REJECT',
+          epoch: this.ctx.deps.epoch,
+          transferId: id,
+          code: 'TRANSFER_BUSY'
+        });
+        return;
+      }
+      if (this.batchUsed.size >= 2048) {
+        const oldest = this.batchUsed.values().next().value;
+        if (oldest !== undefined) this.batchUsed.delete(oldest);
+      }
+      this.batchUsed.add(batchKey);
+      this.ctx.newActive(id, 'receive', offer.manifest);
+      this.ctx.deps.onOffer(offer.manifest);
+      return;
+    }
     if (this.used.has(offer.permitId)) {
       this.ctx.control({
         type: 'FILE_REJECT',

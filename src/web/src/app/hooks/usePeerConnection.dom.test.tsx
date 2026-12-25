@@ -483,10 +483,11 @@ describe('usePeerConnection session view loss (bug condition exploration)', () =
  * Bug condition exploration (bugfix spec `android-wifi-transfer-reliability`, task 2.5).
  *
  * Defect 1.5 / Requirement 2.5: when the peer connection reaches `failed` while a file transfer is
- * interrupted, the retry effect still waits a fixed 8 s before the first automatic reconnect. The
+ * interrupted, the retry effect still waited a fixed 8 s before the first automatic reconnect. The
  * fixed hook takes a `hasInterruptedTransfer` option and retries within 1 s. The test observes the
- * guest's retry side effect (`signaling.observe`) and FAILED on the unfixed code. The second test
- * checks that the 8 s first retry is preserved when nothing is interrupted (Requirement 3.7).
+ * guest's retry side effect (`signaling.observe`) and FAILED on the unfixed code. The other tests
+ * check that the default jittered schedule (first retry ~1.2 s, from main's reconnect backoff,
+ * superseding the original 8 s baseline of Requirement 3.7) applies when nothing is interrupted.
  */
 describe('usePeerConnection reconnect backoff (bug condition exploration)', () => {
   beforeEach(() => {
@@ -553,10 +554,16 @@ describe('usePeerConnection reconnect backoff (bug condition exploration)', () =
   it.each([
     ['option omitted', undefined],
     ['option false', () => false]
-  ])('keeps the 8 s first reconnect when nothing is interrupted (%s)', async (_label, option) => {
-    const firstRetryMs = await measureFirstRetryMs(option);
-    expect(firstRetryMs).toBe(8000);
-  });
+  ])(
+    'uses the ~1.2 s jittered first reconnect when nothing is interrupted (%s)',
+    async (_label, option) => {
+      const firstRetryMs = await measureFirstRetryMs(option);
+      // 1200 ms ±20% lands in [960, 1440] ms; the 250 ms polling step observes it at 1000-1500 ms.
+      expect(firstRetryMs).not.toBeNull();
+      expect(firstRetryMs!).toBeGreaterThanOrEqual(1000);
+      expect(firstRetryMs!).toBeLessThanOrEqual(1500);
+    }
+  );
 
   it('makes the first automatic reconnect within 1 s while a transfer is interrupted', async () => {
     const firstRetryMs = await measureFirstRetryMs(() => true);

@@ -1,0 +1,60 @@
+# Optional TLS overlay for TURN over TLS (turns:) on port 5349 (or 443) for restrictive firewalls.
+# Usage:
+#   docker compose -f compose.yaml -f compose.turn.yaml -f compose.turn-tls.yaml up -d
+# Required env vars: PEERDROP_TURN_SERVER, PEERDROP_TURN_SECRET, PEERDROP_TURN_EXTERNAL_IP,
+#   PEERDROP_TURN_CERT_PATH, PEERDROP_TURN_KEY_PATH
+services:
+  peerdrop:
+    environment:
+      PeerDrop__Turn__EnableTls: "true"
+      PeerDrop__Turn__TlsPort: ${PEERDROP_TURN_TLS_PORT:-5349}
+
+  coturn:
+    ports:
+      - "${PEERDROP_TURN_TLS_PORT:-5349}:5349/tcp"
+    volumes:
+      - ${PEERDROP_TURN_CERT_PATH:?Set PEERDROP_TURN_CERT_PATH to the TLS fullchain certificate file}:/etc/coturn/certs/fullchain.pem:ro
+      - ${PEERDROP_TURN_KEY_PATH:?Set PEERDROP_TURN_KEY_PATH to the TLS private key file}:/etc/coturn/certs/privkey.pem:ro
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --tls-listening-port=5349
+      - --cert=/etc/coturn/certs/fullchain.pem
+      - --pkey=/etc/coturn/certs/privkey.pem
+      # NOTE: --no-tlsv1 and --no-tlsv1_1 are valid on coturn 4.6.x; remove them when upgrading to coturn 4.7.0+.
+      - --no-tlsv1
+      - --no-tlsv1_1
+      - --fingerprint
+      - --lt-cred-mech
+      - --use-auth-secret
+      - --static-auth-secret=${PEERDROP_TURN_SECRET:?Set PEERDROP_TURN_SECRET to a random secret of at least 32 characters}
+      - --realm=${PEERDROP_TURN_REALM:-${PEERDROP_TURN_SERVER}}
+      - --external-ip=${PEERDROP_TURN_EXTERNAL_IP:?Set PEERDROP_TURN_EXTERNAL_IP to the host's reachable public IP}
+      - --min-port=${PEERDROP_TURN_MIN_PORT:-49152}
+      - --max-port=${PEERDROP_TURN_MAX_PORT:-49651}
+      - --pidfile=/var/run/turnserver.pid
+      - --user-quota=${PEERDROP_TURN_USER_QUOTA:-12}
+      - --total-quota=${PEERDROP_TURN_TOTAL_QUOTA:-1200}
+      - --max-bps=${PEERDROP_TURN_MAX_BPS:-0}
+      - --bps-capacity=${PEERDROP_TURN_BPS_CAPACITY:-0}
+      - --stale-nonce=600
+      - --max-allocate-lifetime=1800
+      - --no-cli
+      - --no-multicast-peers
+      - --no-tcp-relay
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.0.0.0-192.0.0.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=198.18.0.0-198.19.255.255
+      - --denied-peer-ip=240.0.0.0-255.255.255.255
+      - "--denied-peer-ip=::1"
+      - "--denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255"
+      - "--denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff"
+      - "--denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+      - "--denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"

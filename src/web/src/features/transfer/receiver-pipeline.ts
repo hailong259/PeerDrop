@@ -116,7 +116,7 @@ export async function handleBlockEnd(
 
   try {
     await waitForChange(
-      () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 2 * BLOCK_BYTES,
+      () => a.pendingCommits < MAX_PENDING_COMMITS && a.liveExportBytes < 4 * BLOCK_BYTES,
       ctx.changes,
       a.abort.signal
     );

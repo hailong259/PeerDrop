@@ -231,6 +231,8 @@ public static class ServiceCollectionExtensions
             {
                 if (IPAddress.TryParse(address, out var proxy))
                     options.KnownProxies.Add(proxy);
+                else if (System.Net.IPNetwork.TryParse(address, out var network))
+                    options.KnownIPNetworks.Add(network);
             }
         });
 

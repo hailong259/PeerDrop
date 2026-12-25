@@ -119,9 +119,20 @@ export async function initializeTransferRuntime({
       refs.currentPair.current?.session.sessionId === sessionId &&
       refs.currentPair.current?.actorId === transport.actorId;
 
+    const { waitForLowWater } = await import('../../features/transfer/send');
+    if (!runtime.active) return;
+
+    const textAbort = new AbortController();
+    const onTextChannelClose = () => textAbort.abort(new Error('CHANNEL_CLOSED'));
+    transport.channel.addEventListener?.('close', onTextChannelClose, { once: true });
+
     const textCtrl = new TextTransferController({
       epoch: transport.epoch,
       send: msg => runtime.engine!.sendText(msg),
+      waitForCapacity:
+        typeof transport.channel.addEventListener === 'function'
+          ? () => waitForLowWater(transport.channel, textAbort.signal)
+          : undefined,
       onTextReceived: text => {
         if (runtime.active) setters.setLastReceivedText(text);
       }

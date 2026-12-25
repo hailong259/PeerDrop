@@ -138,8 +138,13 @@ export function usePeerConnection({
     const interval = setInterval(() => {
       void check(false);
     }, 3000);
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     const onNetwork = () => {
-      void check(true);
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined;
+        void check(true);
+      }, 300);
     };
     window.addEventListener('online', onNetwork);
     const netInfo =
@@ -150,18 +155,24 @@ export function usePeerConnection({
     return () => {
       active = false;
       clearInterval(interval);
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer);
       window.removeEventListener('online', onNetwork);
       netInfo?.removeEventListener?.('change', onNetwork);
     };
-  }, [connection.state]);
+  }, [connection.state, peerConnection]);
+
+  const pendingReconnect = useRef<PairState | null>(null);
 
   const closeConnection = useCallback((cancelActive = false) => {
     isConnecting.current = false;
+    pendingReconnect.current = null;
+    peerRetryCountRef.current = 0;
     upgradeProbeCount.current = 0;
     lastUpgradeProbeAt.current = 0;
     onBeforeCloseRef.current?.(cancelActive);
     setTransport(null);
     setPeerConnection(null);
+    setRouteType('P2P');
     generation.current++;
     cohort.current = '';
     controller.current?.close('USER_CLOSE');
@@ -218,13 +229,17 @@ export function usePeerConnection({
             const activeSignaling = faults?.dropCandidates
               ? candidateFaultBoundary(signaling)
               : signaling;
+            let turnRefreshCount = 0;
             const peerCtrl = new PeerConnectionController({
               signaling: activeSignaling,
               session: { ...targetSession, actorId: targetActorId },
               iceServers: configuration.iceServers,
               allowTurn: true,
               refreshIceServers: async () => {
-                const refreshed = await api.connectionConfig(true);
+                const forceRefresh = turnRefreshCount++ > 0;
+                const refreshed = forceRefresh
+                  ? await api.connectionConfig(true, true)
+                  : await api.connectionConfig(true);
                 if (ticket === generation.current && hasTurnServer(refreshed.iceServers)) {
                   setTurnConfigured(true);
                 }
@@ -277,6 +292,15 @@ export function usePeerConnection({
           } finally {
             if (ticket === generation.current) {
               isConnecting.current = false;
+              const queued = pendingReconnect.current;
+              pendingReconnect.current = null;
+              if (
+                queued &&
+                queued.session.sessionId === targetSession.sessionId &&
+                controller.current?.connectionState === 'failed'
+              ) {
+                launch(queued.session, queued.actorId);
+              }
             }
           }
         })();
@@ -322,7 +346,11 @@ export function usePeerConnection({
       const key = `${session.sessionId}:${actorId}`;
       const isOwner = actorId === session.ownerId;
       if (cohort.current === key) {
-        if (!isReconnect || isConnecting.current) return;
+        if (!isReconnect) return;
+        if (isConnecting.current) {
+          pendingReconnect.current = { session, actorId };
+          return;
+        }
         const currentState = controller.current?.connectionState;
         if (currentState === 'negotiating' || currentState === 'recovering') return;
         const channelOpen = activeChannel.current?.channel.readyState === 'open';
@@ -368,8 +396,9 @@ export function usePeerConnection({
     }
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
     const schedule = () => {
-      if (!active) return;
+      if (!active || isOffline()) return;
       if (timer !== undefined) clearTimeout(timer);
       const delay = reconnectDelay(
         peerRetryCountRef.current,
@@ -377,15 +406,25 @@ export function usePeerConnection({
       );
       timer = setTimeout(() => {
         timer = undefined;
-        if (!active) return;
+        if (!active || isOffline()) return;
         peerRetryCountRef.current++;
         void retryPeerConnection().finally(() => {
           if (active) schedule();
         });
       }, delay);
     };
+    const onOffline = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const triggerNow = () => {
-      if (!active || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) {
+      if (
+        !active ||
+        isOffline() ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      ) {
         return;
       }
       peerRetryCountRef.current = 0;
@@ -399,11 +438,13 @@ export function usePeerConnection({
     };
     schedule();
     window.addEventListener('online', triggerNow);
+    window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', triggerNow);
     return () => {
       active = false;
       if (timer !== undefined) clearTimeout(timer);
       window.removeEventListener('online', triggerNow);
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', triggerNow);
     };
   }, [

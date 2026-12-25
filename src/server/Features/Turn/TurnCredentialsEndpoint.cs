@@ -8,7 +8,7 @@ public static class TurnCredentialsEndpoint
     public static void MapTurnCredentials(this WebApplication app)
     {
         var group = app.MapGroup("/api").RequireAuthorization();
-        group.MapGet("/turn-credentials", (HttpContext context, IOptions<TurnOptions> turnOptions, TimeProvider clock) =>
+        group.MapGet("/turn-credentials", (HttpContext context, IOptions<TurnOptions> turnOptions, TimeProvider clock, PeerDrop.Server.Infrastructure.PeerDropMetrics? metrics = null) =>
         {
             var options = turnOptions.Value;
             if (string.IsNullOrEmpty(options.Secret) || string.IsNullOrWhiteSpace(options.Server))
@@ -43,7 +43,8 @@ public static class TurnCredentialsEndpoint
                     extensions: new Dictionary<string, object?> { ["code"] = "TURN_NOT_CONFIGURED" });
             }
 
-            var credentials = TurnTokenGenerator.Generate(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), [.. urls]);
+            var credentials = TurnTokenGenerator.GenerateBucketed(options.Secret, actorId.ToString(), options.TtlSeconds, clock.GetUtcNow(), [.. urls]);
+            metrics?.RecordTurnCredentialIssued();
             return Results.Ok(credentials);
         }).RequireRateLimiting("turn-credentials");
     }

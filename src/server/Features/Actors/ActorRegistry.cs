@@ -17,6 +17,7 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         public byte[] Verifier { get; } = verifier;
         public DateTimeOffset CreatedAt { get; } = createdAt;
         public bool HasConnected { get; set; }
+        public DateTimeOffset? LastDisconnectedAt { get; set; }
     }
 
     private readonly LimitsOptions _limits = limitsOptions?.Value ?? new LimitsOptions();
@@ -28,8 +29,18 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         lock (_gate)
         {
             var now = clock.GetUtcNow();
-            var evictUnconnected = _actors.Count * 5 >= _limits.MaxActors * 4;
-            foreach (var id in _actors.Where(p => IsEvictableOnCreate(p.Value, now, evictUnconnected)).Select(p => p.Key).ToArray()) _actors.Remove(id);
+            var nearCapacity = _actors.Count * 5 >= _limits.MaxActors * 4;
+            foreach (var id in _actors.Where(p => IsEvictableOnCreate(p.Value, now, nearCapacity)).Select(p => p.Key).ToArray()) _actors.Remove(id);
+            if (_actors.Count >= _limits.MaxActors)
+            {
+                var oldestDisconnected = _actors
+                    .Where(p => p.Value.LastDisconnectedAt is not null)
+                    .OrderBy(p => p.Value.LastDisconnectedAt!.Value)
+                    .Select(p => p.Key)
+                    .FirstOrDefault();
+                if (oldestDisconnected != Guid.Empty)
+                    _actors.Remove(oldestDisconnected);
+            }
             if (_actors.Count >= _limits.MaxActors) throw new DomainException("ACTOR_CAPACITY", 429);
             return Issue(Guid.NewGuid(), hasConnected: false);
         }
@@ -64,6 +75,18 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
             if (_actors.TryGetValue(actorId, out var entry))
             {
                 entry.HasConnected = true;
+                entry.LastDisconnectedAt = null;
+            }
+        }
+    }
+
+    public void MarkDisconnected(Guid actorId)
+    {
+        lock (_gate)
+        {
+            if (_actors.TryGetValue(actorId, out var entry))
+            {
+                entry.LastDisconnectedAt = clock.GetUtcNow();
             }
         }
     }
@@ -74,20 +97,26 @@ public sealed class ActorRegistry(TimeProvider clock, IOptions<LimitsOptions>? l
         {
             if (!IsCurrent(actorId, credentialId)) throw new DomainException("UNAUTHENTICATED", 401);
             var wasConnected = _actors.TryGetValue(actorId, out var existing) && existing.HasConnected;
-            return Issue(actorId, wasConnected);
+            var disconnectedAt = existing?.LastDisconnectedAt;
+            return Issue(actorId, wasConnected, disconnectedAt);
         }
     }
 
-    private bool IsEvictableOnCreate(Entry entry, DateTimeOffset now, bool evictUnconnected) =>
+    private bool IsEvictableOnCreate(Entry entry, DateTimeOffset now, bool nearCapacity) =>
         entry.Identity.ExpiresAt <= now
-        || (evictUnconnected && !entry.HasConnected && now >= entry.CreatedAt + _limits.UnconnectedActorTtl);
+        || (nearCapacity && !entry.HasConnected && now >= entry.CreatedAt + _limits.UnconnectedActorTtl)
+        || (nearCapacity && entry.LastDisconnectedAt is DateTimeOffset disc && now >= disc + _limits.UnconnectedActorTtl);
 
-    private IssuedCredential Issue(Guid actorId, bool hasConnected)
+    private IssuedCredential Issue(Guid actorId, bool hasConnected, DateTimeOffset? lastDisconnectedAt = null)
     {
         var now = clock.GetUtcNow();
         var secret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var identity = new ActorIdentity(actorId, Guid.NewGuid(), now + _limits.ActorTtl);
-        _actors[actorId] = new Entry(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)), now) { HasConnected = hasConnected };
+        _actors[actorId] = new Entry(identity, SHA256.HashData(Encoding.ASCII.GetBytes(secret)), now)
+        {
+            HasConnected = hasConnected,
+            LastDisconnectedAt = lastDisconnectedAt
+        };
         return new(identity, $"{actorId:N}.{secret}");
     }
 }
