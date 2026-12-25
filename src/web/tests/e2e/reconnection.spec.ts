@@ -381,7 +381,8 @@ test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
     { timeout: 20000 }
   );
 
-  // Guest auto-sends RESUME_OFFER via interruptedTransferId and Owner auto-resumes from SessionFileCache (no ResumeSourcePrompt)
+  // Guest's AutoResumeCoordinator picks the paused journal record from this owner and sends RESUME_OFFER;
+  // Owner auto-resumes from its SessionFileCache (no ResumeSourcePrompt)
   await expect(peers.owner.locator('.auto-resumed-banner')).toBeVisible({ timeout: 20000 });
   await expect(peers.owner.getByTestId('resume-source-request')).toHaveCount(0);
   await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage', 'saved', {
@@ -393,6 +394,95 @@ test('in_session_reconnect_auto_resumes_from_ram_cache', async ({ app }) => {
     { timeout: 30000 }
   );
   expect(await storedFile(peers.guestContext, app.origin, 'auto-resume.bin')).toEqual({
+    stage: 'saved',
+    size: fixture.size,
+    hash: fixture.sha256
+  });
+});
+
+/** Logs each change of the `connection-state` badge with a `performance.now()` timestamp. */
+async function recordConnectionStates(page: Page) {
+  await page.addInitScript(() => {
+    const log: { state: string; at: number }[] = [];
+    Object.assign(window, { __PEERDROP_CONNECTION_LOG__: log });
+    const sample = () => {
+      const state = document
+        .querySelector('[data-testid="connection-state"]')
+        ?.getAttribute('data-state');
+      if (state && log.at(-1)?.state !== state) log.push({ state, at: performance.now() });
+    };
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-state']
+    });
+  });
+}
+
+/** Milliseconds from the latest entry into `failed` until the badge leaves `failed`. */
+function firstRetryDelay(page: Page) {
+  return page.evaluate(() => {
+    const log = Reflect.get(window, '__PEERDROP_CONNECTION_LOG__') as {
+      state: string;
+      at: number;
+    }[];
+    const failedAt = log.map(entry => entry.state).lastIndexOf('failed');
+    const next = failedAt >= 0 ? log[failedAt + 1] : undefined;
+    return next ? next.at - log[failedAt]!.at : null;
+  });
+}
+
+test('interrupted_transfer_retries_connection_within_one_second', async ({ app }) => {
+  test.setTimeout(90000);
+  app.beforePeerLoad = async page => {
+    await observeNativeSends(page);
+    await recordConnectionStates(page);
+    await page.addInitScript(() =>
+      Reflect.set(window, '__PEERDROP_TEST_FAULTS__', {
+        stallStorage: true,
+        stallAfterBytes: 1048576
+      })
+    );
+  };
+  const fixture = await createFileFixture(app.artifactRoot, 8 * 1048576, 'fast-retry.bin');
+  const peers = await pairUi(app);
+  await chooseAndOffer(peers.owner, fixture.path);
+  await acceptBatch(peers.guest);
+  await expect(peers.guest.getByTestId('transfer-counters')).toHaveAttribute(
+    'data-durable',
+    '1048576'
+  );
+
+  // Drop the DataChannel mid-file. The transfer is now interrupted (paused) on both peers.
+  await peers.owner.evaluate(() =>
+    Reflect.get(window, '__PEERDROP_OBSERVED__').channels[0].close()
+  );
+
+  // The owner offers, so its badge leaving `failed` is the first reconnect attempt. With an
+  // interrupted transfer the first retry is scheduled after 500-600 ms (500 ms ±20% jitter, 500 ms
+  // floor); when idle the default schedule starts at 1200 ms ±20%. The assertion allows extra
+  // headroom for React commits and a loaded CI container.
+  await expect
+    .poll(() => firstRetryDelay(peers.owner), { timeout: 5000 })
+    .toEqual(expect.any(Number));
+  const delay = await firstRetryDelay(peers.owner);
+  expect(delay).toBeLessThanOrEqual(1500);
+
+  // The fast retry reconnects and the transfer finishes without any user click.
+  await peers.guest.evaluate(() => {
+    Reflect.set(window, '__PEERDROP_TEST_FAULTS__', {});
+    Reflect.get(window, '__PEERDROP_TEST_STORAGE_RELEASE__')?.();
+  });
+  await expect(peers.owner.getByTestId('connection-state')).toHaveAttribute(
+    'data-state',
+    'connected',
+    { timeout: 20000 }
+  );
+  await expect(peers.guest.getByTestId('transfer-stage')).toHaveAttribute('data-stage', 'saved', {
+    timeout: 30000
+  });
+  expect(await storedFile(peers.guestContext, app.origin, 'fast-retry.bin')).toEqual({
     stage: 'saved',
     size: fixture.size,
     hash: fixture.sha256

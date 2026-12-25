@@ -68,9 +68,10 @@ export class Channel extends EventTarget {
 function storage() {
   let record: TransferRecord | null = null,
     hash = createHash('sha256'),
-    hold: Promise<void> | undefined;
+    hold: Promise<void> | undefined,
+    commits: Promise<void> = Promise.resolve();
   const api: StoragePort = {
-    create: async manifest => {
+    create: async (manifest, options) => {
       hash = createHash('sha256');
       return (record = {
         schemaVersion: 1,
@@ -78,19 +79,29 @@ function storage() {
         checkpoint: { durableOffset: 0, nextBlockIndex: 0 },
         stage: 'transferring',
         updatedAt: 0,
-        locator: manifest.transferId + '.partial'
+        locator: manifest.transferId + '.partial',
+        ...(options?.remoteActorId === undefined ? {} : { remoteActorId: options.remoteActorId })
       });
     },
-    commitBlock: async (_id, index, bytes, expected) => {
-      await hold;
-      if (createHash('sha256').update(bytes).digest('hex') !== expected)
-        throw new Error('BLOCK_HASH_MISMATCH');
-      hash.update(bytes);
-      record!.checkpoint = {
-        durableOffset: record!.checkpoint.durableOffset + bytes.length,
-        nextBlockIndex: index + 1
-      };
-      return { ...record!.checkpoint };
+    // The receiver starts several commits before earlier ones settle. Serialize them, like the
+    // real storage does per transfer, so a `hold` set mid-transfer cannot reorder blocks.
+    commitBlock: (_id, index, bytes, expected) => {
+      const result = commits.then(async () => {
+        await hold;
+        if (createHash('sha256').update(bytes).digest('hex') !== expected)
+          throw new Error('BLOCK_HASH_MISMATCH');
+        hash.update(bytes);
+        record!.checkpoint = {
+          durableOffset: record!.checkpoint.durableOffset + bytes.length,
+          nextBlockIndex: index + 1
+        };
+        return { ...record!.checkpoint };
+      });
+      commits = result.then(
+        () => {},
+        () => {}
+      );
+      return result;
     },
     verify: async (_id?: string, expectedSha?: string, computedSha?: string) => {
       const targetSha = expectedSha ?? record?.manifest.fullFileSha256;
@@ -114,6 +125,10 @@ function storage() {
     get: async () => record,
     setStage: async (_id, stage) => {
       record!.stage = stage;
+      return record!;
+    },
+    setRemoteActor: async (_id, remoteActorId) => {
+      record!.remoteActorId = remoteActorId;
       return record!;
     },
     markSaved: async (_id, savedFileName) => {
@@ -170,6 +185,8 @@ export function fixture(
     epoch?: string;
     streamingOnly?: boolean;
     maxMessageBytes?: number;
+    /** Replaces the receiver's fake storage, e.g. with a real DurableStorage over fakes. */
+    receiverStorage?: StoragePort;
     onResumeAvailable?: (files: ResumeAvailableEntry[]) => void;
     onProtocolUnavailable?: (code: string) => void;
   } = {}
@@ -219,7 +236,7 @@ export function fixture(
   receiver = createTransferController({
     channel: b as unknown as RTCDataChannel,
     epoch: options.epoch ?? epoch,
-    storage: target.api,
+    storage: options.receiverStorage ?? target.api,
     maxMessageBytes: options.maxMessageBytes,
     authorization: { sessionId, localActorId: actorB, remoteActorId: actorA },
     prepare: prep,
@@ -257,6 +274,9 @@ export function fixture(
     receivedBatch,
     goOffline: () => {
       offline = true;
+    },
+    goOnline: () => {
+      offline = false;
     },
     get permit() {
       return permit!;

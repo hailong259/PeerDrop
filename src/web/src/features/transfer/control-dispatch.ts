@@ -56,7 +56,15 @@ export async function dispatchControlMessage(
       a.abort.abort();
       disposeHashers(a);
       ctx.publish();
-      if (a.stored) void ctx.deps.storage.close(a.id).catch(() => {});
+      if (a.stored) {
+        // The sender's user declined this resume: drop it from the auto-resume candidates.
+        const declinedResume =
+          a.mode === 'receive' && a.resuming && message.code === 'USER_REJECTED';
+        void (declinedResume ? ctx.deps.storage.setStage(a.id, 'cancelled') : Promise.resolve())
+          .catch(() => {})
+          .then(() => ctx.deps.storage.close(a.id))
+          .catch(() => {});
+      }
       return;
     case 'BLOCK_BEGIN':
       handleBlockBegin(ctx, a, message);

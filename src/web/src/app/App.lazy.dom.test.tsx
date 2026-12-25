@@ -124,7 +124,8 @@ vi.mock('./hooks/useTransferSession', () => ({
         resumeError: '',
         workspaceError: ''
       },
-      clearBeforePeerClose: vi.fn()
+      clearBeforePeerClose: vi.fn(),
+      clearOnUserClose: vi.fn()
     };
   }
 }));

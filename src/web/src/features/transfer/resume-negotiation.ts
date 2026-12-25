@@ -1,9 +1,30 @@
 import { hashSource } from './hashing';
 import { CREDIT_BYTES, isUuid } from './protocol-validation';
 import { resumeRecord, sameManifest, validateResumeSource } from './resume';
+import { markTransferStarted } from './transfer-metrics';
 import type { TransferPermit } from '../pairing/session-types';
 import type { TransferRecord } from '../storage/storage-types';
-import type { PermitMessage, TransferContext } from './transfer-types';
+import { classifyStop, disposeHashers } from './transfer-lifecycle';
+import type { Active, PermitMessage, TransferContext } from './transfer-types';
+
+/**
+ * Signaling errors that clear up once the control connection is back. `SIGNALING_ERROR` is the
+ * code a hub invoke gets when the connection closes mid-call. `PERMIT_*` codes are not included:
+ * they mean the server answered with a permit this peer cannot use.
+ */
+const TRANSIENT_AUTHORITY_CODES: ReadonlySet<string> = new Set([
+  'CONTROL_UNAVAILABLE',
+  'SIGNALING_UNAVAILABLE',
+  'SIGNALING_ERROR'
+]);
+
+/**
+ * Whether a failed `requestResume` is an interruption that a later attempt can retry, rather than
+ * a fault in the partial itself (manifest, storage, permit).
+ */
+export function isTransientResumeError(code: string, readyState: string): boolean {
+  return TRANSIENT_AUTHORITY_CODES.has(code) || classifyStop(code, readyState).stage === 'paused';
+}
 
 /**
  * Handles transfer permit authorization/replay tracking and outgoing/incoming resume negotiation.
@@ -200,6 +221,7 @@ export class ResumeNegotiation {
     }
     a.accepted = true;
     a.stage = 'transferring';
+    markTransferStarted(this.ctx.metrics, a);
     this.ctx.publish();
     this.ctx.control({
       type: 'FILE_ACCEPT',
@@ -231,6 +253,17 @@ export class ResumeNegotiation {
       a.storagePending = false;
       this.ctx.current(a);
       if (!sameManifest(record.manifest, recovered.manifest)) throw new Error('MANIFEST_MISMATCH');
+      if (recovered.remoteActorId === undefined) {
+        // Legacy record: the user chose this peer to continue it, so later drops can auto-resume.
+        // An existing, different actor is never overwritten.
+        try {
+          await this.ctx.deps.storage.setRemoteActor(
+            a.id,
+            this.ctx.deps.authorization.remoteActorId
+          );
+        } catch {}
+        this.ctx.current(a);
+      }
       a.record = resumeRecord(recovered.manifest, recovered.checkpoint.durableOffset);
       a.durable = a.received = a.queued = a.nextReceiveOffset = a.record.checkpoint.durableOffset;
       this.ctx.publish();
@@ -252,6 +285,8 @@ export class ResumeNegotiation {
     } catch (error) {
       if (a.abort.signal.aborted) {
         await this.ctx.afterAbortedStorage(a);
+      } else if (isTransientResumeError(this.ctx.code(error), this.ctx.deps.channel.readyState)) {
+        await this.interruptResume(a, this.ctx.code(error));
       } else {
         a.stage = 'failed';
         a.abort.abort();
@@ -267,6 +302,24 @@ export class ResumeNegotiation {
     } finally {
       a.storagePending = false;
     }
+  }
+
+  /**
+   * Ends a resume request that hit a transient error as an interruption: the active becomes an
+   * aborted `paused` leftover, which `busy()` ignores, and the stored record stays `paused` so it
+   * remains an auto-resume candidate. Storage is settled before the caller sees the error, so a
+   * retry's `recover` cannot race with this `close`.
+   */
+  private async interruptResume(a: Active, code: string) {
+    disposeHashers(a);
+    a.paused = true;
+    a.stage = 'paused';
+    a.abort.abort(new Error(code));
+    this.ctx.publish();
+    this.ctx.changed();
+    if (!a.stored) return;
+    await this.ctx.deps.storage.setStage(a.id, 'paused').catch(() => {});
+    await this.ctx.deps.storage.close(a.id).catch(() => {});
   }
 
   async resume(file: File, record: TransferRecord) {

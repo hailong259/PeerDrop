@@ -31,9 +31,10 @@ function fixture() {
       records.set(id, structuredClone(record));
     },
     block: async (_id, index) => structuredClone(blocks.get(index) ?? null),
-    commit: async (record, block) => {
+    commit: (record, block) => journal.commitMany(record, [block]),
+    commitMany: async (record, list) => {
       await holdCommit;
-      blocks.set(block.index, structuredClone(block));
+      for (const block of list) blocks.set(block.index, structuredClone(block));
       records.set(id, structuredClone(record));
       events.push('journal-commit');
     },
@@ -424,6 +425,85 @@ it('caches_active_record_across_commitBlock_calls_and_evicts_on_close', async ()
   const recovered = await store.recover(id);
   expect(getSpy).toHaveBeenCalledOnce();
   expect(recovered.checkpoint.durableOffset).toBe(2 * blockBytes);
+});
+
+it('create_stores_remote_actor_and_later_writes_keep_it', async () => {
+  const f = fixture(),
+    store = f.make(),
+    actor = '850e8400-e29b-41d4-a716-446655440003';
+  expect((await store.create(f.manifest, { remoteActorId: actor })).remoteActorId).toBe(actor);
+  expect(f.records.get(id)?.remoteActorId).toBe(actor);
+  await store.commitBlock(id, 0, f.a, hash(f.a));
+  await store.setStage(id, 'paused');
+  expect(f.records.get(id)?.remoteActorId).toBe(actor);
+  await store.close(id);
+  expect((await f.make().get(id))?.remoteActorId).toBe(actor);
+});
+
+it('set_remote_actor_persists_to_journal_and_active_cache', async () => {
+  const f = fixture(),
+    store = f.make(),
+    actor = '950e8400-e29b-41d4-a716-446655440004';
+  await store.create(f.manifest);
+  expect(f.records.get(id)).not.toHaveProperty('remoteActorId');
+  expect((await store.setRemoteActor(id, actor)).remoteActorId).toBe(actor);
+  expect(f.records.get(id)?.remoteActorId).toBe(actor);
+  // The cached record carries the actor into the next block commit.
+  await store.commitBlock(id, 0, f.a, hash(f.a));
+  expect(f.records.get(id)?.remoteActorId).toBe(actor);
+});
+
+it('rejects_invalid_remote_actor_without_writing', async () => {
+  const f = fixture(),
+    store = f.make();
+  for (const remoteActorId of ['', 'x'.repeat(129), 7 as unknown as string])
+    await expect(store.create(f.manifest, { remoteActorId })).rejects.toThrow(
+      'STORAGE_ACTOR_INVALID'
+    );
+  expect(f.records.size).toBe(0);
+  await store.create(f.manifest);
+  await expect(store.setRemoteActor(id, '')).rejects.toThrow('STORAGE_ACTOR_INVALID');
+  expect(f.records.get(id)).not.toHaveProperty('remoteActorId');
+});
+
+it('loads_and_resumes_a_record_written_without_remote_actor', async () => {
+  const f = fixture(),
+    writer = f.make();
+  await writer.create(f.manifest);
+  await writer.commitBlock(id, 0, f.a, hash(f.a));
+  await writer.close(id);
+  const legacy = f.records.get(id)!;
+  expect(Object.keys(legacy).sort()).toEqual(
+    ['checkpoint', 'locator', 'manifest', 'schemaVersion', 'stage', 'updatedAt'].sort()
+  );
+  const store = f.make(),
+    recovered = await store.recover(id);
+  expect(recovered.checkpoint.durableOffset).toBe(blockBytes);
+  expect(recovered.remoteActorId).toBeUndefined();
+  await store.commitBlock(id, 1, f.b, hash(f.b));
+  expect(await store.verify(id)).toBe(true);
+});
+
+it('opfs_client_passes_create_options_and_remote_actor_to_worker', () => {
+  const postMessage = vi.fn(),
+    worker = { postMessage, terminate: vi.fn() } as unknown as Worker,
+    client = new OpfsClient(() => worker),
+    f = fixture();
+  try {
+    for (const pending of [
+      client.create(f.manifest),
+      client.create(f.manifest, { remoteActorId: 'peer' }),
+      client.setRemoteActor(id, 'peer')
+    ])
+      pending.catch(() => {});
+    expect(postMessage.mock.calls.map(([message]) => [message.op, message.args])).toEqual([
+      ['create', [f.manifest]],
+      ['create', [f.manifest, { remoteActorId: 'peer' }]],
+      ['setRemoteActor', [id, 'peer']]
+    ]);
+  } finally {
+    client.dispose();
+  }
 });
 
 it('opfs_client_delegates_streaming_hash_off_storage_worker', () => {

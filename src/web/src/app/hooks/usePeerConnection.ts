@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { candidateFaultBoundary } from '../../features/connection/connection-signaling';
-import { hasTurnServer } from '../../features/connection/connection-policy';
+import { hasTurnServer, reconnectDelay } from '../../features/connection/connection-policy';
 import type { ConnectionState } from '../../features/connection/connection-types';
 import type { PeerConnectionController } from '../../features/connection/peer-connection';
 import {
@@ -33,6 +33,8 @@ interface UsePeerConnectionOptions {
   onBeforeClose?: (cancelActive: boolean) => void;
   probeChannel?: () => Promise<boolean>;
   isTransferring?: () => boolean;
+  /** True while a transfer waits to resume; selects the fast reconnect backoff. */
+  hasInterruptedTransfer?: () => boolean;
 }
 
 export function usePeerConnection({
@@ -43,7 +45,8 @@ export function usePeerConnection({
   onPairChange,
   onBeforeClose,
   probeChannel,
-  isTransferring
+  isTransferring,
+  hasInterruptedTransfer
 }: UsePeerConnectionOptions) {
   const controller = useRef<PeerConnectionController | null>(null);
   const cohort = useRef('');
@@ -58,6 +61,7 @@ export function usePeerConnection({
   const onBeforeCloseRef = useRef(onBeforeClose);
   const probeChannelRef = useRef(probeChannel);
   const isTransferringRef = useRef(isTransferring);
+  const hasInterruptedTransferRef = useRef(hasInterruptedTransfer);
 
   const [transport, setTransport] = useState<ActiveTransport | null>(null);
   const [peerConnection, setPeerConnection] = useState<RTCPeerConnection | null>(null);
@@ -85,6 +89,10 @@ export function usePeerConnection({
   useEffect(() => {
     isTransferringRef.current = isTransferring;
   }, [isTransferring]);
+
+  useEffect(() => {
+    hasInterruptedTransferRef.current = hasInterruptedTransfer;
+  }, [hasInterruptedTransfer]);
 
   useEffect(() => {
     currentRoute.current = routeType;
@@ -326,8 +334,11 @@ export function usePeerConnection({
   const sessionChanged = useCallback(
     (session: SessionView | null, actorId: string, isReconnect = false) => {
       if (!session) {
+        // Losing the session view (e.g. heartbeat SESSION_EXPIRED) is an interruption, not a
+        // user close: dispose without CANCEL so the transfer stays paused and resumable.
+        // Explicit closes go through onUserClose -> closeConnection(true).
         onPairChange(null);
-        closeConnection(true);
+        closeConnection(false);
         return;
       }
       onPairChange({ session, actorId });
@@ -385,13 +396,14 @@ export function usePeerConnection({
     }
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const delays = [1200, 4000, 10000, 20000, 30000];
     const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
     const schedule = () => {
       if (!active || isOffline()) return;
       if (timer !== undefined) clearTimeout(timer);
-      const baseDelay = delays[Math.min(peerRetryCountRef.current, delays.length - 1)]!;
-      const delay = Math.max(500, Math.round(baseDelay * (0.8 + Math.random() * 0.4)));
+      const delay = reconnectDelay(
+        peerRetryCountRef.current,
+        hasInterruptedTransferRef.current?.() ?? false
+      );
       timer = setTimeout(() => {
         timer = undefined;
         if (!active || isOffline()) return;

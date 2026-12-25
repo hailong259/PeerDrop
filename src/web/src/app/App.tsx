@@ -42,6 +42,7 @@ export default function App() {
   const keepaliveTimeoutRef = useRef<() => void>(() => {});
   const probeChannelRef = useRef<() => Promise<boolean>>(async () => false);
   const isTransferringRef = useRef(false);
+  const hasInterruptedTransferRef = useRef(false);
 
   useEffect(() => {
     const update = () => setCanSignal(services.signaling.canSignal);
@@ -62,7 +63,8 @@ export default function App() {
     onPairChange: setPair,
     onBeforeClose: cancelActive => beforePeerCloseRef.current(cancelActive),
     probeChannel: () => probeChannelRef.current(),
-    isTransferring: () => isTransferringRef.current
+    isTransferring: () => isTransferringRef.current,
+    hasInterruptedTransfer: () => hasInterruptedTransferRef.current
   });
 
   const transferSession = useTransferSession({
@@ -83,22 +85,29 @@ export default function App() {
     probeChannelRef.current = () =>
       transferSession.transfer?.probeLiveness?.() ?? Promise.resolve(false);
     isTransferringRef.current = transferSession.batchRunning || transferSession.fileActive;
+    hasInterruptedTransferRef.current = transferSession.hasInterruptedTransfer;
   }, [
     transferSession.clearBeforePeerClose,
     transferSession.transfer,
     transferSession.batchRunning,
     transferSession.fileActive,
+    transferSession.hasInterruptedTransfer,
     peer.handleKeepaliveTimeout
   ]);
 
   const closePeerConnection = peer.closeConnection;
+  const clearOnUserClose = transferSession.clearOnUserClose;
+  const handleUserClose = useCallback(() => {
+    clearOnUserClose();
+    closePeerConnection(true);
+  }, [clearOnUserClose, closePeerConnection]);
   const handleDisconnect = useCallback(() => {
     if (closeSessionRef.current) {
       void closeSessionRef.current().catch(() => {});
     } else {
-      closePeerConnection(true);
+      handleUserClose();
     }
-  }, [closePeerConnection]);
+  }, [handleUserClose]);
 
   const handleDeviceLabelChange = useCallback((nextName: string) => {
     const clean = nextName.slice(0, 64);
@@ -147,7 +156,7 @@ export default function App() {
           deviceLabel={deviceLabel}
           onDeviceLabelChange={handleDeviceLabelChange}
           onSessionChange={peer.sessionChanged}
-          onUserClose={() => peer.closeConnection(true)}
+          onUserClose={handleUserClose}
           onControlReset={() => setPair(null)}
           canResetControl={
             (!transferSession.fileActive && !transferSession.batchRunning) ||

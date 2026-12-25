@@ -1,29 +1,28 @@
 /**
- * Holds in-memory File references and the latest one-shot interrupted transfer ID for the active pairing session
- * so WebRTC reconnects within the same tab can auto-resume without re-picking files.
+ * Holds in-memory File references and the chosen receive directory for the current remote peer, so
+ * reconnects and re-pairs with the same peer can auto-resume without re-picking files. The cache
+ * resets when the remote actor changes and on explicit user close (`clear`).
  */
 export class SessionFileCache {
-  private activeSessionId = '';
+  private activeActorId = '';
   private files = new Map<string, File>();
-  private interruptedId: string | null = null;
   private receiveDirectory: FileSystemDirectoryHandle | null = null;
 
-  private ensureSession(sessionId: string): void {
-    if (this.activeSessionId !== sessionId) {
+  private ensureActor(remoteActorId: string): void {
+    if (this.activeActorId !== remoteActorId) {
       this.files.clear();
-      this.interruptedId = null;
       this.receiveDirectory = null;
-      this.activeSessionId = sessionId;
+      this.activeActorId = remoteActorId;
     }
   }
 
   rememberFiles(
-    sessionId: string,
+    remoteActorId: string,
     entries: readonly { transferId: string }[],
     files: readonly File[]
   ): void {
-    if (!sessionId) return;
-    this.ensureSession(sessionId);
+    if (!remoteActorId) return;
+    this.ensureActor(remoteActorId);
     for (let i = 0; i < entries.length && i < files.length; i++) {
       const entry = entries[i];
       const file = files[i];
@@ -32,53 +31,32 @@ export class SessionFileCache {
     }
   }
 
-  getFile(sessionId: string, transferId: string): File | undefined {
-    if (!sessionId || !transferId || this.activeSessionId !== sessionId) return undefined;
+  getFile(remoteActorId: string, transferId: string): File | undefined {
+    if (!remoteActorId || !transferId || this.activeActorId !== remoteActorId) return undefined;
     return this.files.get(transferId);
   }
 
-  setInterrupted(sessionId: string, transferId: string | null): void {
-    if (!sessionId) return;
-    if (!transferId) {
-      if (this.activeSessionId === sessionId) {
-        this.interruptedId = null;
-      }
-      return;
-    }
-    this.ensureSession(sessionId);
-    this.interruptedId = transferId;
-  }
-
-  consumeInterrupted(sessionId: string): string | null {
-    if (!sessionId || this.activeSessionId !== sessionId) return null;
-    const id = this.interruptedId;
-    this.interruptedId = null;
-    return id;
-  }
-
-  setReceiveDirectory(sessionId: string, dir: FileSystemDirectoryHandle | null): void {
-    if (!sessionId) return;
+  setReceiveDirectory(remoteActorId: string, dir: FileSystemDirectoryHandle | null): void {
+    if (!remoteActorId) return;
     if (!dir) {
-      if (this.activeSessionId === sessionId) {
+      if (this.activeActorId === remoteActorId) {
         this.receiveDirectory = null;
       }
       return;
     }
-    this.ensureSession(sessionId);
+    this.ensureActor(remoteActorId);
     this.receiveDirectory = dir;
   }
 
-  getReceiveDirectory(sessionId: string): FileSystemDirectoryHandle | null {
-    if (!sessionId || this.activeSessionId !== sessionId) return null;
+  getReceiveDirectory(remoteActorId: string): FileSystemDirectoryHandle | null {
+    if (!remoteActorId || this.activeActorId !== remoteActorId) return null;
     return this.receiveDirectory;
   }
 
-  clearSession(sessionId?: string): void {
-    if (sessionId === undefined || this.activeSessionId === sessionId) {
-      this.files.clear();
-      this.interruptedId = null;
-      this.receiveDirectory = null;
-      this.activeSessionId = '';
-    }
+  /** Drops every remembered file and directory. Called on explicit user close. */
+  clear(): void {
+    this.files.clear();
+    this.receiveDirectory = null;
+    this.activeActorId = '';
   }
 }

@@ -166,6 +166,8 @@ export const vi: TranslationDictionary = {
       P2P: 'Internet P2P',
       TURN: 'Qua máy chủ trung gian (tối đa 300 MB)'
     },
+    turnRelayNotice:
+      'Kết nối đang đi qua máy chủ trung gian (TURN) nên chậm hơn và giới hạn {limit} mỗi file. Mạng Wi‑Fi có thể đang chặn kết nối trực tiếp giữa các thiết bị.',
     closeSession: 'Đóng phiên',
     disconnect: 'Ngắt kết nối',
     disconnectAria: 'Ngắt kết nối với thiết bị',
@@ -185,7 +187,24 @@ export const vi: TranslationDictionary = {
     noData: 'Chưa có dữ liệu',
     scopeViolation:
       'Phát hiện relay candidate; đường kết nối này vượt phạm vi STUN-only đã cấu hình.',
-    downloadButton: 'Tải diagnostics'
+    downloadButton: 'Tải diagnostics',
+    timing: {
+      title: 'Thời gian truyền',
+      note: 'Thời gian của các bước là tổng công việc và có thể chạy chồng lên nhau, nên có thể lớn hơn thời gian đã chạy. Phần này không có trong file tải về.',
+      throughput: 'Tốc độ',
+      perSecondSuffix: '/giây',
+      elapsed: 'Thời gian đã chạy',
+      sourceReadMs: 'Đọc file nguồn',
+      blockHashMs: 'Hash block',
+      sendWaitMs: 'Chờ gửi mạng',
+      creditWaitMs: 'Chờ credit',
+      commitMs: 'Ghi bên nhận',
+      storageHashMs: 'Hash khi lưu',
+      storageWriteMs: 'Ghi vào bộ nhớ',
+      storageFlushMs: 'Flush bộ nhớ',
+      journalMs: 'Ghi journal',
+      journalTransactions: 'Số giao dịch journal'
+    }
   },
   dropzone: {
     compactAdd: '+ Thêm hoặc kéo thả thêm file',

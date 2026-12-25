@@ -3,7 +3,13 @@ import type { ConnectionState } from '../../features/connection/connection-types
 import type { ConnectionRouteType } from '../../features/connection/route-inspection';
 import type { SignalingClient } from '../../features/pairing/signalr-client';
 import { canChooseReceiveDirectory } from '../../features/storage/directory-destination';
-import { BATCH_MAX_FILES, type BatchItem } from '../../features/transfer/batch-types';
+import type { TransferRecord } from '../../features/storage/storage-types';
+import {
+  BATCH_MAX_FILES,
+  type BatchItem,
+  type BatchSnapshot
+} from '../../features/transfer/batch-types';
+import type { TransferStage } from '../../features/transfer/protocol-types';
 import { isTransferActive } from '../../features/transfer/transfer-state';
 import type { TransferWorkspaceProps } from '../../features/transfer/TransferWorkspace';
 import { mapTransferErrorCode } from '../test-boundary';
@@ -126,6 +132,13 @@ export function useTransferSession({
   const showTransfer = pair?.session.state === 'paired' && !!(hasTransport || engine.progress);
   const fileActive = isTransferActive(engine.progress);
   const isTransferring = batchRunning || fileActive;
+  const hasInterruptedTransfer = isInterrupted(
+    engine.progress?.stage,
+    isTransferring,
+    engine.batchSnapshot,
+    history.unfinishedRecords,
+    pair
+  );
   const keepScreenAwake =
     isTransferring ||
     (pairIsPaired && (connectionState === 'negotiating' || connectionState === 'recovering'));
@@ -264,6 +277,40 @@ export function useTransferSession({
     preview: previewState.preview,
     setPreview: previewState.setPreview,
     workspaceProps,
-    clearBeforePeerClose: engine.clearBeforePeerClose
+    clearBeforePeerClose: engine.clearBeforePeerClose,
+    clearOnUserClose: engine.clearOnUserClose,
+    hasInterruptedTransfer
   };
+}
+
+const RESUMABLE_RECORD_STAGES: readonly string[] = ['transferring', 'paused', 'recovering'];
+
+/**
+ * Whether a transfer is waiting to resume, which selects the fast reconnect backoff. Only consulted
+ * after the peer connection failed, so a transfer still marked active at that point counts too: its
+ * channel is gone even if the close event has not reached the engine yet.
+ */
+function isInterrupted(
+  progressStage: TransferStage | undefined,
+  transferActive: boolean,
+  batch: BatchSnapshot | null | undefined,
+  records: readonly TransferRecord[],
+  pair: PairState | null
+): boolean {
+  if (transferActive || progressStage === 'paused' || progressStage === 'recovering') return true;
+  if (batch && (batch.stage === 'stopped' || batch.stage === 'transferring')) {
+    const current = batch.entries[batch.currentIndex];
+    if (current && (current.stage === 'queued' || current.stage === 'transferring')) return true;
+  }
+  if (!pair) return false;
+  const { session, actorId } = pair;
+  const remoteActorId = actorId === session.ownerId ? session.guestId : session.ownerId;
+  if (!remoteActorId) return false;
+  // Same rule as `selectAutoResumeCandidate`, inlined so `auto-resume.ts` stays out of the main bundle.
+  return records.some(
+    record =>
+      record.remoteActorId === remoteActorId &&
+      RESUMABLE_RECORD_STAGES.includes(record.stage) &&
+      record.checkpoint.durableOffset < record.manifest.size
+  );
 }

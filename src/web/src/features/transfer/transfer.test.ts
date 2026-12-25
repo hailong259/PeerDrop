@@ -564,6 +564,7 @@ it('invokes_onKeepaliveTimeout_instead_of_closing_channel_when_provided', async 
     verify: vi.fn(),
     get: vi.fn(),
     setStage: vi.fn(),
+    setRemoteActor: vi.fn(),
     markSaved: vi.fn(),
     list: vi.fn(async () => []),
     getFile: vi.fn(),
@@ -1254,4 +1255,33 @@ it('skips_sender_receiver_and_resume_hash_workers_when_redundant_or_resuming', a
   } finally {
     vi.unstubAllGlobals();
   }
+});
+/** Commits block 0 normally and never settles later blocks, so the receive stays mid-transfer. */
+function stallAfterFirstBlock(f: ReturnType<typeof fixture>) {
+  const commitBlock = f.target.api.commitBlock;
+  f.target.api.commitBlock = (id, index, bytes, sha) =>
+    index >= 1 ? new Promise(() => {}) : commitBlock(id, index, bytes, sha);
+}
+it('disposing_the_receiver_mid_transfer_persists_paused_without_cancel_or_error', async () => {
+  const f = fixture();
+  stallAfterFirstBlock(f);
+  await f.sender.offer(file(4 * 1048576));
+  await vi.waitFor(() => expect(f.receiver.progress?.durableOffset).toBe(1048576));
+  expect(f.target.record?.stage).toBe('transferring');
+  f.receiver.dispose();
+  await vi.waitFor(() => expect(f.target.record?.stage).toBe('paused'));
+  expect(f.b.controls.some(c => c.includes('"CANCEL"') || c.includes('"ERROR"'))).toBe(false);
+});
+it('disposing_the_receiver_after_an_explicit_cancel_keeps_the_record_cancelled', async () => {
+  const f = fixture();
+  stallAfterFirstBlock(f);
+  await f.sender.offer(file(4 * 1048576));
+  await vi.waitFor(() => expect(f.receiver.progress?.durableOffset).toBe(1048576));
+  const cancelled = f.receiver.cancel(true);
+  f.receiver.dispose();
+  await cancelled;
+  await vi.waitFor(() => expect(f.target.record?.stage).toBe('cancelled'));
+  expect(f.b.controls.some(c => c.includes('"CANCEL"') && c.includes('"keepPartial":true'))).toBe(
+    true
+  );
 });

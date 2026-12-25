@@ -4,6 +4,7 @@ import type { ControlMessage } from './protocol-types';
 import { BLOCK_BYTES, isUuid } from './protocol-validation';
 import { digestBlock, waitForChange, waitForLowWater, watermarksForRoute } from './send';
 import { createBackgroundStreamingHasher } from './streaming-hasher';
+import { elapsedMs, markTransferStarted } from './transfer-metrics';
 import { RELAY_MAX_BYTES, type Active, type TransferContext } from './transfer-types';
 
 export async function offerFile(
@@ -84,6 +85,7 @@ export function handleFileAccept(
   a.accepted = true;
   a.credit = message.creditBytes;
   a.stage = 'transferring';
+  markTransferStarted(ctx.metrics, a);
   ctx.publish();
   void runSendLoop(ctx, a).catch(error => {
     if (!a.abort.signal.aborted) ctx.fail(ctx.code(error));
@@ -126,14 +128,19 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
     });
   }
 
+  // Prefetched blocks overlap, so these add up work time rather than wall-clock time.
   const prepareBlock = async (offset: number, length: number) => {
+    const readStart = performance.now();
     const bytes = new Uint8Array(
       await readSliceWithAbort(file.slice(offset, offset + length), a.abort.signal)
     );
     ctx.current(a);
+    ctx.metrics.sourceReadMs += elapsedMs(readStart);
     if (bytes.length !== length) throw new Error('SOURCE_TRUNCATED');
+    const hashStart = performance.now();
     const sha256 = await digestBlock(bytes);
     ctx.current(a);
+    ctx.metrics.blockHashMs += elapsedMs(hashStart);
     return { bytes, sha256 };
   };
 
@@ -180,11 +187,18 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
       offset += BLOCK_BYTES, index++
     ) {
       const length = Math.min(BLOCK_BYTES, manifest.size - offset);
-      await waitForChange(
-        () => !a.paused && offset + length - a.durable <= a.credit,
-        ctx.changes,
-        a.abort.signal
-      );
+      const hasCredit = () => offset + length - a.durable <= a.credit;
+      // Time spent paused is not credit wait, so only the credit phase is timed.
+      for (;;) {
+        await waitForChange(() => !a.paused, ctx.changes, a.abort.signal);
+        if (hasCredit()) break;
+        const creditStart = performance.now();
+        try {
+          await waitForChange(() => a.paused || hasCredit(), ctx.changes, a.abort.signal);
+        } finally {
+          if (ctx.active === a) ctx.metrics.creditWaitMs += elapsedMs(creditStart);
+        }
+      }
       ctx.current(a);
       const cached = prefetched.get(offset);
       let prepared: { bytes: Uint8Array; sha256: string };
@@ -217,7 +231,12 @@ export async function runSendLoop(ctx: TransferContext, a: Active) {
           const watermarks = watermarksForRoute(ctx.deps.getRoute?.());
           if (ctx.deps.channel.bufferedAmount + size + 64 > watermarks.high) {
             ctx.metrics.bufferWaits++;
-            await waitForLowWater(ctx.deps.channel, a.abort.signal, watermarks.low);
+            const sendWaitStart = performance.now();
+            try {
+              await waitForLowWater(ctx.deps.channel, a.abort.signal, watermarks.low);
+            } finally {
+              if (ctx.active === a) ctx.metrics.sendWaitMs += elapsedMs(sendWaitStart);
+            }
             ctx.current(a);
           }
           const encoded = codec.encode(

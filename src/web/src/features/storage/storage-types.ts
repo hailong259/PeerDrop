@@ -1,7 +1,17 @@
 import type { FileManifest, TransferStage } from '../transfer/protocol-types';
+/** Per-stage storage durations in milliseconds. Local diagnostics only, never sent on the wire. */
+export interface CommitTimings {
+  hashMs: number;
+  writeMs: number;
+  flushMs: number;
+  journalMs: number;
+  /** Position of the block inside its journal transaction. 0 marks the transaction's first block. */
+  journalGroupIndex?: number;
+}
 export interface Checkpoint {
   durableOffset: number;
   nextBlockIndex: number;
+  timings?: CommitTimings;
 }
 export interface TransferRecord {
   schemaVersion: 1;
@@ -11,6 +21,11 @@ export interface TransferRecord {
   updatedAt: number;
   locator: string;
   savedFileName?: string;
+  /** Actor that sent this partial. Absent on records written before auto-resume existed. */
+  remoteActorId?: string;
+}
+export interface CreateTransferOptions {
+  remoteActorId?: string;
 }
 export interface BlockRecord {
   transferId: string;
@@ -18,11 +33,19 @@ export interface BlockRecord {
   length: number;
   sha256: string;
 }
+/**
+ * Two-stage block commit. `written` settles when the block is hashed, written and flushed per
+ * policy (stage A). `committed` settles after the journal transaction holding the block (stage B).
+ */
+export interface PipelinedCommit {
+  written: Promise<void>;
+  committed: Promise<Checkpoint>;
+}
 export interface StoragePort {
   readonly handlesStreamingHash?: boolean;
   onBuffer?(listener: (bytes: number) => void): () => void;
   interrupt?(transferId: string): Promise<void>;
-  create(manifest: FileManifest): Promise<TransferRecord>;
+  create(manifest: FileManifest, options?: CreateTransferOptions): Promise<TransferRecord>;
   commitBlock(
     transferId: string,
     index: number,
@@ -34,6 +57,7 @@ export interface StoragePort {
   getFile(transferId: string): Promise<File>;
   get(transferId: string): Promise<TransferRecord | null>;
   setStage(transferId: string, stage: TransferStage): Promise<TransferRecord>;
+  setRemoteActor(transferId: string, remoteActorId: string): Promise<TransferRecord>;
   markSaved(transferId: string, savedFileName: string): Promise<TransferRecord>;
   list(): Promise<TransferRecord[]>;
   close(transferId: string): Promise<void>;
@@ -75,6 +99,8 @@ export interface JournalPort {
   put(record: TransferRecord): Promise<void>;
   block(id: string, index: number): Promise<BlockRecord | null>;
   commit(record: TransferRecord, block: BlockRecord): Promise<void>;
+  /** Writes the record and every block in one transaction. */
+  commitMany(record: TransferRecord, blocks: BlockRecord[]): Promise<void>;
   rollback(record: TransferRecord): Promise<void>;
   remove(id: string): Promise<void>;
 }
@@ -88,6 +114,7 @@ export type StorageWorkerOperation =
   | 'getFile'
   | 'get'
   | 'setStage'
+  | 'setRemoteActor'
   | 'markSaved'
   | 'list'
   | 'close'

@@ -13,7 +13,7 @@ export default defineConfig({
         test: {
           name: 'node',
           include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
-          exclude: ['**/*.dom.test.tsx'],
+          exclude: ['**/*.dom.test.tsx', '**/*.property.test.ts'],
           environment: 'node',
           setupFiles: ['tests/node-setup.ts']
         }
@@ -24,6 +24,14 @@ export default defineConfig({
           include: ['src/**/*.dom.test.tsx', 'tests/**/*.dom.test.tsx'],
           environment: 'jsdom',
           setupFiles: ['tests/dom-setup.ts']
+        }
+      },
+      {
+        test: {
+          name: 'property',
+          include: ['src/**/*.property.test.ts', 'tests/**/*.property.test.ts'],
+          environment: 'node',
+          setupFiles: ['tests/node-setup.ts']
         }
       }
     ],

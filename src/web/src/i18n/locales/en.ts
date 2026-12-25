@@ -166,6 +166,8 @@ export const en: TranslationDictionary = {
       P2P: 'Internet P2P',
       TURN: 'Via TURN relay (max 300 MB)'
     },
+    turnRelayNotice:
+      'This connection goes through a relay server (TURN), so it is slower and limited to {limit} per file. The Wi‑Fi network may be blocking direct connections between devices.',
     closeSession: 'Close session',
     disconnect: 'Disconnect',
     disconnectAria: 'Disconnect from peer',
@@ -184,7 +186,24 @@ export const en: TranslationDictionary = {
     secondsSuffix: 's',
     noData: 'No data',
     scopeViolation: 'Relay candidate detected; this path exceeds the configured STUN-only policy.',
-    downloadButton: 'Download diagnostics'
+    downloadButton: 'Download diagnostics',
+    timing: {
+      title: 'Transfer timing',
+      note: 'Stage times add up work that can overlap, so they may exceed the elapsed time. This section is not included in the download.',
+      throughput: 'Speed',
+      perSecondSuffix: '/s',
+      elapsed: 'Elapsed',
+      sourceReadMs: 'Reading source file',
+      blockHashMs: 'Hashing blocks',
+      sendWaitMs: 'Waiting to send',
+      creditWaitMs: 'Waiting for credit',
+      commitMs: 'Receiver commit',
+      storageHashMs: 'Storage hashing',
+      storageWriteMs: 'Storage write',
+      storageFlushMs: 'Storage flush',
+      journalMs: 'Journal write',
+      journalTransactions: 'Journal transactions'
+    }
   },
   dropzone: {
     compactAdd: '+ Add or drop more files',
